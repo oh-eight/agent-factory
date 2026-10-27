@@ -65,6 +65,13 @@ The verifier compares against its own previous reports (given as inputs)
 and sets `repeat-of` when the same claim fails the same way. The skill uses
 fingerprints for `ledger.json` and the valve.
 
+Before merging, cluster findings on the same claim that quote the same
+spec or plan line and the same failing input. The cluster takes the
+fingerprint of the earliest report (an earlier round's slug first, then
+persona order) and lists every persona. The other slugs go to `note:` as
+`also reported as <slug>`, so the ledger and the valve see one fingerprint
+per defect.
+
 ## Severity
 
 - `high`: data loss, security, a stated acceptance criterion not met, a
@@ -88,6 +95,12 @@ fingerprints for `ledger.json` and the valve.
    (the verifier's own scratch payloads and scripts) are not checked.
 6. `verdict: CLEAN` only if fail = 0 **after triage**, unverifiable = 0,
    and `## Spec-level findings` is empty.
+7. For every merged `### F-` block, earlier `round-*.md` files are searched
+   for its fingerprint; when one matches, `repeat-of:` names that file's
+   id. A merged block with `repeat-of: none` whose fingerprint appears in an
+   earlier merged report, or whose persona block carried a `repeat-of`,
+   fails lint. A merge script kept in `verification/` is re-checked by this
+   rule every round.
 7. `## Coverage` counts match the claim sections.
 
 A report that says CLEAN and fails any rule is INVALID. The skill re-prompts

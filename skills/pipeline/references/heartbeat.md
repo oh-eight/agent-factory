@@ -25,7 +25,11 @@ Record `loop: started` and never start a second one; check
    `done | escalated | stopped`, using the profile stamped on that run:
    - `nurse` → run `build-nurse` and `review-nurse` passes if their
      interval elapsed; run `pr-sanity-check` once if `sanity.verdict` is
-     null.
+     null. Before a run moves from `nurse` to `merge`: `nurse/log.md` has
+     a `green` line for the current head written by a build-nurse pass,
+     and `pr.checks` read after the PR left draft lists no pending check
+     and no check created after that green line (review bots start on
+     ready-for-review); otherwise wait for the next pass.
    - `sentinel` → run a `deploy-sentinel` pass.
    - `learn` → run `learner`.
    - `gated` or `escalated` with a new instruction since the gate → resume

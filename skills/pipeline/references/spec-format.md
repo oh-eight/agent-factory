@@ -64,6 +64,21 @@ claim against this sentence before finishing.
   `## Entry points`.
 - Claim ids are stable across rounds. Removed claims stay in the file with
   `status: removed-rN` and a changelog line.
+- For a design-spec deliverable (documents only, implemented by later
+  tickets), a claim checks that a decision is made, named, and consistent
+  across the documents, not that the design is complete against every
+  edge input. A previous-round finding that is an unhandled edge of a
+  stated decision maps to a line in the plan task that implements it
+  ("handle <edge>, see F-N-k") and to the claim's `source:`, without
+  widening that claim's `expect`. Widen `expect` only for a contradiction
+  between two statements or a missing decision.
+- Every fact an `expect` compares against is reachable from `## How to run`
+  and `## Entry points`: a non-source file (a unit file, a config) is an
+  entry point, a fact that lives in source (the env overrides a module
+  reads, a schema's fields) is copied into `## How to run` with the path it
+  came from, and an external fact (tracker links, a release list) is copied
+  there with the date it was read. The spec-writer greps each `expect` for
+  paths and identifiers and adds the missing ones before finishing.
 
 ## Lint
 

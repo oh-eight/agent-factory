@@ -20,6 +20,12 @@ narration:
 | → `merge` | Merged sha |
 | → `done` | Sentinel verdict and the learner's lesson count |
 
+A comment that fails is not dropped. Retry it once through the profile's
+fallback tool for that op when the profile names one. If it still fails,
+append it to `status.json.pending_comments` with its text, and post every
+pending comment before the run's next comment. The `done` comment lists
+any that never posted.
+
 Non-code modes comment their deliverable (`research.md`, `measurement.md`,
 `recommendation.md`) in full, since the comment is the deliverable.
 

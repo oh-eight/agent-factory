@@ -49,6 +49,9 @@ written: <iso time>   profile: <profile name>
 
 ## Codebase
 From `$FACTORY_HOME/_repos/<owner>-<repo>.md` area `<area>` (mapped <date>).
+<An area mapped inline during `prepare` is written to the map file in the
+same step, under `### <area>` with `mapped: <date>`, before this section
+cites it. Never cite an area the map file does not contain.>
 
 - where this lives:
   - <path>: <what it is and which AC it serves>

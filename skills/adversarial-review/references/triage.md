@@ -58,6 +58,16 @@ When a finding is deferred:
 3. `config.offline` → write `- triage: deferred → (offline)` and note in
    the return that follow-ups were skipped.
 
+The rule holds for docs-only and design-spec tickets too. "The fix is only
+a doc edit" is not a reason to loop a low finding.
+
+When the deliverable is a design that sibling tickets implement (an epic
+child that blocks others), a deferred finding goes to the sibling that
+implements the affected section instead of a new follow-up: comment the
+full `### F-` block on that sibling through `tracker.comment`, write
+`- triage: deferred → <sibling key>`, and set the ledger `ticket` to the
+sibling key.
+
 A FAIL whose only finding is deferred keeps its `FAIL` verdict line but is
 not counted as a loop finding, so it does not by itself block CLEAN. If the
 same claim also has a loop finding, the claim blocks CLEAN through that one.

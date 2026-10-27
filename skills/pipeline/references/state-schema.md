@@ -106,6 +106,10 @@ Field rules:
   something other than this change, so the DM fires once per head and job.
 - `sanity.head` and `sanity.body_hash` record what was checked; a new head
   or an edited body re-triggers the sanity check and resets `verdict`.
+- Every `history[]` entry and run.log line takes its timestamp from
+  `date -u +%Y-%m-%dT%H:%M:%SZ` at the moment it is written, never from an
+  estimate or a planned time. Entries are appended in clock order; before
+  appending, skip an entry whose event text equals the previous entry's.
 - `prepare` creates `costs.json` as `[]` when it creates the run
   directory. Every stage appends a `costs.json` row when it starts and
   fills `ended` when it finishes, verify, pr, nurse and merge included,
