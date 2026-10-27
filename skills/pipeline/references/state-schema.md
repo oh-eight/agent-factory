@@ -106,6 +106,14 @@ Field rules:
   something other than this change, so the DM fires once per head and job.
 - `sanity.head` and `sanity.body_hash` record what was checked; a new head
   or an edited body re-triggers the sanity check and resets `verdict`.
+- `prepare` creates `costs.json` as `[]` when it creates the run
+  directory. Every stage appends a `costs.json` row when it starts and
+  fills `ended` when it finishes, verify, pr, nurse and merge included,
+  and roles run same-session record their real start and end. On reaching
+  `learn`, `costs.wall_minutes` is set from the first and last `run.log`
+  timestamps; a run that reaches `learn` without `costs.json`, or with
+  `costs.wall_minutes` still 0, records `costs: missing` in `gaps[]`
+  before the learner runs.
 - Paths are stored with a literal `$HOME` and expanded on read, so the file
   stays valid when the home directory moves.
 - If `repo.path` no longer exists on resume, recreate it: `git clone` or
