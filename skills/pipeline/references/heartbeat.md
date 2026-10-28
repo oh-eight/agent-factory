@@ -25,8 +25,9 @@ Record `loop: started` and never start a second one; check
    `done | escalated | stopped`, using the profile stamped on that run:
    - `nurse` → run `build-nurse` and `review-nurse` passes if their
      interval elapsed; run `pr-sanity-check` once if `sanity.verdict` is
-     null. Then apply the `nurse` exits from `SKILL.md` in this same pass:
-     a green draft (`nurse.done`, `sanity.verdict == MATCH`,
+     null. Then, if `status.json` re-read after those passes still says
+     `stage: nurse` (a finding sends the run back to `prepare` and ends
+     this bullet), apply the `nurse` exits from `SKILL.md`: a green draft (`nurse.done`, `sanity.verdict == MATCH`,
      `review.open_items == 0`, `pr.draft`) gets `pr.ready(n)`,
      `pr.draft = false`, `pr.ready_at` and `nurse.done = false`, and stays
      in `nurse`. A run moves from `nurse` to `merge` only when the PR is
