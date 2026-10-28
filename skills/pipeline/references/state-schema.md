@@ -64,7 +64,7 @@ $FACTORY_HOME/
   "branch": {"name": "prefix-abc-123-slug", "pushed_sha": null},
   "ticket": {"url": "https://…", "summary": "…", "size": "M"},
   "children": [],
-  "pr": {"number": null, "url": null, "draft": true, "merged_sha": null},
+  "pr": {"number": null, "url": null, "draft": true, "ready_at": null, "merged_sha": null},
   "nurse": {"done": false, "passes": 0, "last_head": null, "retries": {}, "blocked": null},
   "review": {"last_seen": null, "open_items": 0},
   "sanity": {"verdict": null, "head": null, "body_hash": null, "checked_at": null},
@@ -98,6 +98,9 @@ Field rules:
   seeds a child run from a parent (the decomposer's split, `factory
   --stack`) copies the parent's `overrides` verbatim; a child never
   re-detects.
+- `pr.ready_at` is when the PR left draft: set by the `pr` stage when it
+  opens the PR ready (`config.pr_ready`), else by the `nurse` stage when it
+  calls `pr.ready`. The merge gate only counts green lines after it.
 - `instructions[]` are strings appended by `<front door> KEY <text>`. Every
   stage reads them at start, applies what it can, and appends
   `applied: <text>` to `history[]`. They are never deleted.

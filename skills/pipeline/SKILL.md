@@ -100,7 +100,8 @@ pointers: `intake.md` → Problem; latest `build/round-N/summary.md` →
 Solution; `qa.md`, `mutation.md`, `burn-in.md` and the merged report's
 `## Coverage` → Testing; the ticket key → Context; `train.json` → Stack.
 State in the request that the front door is the user's instruction to
-open a PR. `pr.create` as draft unless `config.pr_ready`; `pr.connect` with
+open a PR. `pr.create` as draft unless `config.pr_ready` (then set
+`pr.draft = false` and `pr.ready_at`); `pr.connect` with
 `status.json.overrides.connect` when set, else the profile's `connect:`,
 skipping `none`. Write `pr.md`. `tracker.transition(in_review)`,
 hygiene comment. `stage: nurse`. Make sure the heartbeat is running
@@ -117,8 +118,16 @@ runs its body step in update mode (`pr.edit`, since `pr.number` is set),
 clears `sanity.verdict` so the heartbeat re-checks, and returns to
 `nurse`.
 
-When `nurse.done`, `sanity.verdict == MATCH`, `review.open_items == 0` and
-`pr.view` shows the approvals the repository requires → `stage: merge`.
+When `nurse.done`, `sanity.verdict == MATCH` and `review.open_items == 0`
+while `pr.draft` is true → `pr.ready(n)`, set `pr.draft = false`,
+`pr.ready_at` (from `date -u`) and `nurse.done = false`, log `ready`, and
+stay in `nurse`; the next passes nurse the checks and reviews that
+ready-for-review starts.
+
+When `nurse.done`, `sanity.verdict == MATCH`, `review.open_items == 0`,
+`pr.draft` is false and `pr.view` shows the approvals the repository
+requires → `stage: merge`, subject to the gate in
+`references/heartbeat.md`.
 
 ### `merge`
 
