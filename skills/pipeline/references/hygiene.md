@@ -13,7 +13,7 @@ narration:
 |---|---|
 | → `prepare` (round 1) | Branch name, repository, link to the brief's sources if they were not already on the ticket |
 | → `verify` | Round N: X claims built, tests added, link to the PR branch |
-| verify FINDINGS | Round N: Y findings (Z deferred to follow-ups KEY-…), back to prepare |
+| verify FINDINGS | Round N: Y findings to fix (Z deferred to follow-ups KEY-…), back to the builder (lane `fix`) or to prepare (lane `spec`) |
 | → `pr` | PR link, draft or ready |
 | → `gated` | What is waiting and for whom |
 | → `escalated` | One paragraph from `escalation.md`: the reason and the one question |

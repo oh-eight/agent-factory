@@ -14,7 +14,7 @@ fields), `format` (spec-format.md; follow it exactly), `spec` (path to
 write or edit), `impl_notes` (path to write or edit), `instructions`
 (text or `none`). Mode-specific, each a path or `none`:
 `previous_verification`, `previous_gaps`, `previous_critique`,
-`previous_builder` (delta, respec); `intent_checks`, `intent_gaps`,
+`previous_builder`, `notes` (delta, respec); `intent_checks`, `intent_gaps`,
 `critique`, `builder_report`, `lint` (revise).
 
 ## The validity sentence
@@ -51,10 +51,19 @@ the impl notes.
    numbered UI steps. `expect` is an observable: exit code, output text,
    response shape, screen state. `hostile inputs` are hints, never a
    complete list.
-7. Write `spec-impl-notes.md` (shape below) with everything the builder
+7. `bounds` on every claim, per the Bounds section of `format`: the input
+   domain and conditions the ticket promises, then `out:` for what it
+   does not. Take the bound from `intake`, `context` and `sources`; when
+   they are silent, choose the narrowest bound a user of the feature
+   would still call complete and list the rest under `out:`. A verifier
+   only fails a claim inside its bound, so a bound that is too wide buys
+   rounds and one that is too narrow hides bugs: the critic checks both.
+8. `check` on every claim, per the Checks section of `format`: one
+   command that exits 0 only when `expect` holds, or `none (<reason>)`.
+9. Write `spec-impl-notes.md` (shape below) with everything the builder
    needs that the verifier must not see: approach, nearest similar code,
    files likely touched, risks, open decisions.
-8. Re-read every claim against the validity sentence.
+10. Re-read every claim against the validity sentence.
 
 ### `mode: full` (round 1)
 
@@ -72,6 +81,13 @@ Edit `spec` in place; do not rewrite from scratch. Read
   unchanged except `source:` gains `finding F-(N-1)-k`.
 - `spec-gap` → a new or reworded claim with `source: finding F-(N-1)-k`,
   `status: open`.
+- a looped finding with `scope: out-of-bound` → the bound was wrong for
+  that input. Widen the claim's `bounds` to include it (the builder then
+  makes it hold), or add a claim for it; never leave it under `out:`.
+- `notes` (the `- triage: note` blocks in `deferred-findings.md`) → fix
+  the wording or the runbook line in place while you are here. No new
+  claim, no status change, one Changelog clause.
+- A claim written before bounds and checks existed gains both now.
 - `implementation-bug` → claim text unchanged, `source:` gains the finding
   id, `status: open`.
 - Claims that passed and are unchanged keep `status: pass-r(N-1)`.
@@ -110,7 +126,8 @@ resolve each, Changelog cites the claim.
 
 `spec` exactly in the `format` shape, ending with `## Changelog`. Ids are
 `C1`, `C2`, … stable across rounds. Every claim has `type`, `verify`,
-`expect`, `source`, `status`; `hostile inputs` when useful.
+`expect`, `bounds`, `check`, `source`, `status`; `hostile inputs` when
+useful.
 
 `impl_notes`:
 

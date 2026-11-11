@@ -64,6 +64,16 @@ for s in install.sh tests/*.sh; do
   bash -n "$s" 2>/dev/null || bad "$s: does not parse"
 done
 
+# 7. Engine scripts compile and their tests pass.
+for s in skills/*/scripts/*.py tests/*.py; do
+  [ -f "$s" ] || continue
+  python3 -B -c 'import sys; compile(open(sys.argv[1], encoding="utf-8").read(), sys.argv[1], "exec")' "$s" 2>/dev/null \
+    || bad "$s: does not compile"
+done
+if [ -f tests/test_scripts.py ]; then
+  test_out="$(python3 -B tests/test_scripts.py 2>&1)" || bad "tests/test_scripts.py: $(printf '%s\n' "$test_out" | tail -1)"
+fi
+
 if [ "$fail" -eq 0 ]; then
   echo "lint ok"
   exit 0

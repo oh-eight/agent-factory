@@ -27,18 +27,29 @@ escalates with the checkpoint attached.
 
 ## Accounting
 
-Every `Agent` call appends one line to `<KEY>/costs.json`:
+Every `Agent` call is recorded with `scripts/costs.py`, which appends one
+row to `<KEY>/costs.json` and keeps `status.json.costs` (`spawns`,
+`by_stage`, `wall_minutes`) in step:
 
-```json
-{"stage": "spec", "role": "builder", "model": "opus", "started": "<iso>", "ended": "<iso>"}
+```bash
+python3 scripts/costs.py add --run "$FACTORY_HOME/<KEY>" --stage spec --role builder \
+  --model opus --started "<iso taken before the call>"      # --same-session for inline roles
 ```
 
-`status.json.costs` keeps the totals (`spawns`, `by_stage`, `wall_minutes`).
-After every round, append a checkpoint line to `run.log`:
+```json
+{"stage": "spec", "role": "builder", "model": "opus", "isolation": "subagent", "started": "<iso>", "ended": "<iso>"}
+```
+
+After every round, `python3 scripts/costs.py checkpoint --run … --round N
+--inner K` appends the checkpoint line to `run.log` and exits 1 when a
+budget is exceeded:
 
 ```
 <iso> checkpoint round=2 spawns=14/60 wall=58/240min inner=1/3
 ```
+
+`python3 scripts/costs.py summary --run …` prints rows and minutes by
+stage and by role.
 
 The final report and the dashboard show the last checkpoint. The learner
 reads `costs.json` to report where time goes.

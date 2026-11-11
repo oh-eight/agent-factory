@@ -11,15 +11,37 @@
 # directory is itself a symlink, or when it contains symlinks that resolve
 # into a path matching one of the colon-separated substrings in
 # FACTORY_FOREIGN_MARKERS (unset by default). A real directory that would
-# collide with a link is moved aside to <name>.pre-factory. Idempotent;
-# never execs anything.
+# collide with a link is moved aside to <name>.pre-factory. Idempotent.
+#
+# The engine's scripts (skills/pipeline/scripts) need python3 3.8 or newer.
+# Installing stops before linking anything when it is missing or older;
+# --check reports it. The version probe is the only thing this script runs.
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 SKILLS_DIR="$REPO_DIR/skills"
 
 usage() {
-  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+  awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+}
+
+# Prints one status line for python3; returns 1 when it is missing, does
+# not run (a stub that only offers to install it), or is older than 3.8.
+python_status() {
+  local need="the engine's scripts need Python 3.8 or newer" path version
+  if ! path="$(command -v python3 2>/dev/null)"; then
+    echo "python3 not found on PATH; $need"
+    return 1
+  fi
+  if ! version="$(python3 -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])' 2>/dev/null)"; then
+    echo "python3 at $path does not run; $need"
+    return 1
+  fi
+  if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null; then
+    echo "python3 at $path is $version; $need"
+    return 1
+  fi
+  echo "python3 $version ($path)"
 }
 
 # Portable "resolve every symlink" without relying on GNU readlink -f.
@@ -218,6 +240,18 @@ case "$target" in
   all) targets=(claude cursor codex) ;;
   claude|cursor|codex) targets=("$target") ;;
   *) echo "unknown target: $target (claude | cursor | codex | all)" >&2; exit 2 ;;
+esac
+
+case "$mode" in
+  install)
+    if ! py="$(python_status)"; then
+      echo "error: $py" >&2
+      echo "nothing was linked; install it and run $0 again" >&2
+      exit 1
+    fi
+    echo "$py"
+    ;;
+  check) python_status || true ;;
 esac
 
 for t in "${targets[@]}"; do

@@ -34,6 +34,8 @@ binaries, scripts, config, fixture files. Never source files.>
 - type: functional | negative | security | ux | perf | compat
 - verify: <exact command, request, or UI steps a stranger can run>
 - expect: <exact observable result: exit code, response shape, screen state>
+- bounds: <the inputs and conditions this claim holds for>; out: <nearby cases it does not promise>
+- check: <one shell command that exits 0 only when expect holds> | none (<why it cannot be scripted>)
 - hostile inputs: <optional hints the verifier should extend, never a complete list>
 - source: AC-2 | intent-check IC-3 | critique SC-1 | finding F-1-3
 - status: open | built | pass-rN | fail-rN
@@ -64,6 +66,10 @@ claim against this sentence before finishing.
   `## Entry points`.
 - Claim ids are stable across rounds. Removed claims stay in the file with
   `status: removed-rN` and a changelog line.
+- `status` is a display. `spec-task` sets `built`; `adversarial-review`
+  stamps `pass-rN` or `fail-rN` after each valid round. Which claims a
+  delta round re-attacks is computed from the last merged report and the
+  spec snapshot, not from this line.
 - For a design-spec deliverable (documents only, implemented by later
   tickets), a claim checks that a decision is made, named, and consistent
   across the documents, not that the design is complete against every
@@ -80,17 +86,61 @@ claim against this sentence before finishing.
   there with the date it was read. The spec-writer greps each `expect` for
   paths and identifiers and adds the missing ones before finishing.
 
+## Bounds
+
+`bounds:` says how far a claim reaches, so that verifying it can finish. A
+verifier attacks inside the bound. A break outside it is reported with
+`scope: out-of-bound`, does not fail the claim, and becomes a follow-up or
+a reason to widen the bound (`adversarial-review/references/triage.md`).
+Without a bound every round finds a new edge input and the run never
+converges.
+
+- The bound comes from the ticket and its sources, never from what the
+  code happens to handle. It names the input domain (types, sizes, ranges,
+  encodings, counts) and the conditions (platform, permissions, starting
+  state, how many callers at once). After `out:` it names the nearby cases
+  a reader might expect that the claim does not promise.
+- It is concrete enough to decide membership: `integers from -2^31 to
+  2^31-1, up to 1,000 arguments; out: floats, arguments over 1 MB`, not
+  `reasonable input`.
+- A `security` claim's bound covers everything an untrusted caller can
+  send across the boundary the claim names. Its `out:` may name other
+  boundaries, never inputs.
+- A `negative` claim's bound is the set of inputs that must be rejected.
+- Widening or narrowing a bound is a spec change: a Changelog line and a
+  `source:`.
+
+## Checks
+
+`check:` is the claim's baseline as a command. `scripts/baseline.py` runs
+every check at the head under verification, so a baseline is run once by
+a script instead of once per persona, and a claim that passed an earlier
+round is re-checked for regressions without a verifier.
+
+- One line, run with `bash -c` from the repository root after the `setup`
+  commands of `## How to run`. It exits 0 only when `expect` holds. Often
+  it is `verify` plus the comparison (`test "$(python3 sum.py 1 2 3)" = 6`)
+  or the single test QA wrote for the claim.
+- It is self-contained: a claim that needs a running service has a check
+  that starts and stops it, or `check: none`.
+- It can fail. A command that would still exit 0 if the claim were false
+  (`true`, an `echo`, a search for a word in a document) is not a check.
+- It never writes inside the repository (`mktemp -d` for scratch) and
+  finishes within `config.verify.check_timeout` seconds.
+- `check: none (<reason>)` when the claim needs eyes or a browser, or a
+  system a script cannot bring up. A verifier runs that baseline by hand
+  every round.
+
 ## Lint
 
 `spec-task` checks mechanically before the builder starts:
 
 ```bash
-grep -c '^### C[0-9]*:' spec.md                       # at least one claim
-awk '/^### C[0-9]*:|^## Changelog/{ if (c && !(v&&e&&t)) print "INCOMPLETE " c; c=$0; v=e=t=0 } /^- verify:/{v=1} /^- expect:/{e=1} /^- type:/{t=1} END{ if (c && c !~ /^## Changelog/ && !(v&&e&&t)) print "INCOMPLETE " c }' spec.md
-grep -o '^### C[0-9]*' spec.md | sort | uniq -d        # duplicate ids
-grep -q '^## How to run' spec.md || echo "NO HOW TO RUN"
-grep '^- verify:' spec.md | grep -E '\.(java|kt|ts|tsx|js|py|go|rs|rb|cs|swift|scala)\b'   # source paths in verify
+python3 "$SCRIPTS/spec.py" lint spec.md      # SCRIPTS = skills/pipeline/scripts
 ```
 
-Any output from the last line is checked against `## Entry points`; a path
-not listed there fails the lint.
+It prints one line per problem and exits 1 when there is any: `NO CLAIMS`,
+`INCOMPLETE C3 <missing fields>` (a live claim without `type`, `verify`,
+`expect`, `bounds` or `check`), `DUPLICATE C3`, `NO HOW TO RUN`, and
+`SOURCE IN VERIFY <path>` for a source path in a `verify` line that is not
+listed under `## Entry points`.

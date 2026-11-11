@@ -16,15 +16,19 @@ every change on the dashboard.
 | `auto_merge` | false | | merge without the `merge` gate (ignored unless `gates` lacks `merge`) |
 | `pr_ready` | false | | open PRs ready for review instead of draft |
 | `parallel` | 2 | | dispatcher slots |
-| `personas` | `["fuzzer","attacker","stranger"]` | | verifier personas per round |
-| `mutation` | true | | run the mutation auditor |
+| `personas` | `["fuzzer","attacker","stranger"]` | | verifier personas of a full round |
+| `verify.delta` | true | | after a valid round, attack only failed and changed claims and carry the rest on their scripted checks; `false` makes every round full |
+| `verify.min_attempts` | 3 | | fewest attempts per persona on a PASS (`type: ux` claims: 1) |
+| `verify.max_attempts` | 6 | | most attempts per persona on one claim (`type: ux` claims: 2) |
+| `verify.check_timeout` | 120 | | seconds one claim's `check:` command may run |
+| `mutation` | true | | run mutants against QA's tests (scripted first, the auditor on survivors) |
 | `burn_in_runs` | 5 | yes | times each new test is run for flakiness |
 | `budget.max_rounds` | 5 | | see `governor.md` |
 | `budget.max_inner_passes` | 3 | | |
 | `budget.max_agent_spawns` | 60 | | |
 | `budget.max_wall_minutes` | 240 | | |
 | `models` | `{}` | | role → model overrides |
-| `triage.defer_below` | `"medium"` | | findings strictly below this severity become follow-up tickets (`security` never) |
+| `triage.defer_below` | `"medium"` | | in-bound findings strictly below this severity become follow-up tickets (`security` never); the full blocking rule is in `adversarial-review/references/triage.md` |
 | `heartbeat` | `{nurse:15, sentinel:15, factory:30, chat:30}` | | minutes between passes |
 | `chat_channels` | `[]` | | channels `chat-intake` watches |
 | `learner.apply_config` | true | | let the learner change learnable keys |

@@ -45,7 +45,9 @@ initialise this run: stop and say so. `N = status.round`. Read
 `instructions[]` and note any that name a repository path, a branch, an
 answer to an escalation, or a size override; apply them in the steps below
 and append `applied: <text>` to `history[]`. Append
-`<iso> prepare start round=N` to `run.log`.
+`<iso> prepare start round=N` to `run.log`. Set `status.lane` to `spec`:
+a round that comes through here re-opens the spec, whatever the last
+verification suggested.
 
 Every write to `status.json`, `context.md` and `train.json` goes to a
 `.tmp` file first, then `mv`.
@@ -171,7 +173,10 @@ Round N > 1: do not rewrite the file. Read, in this order, whichever exist:
 - `instructions[]` entries added since the last round (answers to an
   escalation count as findings of category `spec-gap`).
 
-Classify every finding and route it:
+From the merged report take only the findings with `- triage: loop` and
+the UNVERIFIABLE claims. Deferred findings have a follow-up ticket and
+notes (`- triage: note`) are not routed; the spec-writer reads the notes
+itself. Classify every finding and route it:
 
 | Category | Meaning | Route | What prepare does now |
 |---|---|---|---|

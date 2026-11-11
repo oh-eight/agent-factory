@@ -24,7 +24,7 @@ $FACTORY_HOME/
   <KEY>/                      # one directory per run; KEY is the tracker key
     status.json
     run.log                   # append-only, one line per event: <iso> <stage> <event>
-    costs.json                # [{stage, role, model, started, ended}]
+    costs.json                # [{stage, role, model, isolation, started, ended}], written by scripts/costs.py
     intake.md                 # the brief as understood, with acceptance criteria
     refine.md                 # ticket-refiner transcript and rewrite, when it ran
     refine/gaps.md            # gap-analyst output; refine/transcript.md during the interview
@@ -33,13 +33,18 @@ $FACTORY_HOME/
     train.json                # decomposer output when the ticket was split
     spec.md                   # verifier-safe spec (spec-format.md)
     spec-impl-notes.md        # builder-only implementation notes
-    history/spec-round-N.md   # spec snapshot per round
+    history/spec-round-N.md   # spec as built in round N; the next round's delta plan diffs against it
     build/round-N/
       intent-checks.md  intent-gaps.md  spec-critique.md
       builder.md  qa.md  security.md  ux.md  mutation.md  burn-in.md
+      checks.json  mutants/mutate.json  fix-pass-K.md  fix-lane/
       summary.md  deferred.md  shots/
     verification/
-      round-N-<persona>.md  round-N.md  ledger.json  deferred-findings.md
+      round-N-<persona>.md  round-N.md  ledger.json
+      deferred-findings.md    # deferred findings (with their tickets) and notes, by round
+      baseline-round-N.json   # scripts/baseline.py: every claim's check at the verified head
+      plan-round-N.json       # scripts/report.py plan: scope, targets, carried claims, personas
+      clusters-round-N.json   # fingerprints judged to be the same break (optional)
       scratch-round-N-<persona>/
     escalation.md
     pr.md                     # number, url, draft, body as published
@@ -59,6 +64,7 @@ $FACTORY_HOME/
   "epic": null,
   "stage": "prepare",
   "round": 1,
+  "lane": null,
   "harness": "claude-code",
   "repo": {"path": "$HOME/work/repo", "remote": "owner/repo", "base": "main", "base_sha": null},
   "branch": {"name": "prefix-abc-123-slug", "pushed_sha": null},
@@ -84,6 +90,11 @@ Field rules:
 
 - `stage` ∈ `intake | prepare | spec | verify | pr | nurse | gated | merge |
   sentinel | incident | learn | done | escalated | stopped`.
+- `lane` ∈ `null | fix | spec`: how the next round starts. Written by
+  `adversarial-review` from `report.py finish` (`fix` when every finding
+  that loops is an in-bound code bug on a claim), read by `pipeline` after
+  the valve and by `spec-task`, reset to `spec` by `prepare` and to `null`
+  when `spec-task` closes a round.
 - `mode` ∈ `code | research | measure | decision | rollout | closeout`.
   A container record under `_epics/<KEY>/status.json` uses `mode: epic`
   with stages `intake | gated | planned | dispatching | done | stopped`.

@@ -10,7 +10,39 @@ Inputs: `key`, `round`, `spec` (spec.md), `cartography` (repository map;
 read its test commands and any mutation tool it names), `repo` (checkout
 path, read only for you), `base`, `qa_report` (qa.md: claim → test table
 and `## Tests added or changed`), `scratch` (directory for the working
-copy), `max_mutants` (default 10), `output` (path to write mutation.md).
+copy), `max_mutants` (default 10), `output` (path to write mutation.md),
+`mode` (`full` | `judge`), `mechanical` (JSON results of the scripted
+mutation run, or `none`).
+
+## Mode: judge
+
+The skill already ran mechanical mutants with `scripts/mutate.py` and
+wrote `output` from the results. Some survived. Do not create mutants and
+do not run tests; skip "How to work". For every block under
+`## Survivors (QA findings)` (each has `- claim: unjudged`), open the
+mutated line in `repo` and read the spec, then decide:
+
+- **Equivalent**: the mutant cannot change behaviour anyone can observe
+  (a log or message nobody asserts on by contract, an unreachable branch,
+  `<` against `<=` where the equal case cannot occur). Delete its finding
+  block, set its row in `## Mutants` to `equivalent`, and add a line
+  `- <file:line> <operator>: <why it is equivalent>` under a new
+  `## Equivalent` section.
+- **Real gap**: write `- claim: C<n>`, the claim whose behaviour that line
+  implements, and replace the fingerprint's `survivor-` prefix with the
+  claim id (`c4-<rest>`). A line no claim covers gets `- claim: spec`,
+  `- severity: low` and `blocking: no`.
+
+Rewrite the counts line (`survived` and `score` exclude equivalents),
+keep `tool: scripts/mutate.py` and the `## Cleanup` section as written.
+Return under 20 lines: survivors judged, how many equivalent and why, the
+real gaps one line each.
+
+## Mode: full
+
+Used when there is no scripted run to judge (`mechanical: none`): the
+script found nothing to mutate, could not build a scratch copy, or the
+repository has its own mutation tool.
 
 ## How to work
 
@@ -85,6 +117,6 @@ git status --porcelain: unchanged
 HEAD: <sha> (unchanged)
 ```
 
-Return under 30 lines: tool or hand, mutant counts and score, survivors
+Return under 30 lines (full mode): tool or hand, mutant counts and score, survivors
 as one line each with the function, functions with no mutant and why,
 and the cleanup result.

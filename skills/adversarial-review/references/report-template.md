@@ -2,7 +2,8 @@
 
 One file per persona (`verification/round-N-<persona>.md`) in this exact
 shape, then one merged file (`verification/round-N.md`) in the same shape
-with the attempts of every persona under each claim. The lint below runs on
+with the attempts of every persona under each claim. The merged file is
+written by `scripts/report.py merge`, never by hand. The lint below runs on
 the merged file; a report that fails it is INVALID, whatever its verdict
 says.
 
@@ -12,6 +13,7 @@ verdict: CLEAN | FINDINGS | BLOCKED
 head: <sha>  base: <sha>  spec_hash: <sha256 of spec.md>
 isolation: subagent | same-session
 personas: fuzzer, attacker, stranger          # merged file only; single-persona files name one
+scope: full | delta                           # delta: see "Delta rounds"
 started: <iso>  finished: <iso>
 
 ## Environment
@@ -25,7 +27,7 @@ written is a finding of category env.>
 - attempts (fuzzer):
   1. <what was tried> → <observed> → held
   2. …
-  3. …
+  3. <an input outside the claim's bounds> → <observed> → broke (out-of-bound, F-N-3)
 - attempts (attacker): …
 - attempts (stranger): …
 
@@ -35,12 +37,16 @@ written is a finding of category env.>
 ### C7 — UNVERIFIABLE → F-N-2 (env)
 - reason: <what in "How to run" or "Entry points" was missing>
 
+### C9 — PASS (carried r2)
+- baseline: check exit 0 at <head> (scripted)
+
 ## Findings
 ### F-N-1  fingerprint: <claim-id>-<short-slug>  repeat-of: F-(N-1)-2 | none  personas: fuzzer, stranger
 - claim: C4
 - category: implementation-bug | spec-gap | env
 - severity: high | medium | low
-- triage: loop | deferred → <follow-up key>        # filled by the skill, not the verifier
+- scope: in-bound | out-of-bound
+- triage: loop | deferred → <follow-up key> | note   # filled by the skill, not the verifier
 - repro: <exact steps or command a stranger can rerun>
 - observed: <what happened>
 - expected: <what the spec says>
@@ -48,8 +54,9 @@ written is a finding of category env.>
 
 ## Spec-level findings
 <Contradictions between claims, validation statements with no negative
-claim, claims that cannot be verified as written. Each becomes a finding
-with category spec-gap and claim "spec".>
+claim, claims that cannot be verified as written, bounds too vague to
+decide membership. Each becomes a finding with category spec-gap and
+claim "spec".>
 
 ## Files opened
 <Every path read during the run, one per line, including scratch files.>
@@ -57,6 +64,27 @@ with category spec-gap and claim "spec".>
 ## Coverage
 claims: 12  pass: 11  fail: 1  unverifiable: 0  attempts: 123  deferred: 0
 ```
+
+## Bounds and scope
+
+Each claim in the spec has a `bounds:` line. Attempts stay inside it. A
+break on an input outside it is written as an attempt ending
+`→ broke (out-of-bound, F-N-k)` and as a finding with
+`scope: out-of-bound`; it does not change the claim's verdict. A claim is
+FAIL only for a break inside its bound (`scope: in-bound`). When personas
+disagree about scope for the same fingerprint, `in-bound` wins.
+
+## Delta rounds
+
+After a valid round, `report.py plan` may choose `scope: delta`: one
+verifier (`persona: retest`) attacks only the target claims (not PASS last
+round, or new, reworded or regressed since). Every other live claim is
+**carried**: the merged file shows `### C9 — PASS (carried rK)` with the
+round `K` it last earned a PASS in and a baseline line. The baseline is the
+claim's scripted `check:` at the new head, or, for `check: none`, the
+baseline the retest verifier ran by hand (no attempts). A carried claim
+whose baseline fails is not carried: it becomes a target or a FAIL. The
+header carries `scope: delta`; `personas:` names who ran.
 
 ## Fingerprints
 
@@ -70,7 +98,9 @@ spec or plan line and the same failing input. The cluster takes the
 fingerprint of the earliest report (an earlier round's slug first, then
 persona order) and lists every persona. The other slugs go to `note:` as
 `also reported as <slug>`, so the ledger and the valve see one fingerprint
-per defect.
+per defect. Clusters are the one judgement in the merge: the skill writes
+them to `verification/clusters-round-N.json` (`{"<member slug>":
+"<cluster slug>"}`) and `report.py merge` applies them.
 
 ## Severity
 
@@ -80,28 +110,29 @@ per defect.
   that the spec promised.
 - `low`: cosmetic, wording, a nice-to-have the spec did not promise.
 
-## Lint (run by `adversarial-review` on the merged file)
+## Lint (`report.py lint` and `report.py finish` on the merged file)
 
 1. `verdict:` line present with one of the three values.
 2. Every `### C<n>:` in `spec.md` (except `status: removed-*`) appears as
    `### C<n> — PASS|FAIL|UNVERIFIABLE`.
-3. Every PASS has at least `min_attempts` numbered attempts under **each**
-   persona in `personas:` (default 3; 1 for `type: ux`).
+3. Every PASS that is not carried has at least `min_attempts` numbered
+   attempts under **each** persona in `personas:` (default 3; 1 for
+   `type: ux`). `max_attempts` is an instruction to the verifier, not a
+   lint rule: extra attempts are wasted time, not an invalid report.
 4. Every FAIL and UNVERIFIABLE has a finding with a `repro:` line (or
    `reason:` for env).
 5. `## Files opened` contains no repo-relative path with a source extension
    (`.java .kt .ts .tsx .js .py .go .rs .rb .cs .swift .scala .c .cpp .h`)
    that is not listed under `## Entry points` in the spec. Absolute paths
    (the verifier's own scratch payloads and scripts) are not checked.
-6. `verdict: CLEAN` only if fail = 0 **after triage**, unverifiable = 0,
-   and `## Spec-level findings` is empty.
-7. For every merged `### F-` block, earlier `round-*.md` files are searched
+6. `verdict: CLEAN` only if no finding is `triage: loop` and
+   unverifiable = 0 (`triage.md`).
+7. `## Coverage` counts match the claim sections.
+8. For every merged `### F-` block, earlier `round-*.md` files are searched
    for its fingerprint; when one matches, `repeat-of:` names that file's
    id. A merged block with `repeat-of: none` whose fingerprint appears in an
    earlier merged report, or whose persona block carried a `repeat-of`,
-   fails lint. A merge script kept in `verification/` is re-checked by this
-   rule every round.
-7. `## Coverage` counts match the claim sections.
+   fails lint.
 
 A report that says CLEAN and fails any rule is INVALID. The skill re-prompts
 the persona once with the failing rule numbers, then records INVALID.
