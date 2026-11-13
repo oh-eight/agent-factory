@@ -6,7 +6,8 @@ checkout), the test command decides killed or survived, and the survivors
 are written out for a reviewer to judge.
 
 Exit 0: no survivors. 1: survivors. 2: nothing to mutate. 3: the scratch
-copy could not be made or the unmutated tests fail there (use the hand path).
+copy could not be made, the unmutated tests fail there, or a mutant could
+not be run, so the result is incomplete (use the hand path).
 """
 import argparse
 import json
@@ -17,6 +18,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -261,9 +263,10 @@ def main(argv=None):
     if not chosen:
         return finish(2, "no added source line has a mechanical mutant")
 
-    os.makedirs(a.scratch, exist_ok=True)
+    scratch = os.path.abspath(a.scratch)
     jobs = max(1, min(a.jobs, len(chosen)))
-    trees = [os.path.join(os.path.abspath(a.scratch), "mut-wt-%d" % j) for j in range(jobs)]
+    # Only directories this run made: cleanup force-removes everything listed here.
+    trees, errors = [], []
 
     def cleanup():
         for wt in trees:
@@ -275,25 +278,39 @@ def main(argv=None):
                           "head_unchanged": git(repo, "rev-parse", "HEAD")[1].strip() == head}
 
     try:
-        for wt in trees:
+        for _ in range(jobs):
+            try:
+                os.makedirs(scratch, exist_ok=True)
+                wt = tempfile.mkdtemp(prefix="mut-wt-", dir=scratch)
+            except OSError as e:
+                cleanup()
+                return finish(3, "cannot create a scratch worktree under %s: %s" % (scratch, e))
+            trees.append(wt)
             if git(repo, "worktree", "add", "--detach", wt, head)[0] != 0:
                 cleanup()
                 return finish(3, "cannot create a scratch worktree at " + wt)
         base = [None] * jobs
 
         def prepare(j):
-            if a.setup:
-                c, _, tail = sh(a.setup, cwd=trees[j], shell=True)
-                if c != 0:
-                    base[j] = (c, 0, "setup failed: " + tail)
-                    return
-            base[j] = sh(a.test_cmd, cwd=trees[j], shell=True)
+            try:
+                if a.setup:
+                    c, _, tail = sh(a.setup, cwd=trees[j], shell=True)
+                    if c != 0:
+                        base[j] = (c, 0, "setup failed: " + tail)
+                        return
+                base[j] = sh(a.test_cmd, cwd=trees[j], shell=True)
+            except Exception as e:  # a lost worker must not read as a passing baseline
+                errors.append("%s: %s" % (type(e).__name__, e))
 
         threads = [threading.Thread(target=prepare, args=(j,)) for j in range(jobs)]
         for t in threads:
             t.start()
         for t in threads:
             t.join()
+        if errors or None in base:
+            cleanup()
+            return finish(3, "the unmutated tests could not be run in the scratch worktree: %s" % (
+                "; ".join(errors) or "no result"))
         bad = next((b for b in base if b[0] != 0), None)
         if bad:
             cleanup()
@@ -312,7 +329,13 @@ def main(argv=None):
                     m = todo.get_nowait()
                 except queue.Empty:
                     return
-                r = run_mutant(trees[j], m, a.test_cmd, timeout)
+                try:
+                    r = run_mutant(trees[j], m, a.test_cmd, timeout)
+                except Exception as e:  # counted below; a silent gap would read as "no survivors"
+                    with lock:
+                        errors.append("mutant %d %s:%d: %s: %s" % (m["n"], m["file"], m["line"],
+                                                                 type(e).__name__, e))
+                    return
                 with lock:
                     done.append(r)
                 print("%d/%d %s:%d %s %s" % (len(done), len(chosen), r["file"], r["line"], r["operator"],
@@ -332,6 +355,9 @@ def main(argv=None):
     res["killed"] = len(done) - res["survived"] - res["invalid"]
     valid = res["killed"] + res["survived"]
     res["score"] = "%d%%" % round(100.0 * res["killed"] / valid) if valid else "n/a"
+    if errors or len(done) != len(chosen):
+        return finish(3, "%d of %d mutants ran: %s" % (len(done), len(chosen),
+                                                    "; ".join(errors) or "a worker stopped early"))
     return finish(1 if res["survived"] else 0)
 
 

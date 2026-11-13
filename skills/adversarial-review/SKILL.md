@@ -73,9 +73,10 @@ python3 "$SCRIPTS/baseline.py" --spec "$S" --repo "<repo.path>" \
 $RP plan --delta <on|off>          # writes $V/plan-round-$N.json and prints it
 ```
 
-`baseline.py` runs every live claim's `check:` at this head. Exit 1 means
-some check failed; that is not a stop, the plan and the verifiers read the
-result. Exit 2 means a check left files in the repository: save
+`baseline.py` runs every live claim's `check:` at this head. Its exit is a
+sum: 1 means some check failed, which is not a stop, the plan and the
+verifiers read the result; 2 means a check left files in the repository.
+On exit 2 or 3 (the printed `dirty` list is not empty) save
 `git status --porcelain` to `$V/round-$N-tree.txt`, restore the tree as in
 step 4, add `check left files: <the "dirty" list>` to `run.log`, continue.
 
@@ -84,14 +85,18 @@ The plan decides who runs:
 - `scope: full` (round 1, or the reason the plan prints) → every persona
   in `personas`, each with `targets: all`, `baseline_only: none`.
 - `scope: delta` → the plan's `personas` map, persona → claim ids.
-  `retest` gets `targets` = the plan's `targets` and `baseline_only` = the
-  plan's `baseline_only`. `attacker` appears only when a target is a
-  `type: security` claim and gets those ids as `targets`,
-  `baseline_only: none`. Every other claim is carried from the round
-  that last attacked it.
-- `scope: delta` with an empty `personas` map → nothing to attack and every
-  carried claim has a passing check. Spawn nobody; go to step 5 with
-  `--personas none`.
+  `retest` gets `targets` = the plan's `targets`, `baseline_only` = the
+  plan's `baseline_only` and `recheck` = the plan's `recheck` list: every
+  finding the previous round sent back (`triage: loop`), including those
+  on a claim that kept its PASS and the spec-level and env ones. A claim
+  with such a finding is a target; a list with no claim behind it still
+  brings `retest`, with `targets: none`. `attacker` appears only when a
+  target is a `type: security` claim and gets those ids as `targets`,
+  `baseline_only: none`, `recheck: none`. Every other claim is carried
+  from the round that last attacked it.
+- `scope: delta` with an empty `personas` map → nothing to attack, nothing
+  to recheck, and every carried claim has a passing check. Spawn nobody;
+  go to step 5 with `--personas none`.
 
 Append `<iso> verify round $N plan scope=<scope> targets=<n> carried=<n>
 (<reason>)` to `run.log`. Never edit the plan to shrink a round; to force a
@@ -117,8 +122,9 @@ full text of `agents/verifier.md` followed by:
 - scratch: $V/scratch-round-N-<persona>/
 - previous_reports: <comma-separated paths> | none
 - scope: full | delta
-- targets: all | <claim ids>
+- targets: all | <claim ids> | none
 - baseline_only: none | <claim ids>
+- recheck: none | <"F-(N-1)-k fingerprint" of each entry in the plan's recheck list>
 - baselines: $V/baseline-round-N.json
 - min_attempts: 3
 - max_attempts: 6
@@ -216,6 +222,7 @@ No output and exit 0 → continue. Otherwise one line per problem:
 | `R4 no finding: C7` / `R4 no repro: C4 F-N-2` | FAIL or UNVERIFIABLE without a finding that has `repro:` or `reason:` |
 | `R5 src/foo.ts (personas)` | a repository source file opened outside `## Entry points` |
 | `R7 …` / `R8 …` | coverage line or `repeat-of:` wrong: a merge problem, re-run step 5 |
+| `R9 no recheck: F-1-2 <fingerprint> (retest)` / `R9 no rerun: …` | a finding the previous round sent back is neither reported again under its fingerprint nor marked `fixed` under `## Rechecks` / is marked `fixed` without the rerun |
 
 The lines name the persona at fault. Re-prompt that persona **once**: the
 same inputs plus `- relint: <the failing lines>` and
@@ -250,9 +257,10 @@ next round retries it. Notes get no ticket. Then:
 $RP finish        # verdict, coverage, ledger.json, spec statuses, lane
 ```
 
-`finish` writes the header verdict (CLEAN iff no finding is `loop` and no
-claim is UNVERIFIABLE; BLOCKED iff every claim is UNVERIFIABLE; else
-FINDINGS), updates `$V/ledger.json` (`open`, `fixed`, `deferred`, `noted`),
+`finish` exits 1 and writes nothing while an `R9` line stands: go back to
+step 6. Otherwise it writes the header verdict (CLEAN iff no finding is
+`loop` and no claim is UNVERIFIABLE; BLOCKED iff every claim is
+UNVERIFIABLE; else FINDINGS), updates `$V/ledger.json` (`open`, `fixed`, `deferred`, `noted`),
 stamps `pass-rN` / `fail-rN` on the claims in `$S`, and prints `lane`:
 
 - `fix` — every looped finding is an in-bound `implementation-bug` on a
@@ -314,9 +322,12 @@ is the file tracker and still produces a key.
   notes do not block; they are listed in the report and the final summary.
 - `security` findings and findings on claims of `type: security` always
   loop.
-- A carried claim is a claim whose text did not change and whose scripted
-  check, or hand-run baseline, passes at this head. Anything else is a
-  target.
+- A carried claim is a claim whose text did not change, that has no
+  finding sent back by the previous round, and whose scripted check, or
+  hand-run baseline, passes at this head. Anything else is a target.
+- A finding the previous round sent back is closed only by its rerun under
+  `## Rechecks`. Passing checks do not close it, and a round with one
+  unanswered is never CLEAN.
 - A dirty tree after the verifiers return is restored and the round is
   INVALID; the state dir is the only place this skill writes.
 - Scratch dirs live under `$V`, never inside the repository.

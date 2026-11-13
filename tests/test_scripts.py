@@ -175,6 +175,10 @@ RETEST_2 = HEADER.format(n=2, p="retest", scope="delta").replace("FINDINGS", "CL
 
 ## Spec-level findings
 
+## Rechecks
+- F-1-1 c2-word-accepted: fixed
+  1. `python3 calc.py a; echo $?` → exit 2
+
 ## Files opened
 calc.py
 
@@ -231,6 +235,33 @@ class Base(unittest.TestCase):
               json.dumps({"c2-letters-exit-zero": "c2-word-accepted", "_notes": {"c2-word-accepted": "same input"}}))
         self.json("plan", 1)
         return self.json("merge", 1, "--personas", "fuzzer,attacker")
+
+    def passing_round_one(self, edit=lambda text: text):
+        """A finished round 1 where every claim passes and has a check; `edit` decides which finding loops."""
+        spec_path = os.path.join(self.run_dir, "spec.md")
+        write(spec_path, read(spec_path).replace("- check: none (needs eyes)", "- check: test -s out.txt"))
+        write(os.path.join(self.run_dir, "history", "spec-round-1.md"), read(spec_path))
+        text = FUZZER_1.replace("### C2 - FAIL → F-1-1\n- baseline: `python3 calc.py a` → exit 0, differs from expect\n\n",
+                                passed("C2", "fuzzer"))
+        text = text[:text.index("### F-1-1 ")] + text[text.index("### F-1-2 "):]
+        write(os.path.join(self.v, "round-1-fuzzer.md"), edit(text))
+        self.json("plan", 1)
+        self.json("merge", 1, "--personas", "fuzzer")
+        triage = self.json("triage", 1, "--offline")
+        done = self.json("finish", 1)
+        self.assertEqual((done["pass"], done["fail"], done["unverifiable"]), (5, 0, 0))
+        write(os.path.join(self.v, "baseline-round-2.json"), json.dumps(
+            {"head": "fff999", "results": {c: {"exit": 0} for c in ("C1", "C2", "C3", "C5", "C6")}}))
+        return triage, done
+
+    def ledger(self):
+        return json.loads(read(os.path.join(self.v, "ledger.json")))
+
+    def retest(self, claims, rechecks, findings=""):
+        write(os.path.join(self.v, "round-2-retest.md"),
+              HEADER.format(n=2, p="retest", scope="delta") + claims + "## Findings\n" + findings +
+              "\n## Spec-level findings\n\n## Rechecks\n" + rechecks + "\n## Files opened\n\n## Coverage\nx\n")
+        return self.json("merge", 2, "--personas", "retest", "--head", "fff999")
 
 
 class SpecTest(Base):
@@ -378,6 +409,11 @@ class RoundTest(Base):
         self.assertEqual(plan["carried"], {"C1": 1, "C3": 1, "C6": 1})
         self.assertEqual(plan["security_targets"], [])
         self.assertEqual(plan["personas"], {"retest": ["C2", "C5", "C3"]})
+        self.assertEqual(plan["recheck"], [{"id": "F-1-1", "fingerprint": "c2-word-accepted", "claim": "C2"}])
+
+        write(os.path.join(self.v, "round-2-retest.md"), RETEST_2[:RETEST_2.index("## Rechecks")] + "## Files opened\n")
+        self.json("merge", 2, "--personas", "retest", "--head", "fff999")
+        self.assertIn("R9 no recheck: F-1-1 c2-word-accepted (retest)", self.report("lint", 2)[1])
 
         write(os.path.join(self.v, "round-2-retest.md"), RETEST_2)
         out = self.json("merge", 2, "--personas", "retest", "--head", "fff999")
@@ -387,6 +423,7 @@ class RoundTest(Base):
         self.assertIn("### C3 — PASS (carried r1)\n- baseline: read the output", text)
         self.assertIn("### C2 — PASS\n", text)
         self.assertIn("scope: delta", text)
+        self.assertIn("## Rechecks\n- F-1-1 c2-word-accepted: fixed (retest)\n  1. `python3 calc.py a; echo $?` → exit 2\n", text)
         self.assertEqual(self.report("lint", 2), (0, "", ""))
         self.json("triage", 2)
         done = self.json("finish", 2)
@@ -404,6 +441,7 @@ class RoundTest(Base):
         self.assertEqual(plan3["carried"]["C2"], 2)
         self.assertEqual(plan3["baseline_only"], ["C1", "C2", "C3", "C5", "C6"])
         self.assertEqual(plan3["personas"], {"retest": ["C1", "C2", "C3", "C5", "C6"]})
+        self.assertEqual(plan3["recheck"], [])
 
     def test_an_invalid_round_without_reports_still_leaves_a_report(self):
         done = self.json("finish", 1, "--invalid", "budget")
@@ -413,23 +451,97 @@ class RoundTest(Base):
         self.assertEqual(self.json("plan", 2)["scope"], "full")
 
     def test_a_scripted_only_round_needs_no_verifier(self):
-        self.round_one()
-        self.json("triage", 1, "--offline")
-        self.json("finish", 1)
-        spec_path = os.path.join(self.run_dir, "spec.md")
-        ok = read(os.path.join(self.v, "round-1.md")).replace("### C2 — FAIL → F-1-1", "### C2 — PASS")
-        write(os.path.join(self.v, "round-1.md"), ok)
-        write(spec_path, read(spec_path).replace("- check: none (needs eyes)", "- check: test -s out.txt"))
-        write(os.path.join(self.run_dir, "history", "spec-round-1.md"), read(spec_path))
-        write(os.path.join(self.v, "baseline-round-2.json"), json.dumps(
-            {"head": "fff999", "results": {c: {"exit": 0} for c in ("C1", "C2", "C3", "C5", "C6")}}))
+        triage, done = self.passing_round_one()
+        self.assertEqual((triage["loop"], done["verdict"]), ([], "CLEAN"))
         plan = self.json("plan", 2)
-        self.assertEqual((plan["scope"], plan["targets"], plan["personas"]), ("delta", [], {}))
+        self.assertEqual((plan["scope"], plan["targets"], plan["recheck"], plan["personas"]), ("delta", [], [], {}))
         self.json("merge", 2, "--personas", "none", "--head", "fff999")
-        self.assertIn("personas: none", read(os.path.join(self.v, "round-2.md")))
+        text = read(os.path.join(self.v, "round-2.md"))
+        self.assertIn("personas: none", text)
+        self.assertNotIn("## Rechecks", text)
         self.assertEqual(self.report("lint", 2), (0, "", ""))
         self.json("triage", 2)
         self.assertEqual(self.json("finish", 2)["verdict"], "CLEAN")
+
+    def test_a_looped_break_on_a_passing_claim_is_rechecked_before_it_counts_as_fixed(self):
+        triage, done = self.passing_round_one(lambda t: t.replace("- severity: medium\n- scope: out-of-bound",
+                                                                  "- severity: high\n- scope: out-of-bound"))
+        self.assertEqual((triage["loop"], done["verdict"], done["lane"]), (["F-1-1"], "FINDINGS", "spec"))
+        self.assertIn("### C1 — PASS\n", read(os.path.join(self.v, "round-1.md")))
+        plan = self.json("plan", 2)
+        self.assertEqual(plan["recheck"], [{"id": "F-1-1", "fingerprint": "c1-float-crash", "claim": "C1"}])
+        self.assertEqual((plan["targets"], plan["why"], plan["personas"]),
+                         (["C1"], {"C1": "open finding F-1-1 last round"}, {"retest": ["C1"]}))
+
+        # Every check passes, but a round nobody ran the repro in cannot close the finding.
+        self.json("merge", 2, "--personas", "none", "--head", "fff999")
+        self.assertIn("## Rechecks\n- F-1-1 c1-float-crash: missing\n", read(os.path.join(self.v, "round-2.md")))
+        self.assertEqual(self.report("lint", 2)[1].strip(), "R9 no recheck: F-1-1 c1-float-crash (retest)")
+        code, out, err = self.report("finish", 2)
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("R9 no recheck: F-1-1 c1-float-crash", err)
+        self.assertEqual(self.ledger()["c1-float-crash"], {"claim": "C1", "rounds": [1], "status": "open", "ticket": None})
+
+        self.retest(passed("C1", "retest"), "- F-1-1 c1-float-crash: fixed\n")
+        self.assertEqual(self.report("lint", 2)[1].strip(), "R9 no rerun: F-1-1 c1-float-crash (retest)")
+
+        self.retest(passed("C1", "retest"), "- F-1-1 c1-float-crash: fixed\n  1. `python3 calc.py 1.5` → exit 2\n")
+        self.assertIn("- F-1-1 c1-float-crash: fixed (retest)\n  1. `python3 calc.py 1.5` → exit 2\n",
+                      read(os.path.join(self.v, "round-2.md")))
+        self.assertEqual(self.report("lint", 2), (0, "", ""))
+        self.json("triage", 2, "--offline")
+        self.assertEqual(self.json("finish", 2)["verdict"], "CLEAN")
+        self.assertEqual(self.ledger()["c1-float-crash"]["status"], "fixed")
+
+    def test_a_looped_break_that_is_still_there_stays_open(self):
+        self.passing_round_one(lambda t: t.replace("- severity: medium\n- scope: out-of-bound",
+                                                   "- severity: high\n- scope: out-of-bound"))
+        self.json("plan", 2)
+        self.retest(passed("C1", "retest"), "- F-1-1 c1-float-crash: open\n",
+                    "### F-2-1  fingerprint: c1-float-crash  repeat-of: F-1-1\n- claim: C1\n"
+                    "- category: implementation-bug\n- severity: high\n- scope: out-of-bound\n"
+                    "- repro: python3 calc.py 1.5\n- observed: traceback\n- expected: a clean rejection\n")
+        self.assertIn("- F-1-1 c1-float-crash: open → F-2-1\n", read(os.path.join(self.v, "round-2.md")))
+        self.assertEqual(self.report("lint", 2), (0, "", ""))
+        self.assertEqual(self.json("triage", 2, "--offline")["loop"], ["F-2-1"])
+        self.assertEqual(self.json("finish", 2)["verdict"], "FINDINGS")
+        self.assertEqual(self.ledger()["c1-float-crash"], {"claim": "C1", "rounds": [1, 2], "status": "open",
+                                                           "ticket": None})
+
+        # The verifier says open but reports no finding under that fingerprint: nothing accounts for it.
+        self.retest(passed("C1", "retest"), "- F-1-1 c1-float-crash: open\n")
+        self.assertEqual(self.report("lint", 2)[1].strip(), "R9 no recheck: F-1-1 c1-float-crash (retest)")
+
+    def test_a_looped_spec_level_finding_brings_the_retest_verifier(self):
+        triage, done = self.passing_round_one(lambda t: t.replace("- severity: low", "- severity: medium"))
+        self.assertEqual((triage["loop"], done["lane"]), (["F-1-2"], "spec"))
+        plan = self.json("plan", 2)
+        self.assertEqual(plan["recheck"], [{"id": "F-1-2", "fingerprint": "spec-scope-wording", "claim": "spec"}])
+        self.assertEqual((plan["targets"], plan["baseline_only"], plan["personas"]), ([], [], {"retest": []}))
+
+        self.json("merge", 2, "--personas", "none", "--head", "fff999")
+        self.assertEqual(self.report("finish", 2)[0], 1)
+        self.assertEqual(self.ledger()["spec-scope-wording"]["status"], "open")
+
+        self.retest("", "- F-1-2 spec-scope-wording: fixed\n  1. read Scope beside C6 → it now says no arguments prints 0\n")
+        text = read(os.path.join(self.v, "round-2.md"))
+        self.assertEqual(text.count("(carried r1)"), 5)
+        self.assertEqual(self.report("lint", 2), (0, "", ""))
+        self.json("triage", 2)
+        self.assertEqual(self.json("finish", 2)["verdict"], "CLEAN")
+        self.assertEqual(self.ledger()["spec-scope-wording"]["status"], "fixed")
+
+    def test_a_persona_that_never_reported_is_not_a_recheck(self):
+        self.round_one()
+        path = os.path.join(self.v, "round-1.md")
+        write(path, read(path).replace("## Spec-level findings\n", "## Spec-level findings\n"
+                                       "### F-1-9  fingerprint: env-stranger-no-report  repeat-of: none\n- claim: spec\n"
+                                       "- category: env\n- severity: high\n- reason: persona returned no report\n\n"))
+        self.assertEqual(self.json("triage", 1, "--offline")["loop"], ["F-1-1", "F-1-9"])
+        self.json("finish", 1)
+        write(os.path.join(self.v, "baseline-round-2.json"), json.dumps(
+            {"results": {c: {"exit": 0} for c in ("C1", "C2", "C5", "C6")}}))
+        self.assertEqual([r["id"] for r in self.json("plan", 2)["recheck"]], ["F-1-1"])
 
     def test_a_security_target_brings_the_attacker_for_that_claim_only(self):
         sec = SPEC.replace("### C2: rejects words\n- type: negative", "### C2: rejects words\n- type: security")
@@ -559,11 +671,16 @@ class RepoTest(Base):
         code, _, _ = run_script("baseline.py", "--spec", spec_path, "--repo", self.repo, "--out", out,
                                 "--timeout", "1")
         res = json.loads(read(out))
-        self.assertEqual((code, res["results"]["C1"]["exit"], res["failed"]), (1, 124, ["C1"]))
+        self.assertEqual((code, res["results"]["C1"]["exit"], res["failed"]), (3, 124, ["C1"]),
+                         "a failed check must not hide the files another check left")
         self.assertEqual(res["dirty"], ["?? left-behind"])
         code, _, _ = run_script("baseline.py", "--spec", spec_path, "--repo", self.repo, "--out", out,
                                 "--only", "C2")
         self.assertEqual(code, 0, "the file was already there, so this run added nothing")
+        os.remove(os.path.join(self.repo, "left-behind"))
+        code, _, _ = run_script("baseline.py", "--spec", spec_path, "--repo", self.repo, "--out", out,
+                                "--only", "C2")
+        self.assertEqual((code, json.loads(read(out))["failed"]), (2, []))
 
     def mutate(self, test_cmd, *extra):
         out = os.path.join(self.tmp, "mutation.json")
@@ -596,6 +713,25 @@ class RepoTest(Base):
         self.assertIn("unmutated tests fail", res["problem"])
         self.assertEqual(md, "")
         self.assertTrue(res["cleanup"]["scratch_removed"])
+
+    def test_mutation_run_removes_only_the_worktrees_it_made(self):
+        theirs = os.path.join(self.tmp, "scratch", "mut-wt-0", "keep.txt")
+        write(theirs, "someone else's scratch\n")
+        code, res, _, log = self.mutate("python3 -m unittest -q test_calc")
+        self.assertEqual(code, 1, log)
+        self.assertEqual(read(theirs), "someone else's scratch\n")
+        self.assertTrue(res["cleanup"]["scratch_removed"])
+        self.assertEqual(os.listdir(os.path.join(self.tmp, "scratch")), ["mut-wt-0"])
+
+    def test_mutation_run_fails_when_a_mutant_could_not_be_run(self):
+        # The baseline passes and then removes the file every mutant needs.
+        code, res, md, log = self.mutate("python3 -m unittest -q test_calc && rm calc.py")
+        self.assertEqual(code, 3, log)
+        self.assertRegex(res["problem"], r"^0 of \d+ mutants ran: mutant 1 calc\.py:")
+        self.assertEqual(res["mutants"], [])
+        self.assertIn("FileNotFoundError", res["problem"])
+        self.assertEqual(md, "", "an incomplete run must not look like a finished mutation report")
+        self.assertEqual(res["cleanup"], {"scratch_removed": True, "status_unchanged": True, "head_unchanged": True})
 
     def test_mutation_run_respects_the_limit(self):
         code, res, _, log = self.mutate("python3 -m unittest -q test_calc", "--max", "2", "--jobs", "1")
@@ -651,6 +787,14 @@ class CostsTest(Base):
         self.assertEqual(code, 1, "wall minutes since January are over the budget")
         self.assertIn("over: wall", out)
         self.assertIn("checkpoint round=2", read(os.path.join(self.run_dir, "run.log")))
+
+    def test_checkpoint_stops_when_the_inner_passes_are_spent(self):
+        code, out, err = run_script("costs.py", "checkpoint", "--run", self.run_dir, "--round", "1", "--inner", "3")
+        self.assertEqual(code, 0, out + err)
+        code, out, _ = run_script("costs.py", "checkpoint", "--run", self.run_dir, "--round", "1", "--inner", "4")
+        self.assertIn("inner=4/3", out)
+        self.assertEqual(code, 1)
+        self.assertIn("over: inner", out)
 
 
 if __name__ == "__main__":

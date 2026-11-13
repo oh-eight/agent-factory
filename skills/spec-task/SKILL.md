@@ -293,7 +293,7 @@ python3 "$SCRIPTS/mutate.py" --repo "$REPO" --since "<base sha>" \
 | 0 | every mutant killed | `mutation.md` is final; no auditor |
 | 1 | survivors, written with `- claim: unjudged` | spawn the auditor with `mode: judge`, `mechanical: $B/mutants/mutate.json` |
 | 2 | no added line has a mechanical mutant | spawn the auditor with `mode: full`, `mechanical: none` |
-| 3 | no scratch worktree, or the tests fail there | same as 2; note the script's `problem` in `summary.md` `## Open` |
+| 3 | no scratch worktree, the tests fail there, or a mutant could not be run (the result is incomplete) | same as 2; note the script's `problem` in `summary.md` `## Open` |
 
 Auditor inputs: `key`, `round`, `spec`, `cartography`, `repo`, `base`,
 `qa_report`, `scratch` (`$B/mutants/`), `max_mutants: 10`, `output`
@@ -348,9 +348,11 @@ Each id under `failed` is a blocking finding for step 9
 the command itself is wrong (not found, wrong path, needs something
 "How to run" does not set up): that one goes to the spec-writer
 (`mode: revise`, `lint` input `CHECK C<n>: <tail>`), then re-run with
-`--only C<n>`. Exit 2 (a check left files in the repository): restore the
-tree with `git checkout -- . && git clean -fd -- <the "dirty" paths>` and
-send that check to the spec-writer the same way. The verifiers start from
+`--only C<n>`. The exit is a sum, 1 for a failed check and 2 for a check
+that left files in the repository. On exit 2 or 3 (`dirty` is not empty),
+whether or not a check also failed: restore the tree with
+`git checkout -- . && git clean -fd -- <the "dirty" paths>` and send the
+check that left them to the spec-writer the same way. The verifiers start from
 these checks; a claim that cannot pass its own check is not ready for them.
 
 Output: `$B/burn-in.md`, `$B/checks.json`.

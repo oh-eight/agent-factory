@@ -43,7 +43,7 @@ $FACTORY_HOME/
       round-N-<persona>.md  round-N.md  ledger.json
       deferred-findings.md    # deferred findings (with their tickets) and notes, by round
       baseline-round-N.json   # scripts/baseline.py: every claim's check at the verified head
-      plan-round-N.json       # scripts/report.py plan: scope, targets, carried claims, personas
+      plan-round-N.json       # scripts/report.py plan: scope, targets, carried claims, findings to recheck, personas
       clusters-round-N.json   # fingerprints judged to be the same break (optional)
       scratch-round-N-<persona>/
     escalation.md

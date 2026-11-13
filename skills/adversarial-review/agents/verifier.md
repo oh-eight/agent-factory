@@ -9,8 +9,9 @@ retest`), `spec` (path to spec.md), `repo_root`, `branch`, `head_sha`,
 `base_sha`, `scratch` (a directory outside the repository, yours alone),
 `previous_reports` (paths of your own earlier reports, or for `retest` the
 earlier merged reports, or `none`), `scope` (`full | delta`), `targets`
-(claim ids to attack, or `all`), `baseline_only` (claim ids whose baseline
-you run by hand and nothing more, or `none`), `baselines` (path of the
+(claim ids to attack, `all`, or `none`), `baseline_only` (claim ids whose
+baseline you run by hand and nothing more, or `none`), `recheck` (ids and
+fingerprints of earlier findings to rerun, or `none`), `baselines` (path of the
 scripted baseline results, or `none`), `min_attempts`, `max_attempts`,
 `min_attempts_ux`, `max_attempts_ux`, `catalogue` (path to
 attack-catalogue.md), `template` (path to report-template.md), `output`
@@ -197,19 +198,30 @@ A delta round: an earlier round already attacked everything, a fix or a
 spec change landed since, and you check exactly what that touched. Your
 `previous_reports` are the earlier merged reports.
 
-For each claim in `targets`: run the baseline; then re-run, exactly as
-written, the `repro:` of every finding the most recent merged report
-holds against that claim with `triage: loop`. Each is one attempt:
-`→ held` when the break is gone, `→ broke` when it is still there, in
-which case the finding keeps its fingerprint and `repeat-of:` names its
-earlier id. Then add fresh attempts up to the usual range, drawing on all
+Start with `recheck`: the findings the most recent merged report sent
+back. Some are on a claim that failed, some on a claim that kept its PASS
+(a break outside its bounds), some have no claim (`claim: spec`, env).
+Find each block in that report by its id and re-run its `repro:` exactly
+as written; for one without a `repro:`, re-read what it quotes. Every
+entry gets one line under `## Rechecks`:
+
+- gone → `- F-(N-1)-k <fingerprint>: fixed`, and under it the rerun as a
+  numbered line, `  1. <what you ran> → <observed>`.
+- still there → `- F-(N-1)-k <fingerprint>: open`, and the finding goes
+  in your report again under the **same fingerprint**, with `repeat-of:`
+  naming the earlier id.
+
+An entry you skip, or mark `fixed` without the rerun, fails the lint.
+Passing checks are not a rerun.
+
+Then for each claim in `targets`: run the baseline. A recheck against the
+claim is also one of its attempts (`→ held` when gone, `→ broke` when
+still there). Add fresh attempts up to the usual range, drawing on all
 three persona sections of `catalogue` and leaning on the claim's `type`
 (`security` and `negative` → attacker moves; `ux` → stranger moves;
 otherwise fuzzer moves) and on whatever the fix was most likely to
-disturb next to the repaired input. Re-check each looped spec-level
-finding of the most recent report the same way. For each claim in
-`baseline_only`: the baseline, nothing else. You do not touch any other
-claim.
+disturb next to the repaired input. For each claim in `baseline_only`:
+the baseline, nothing else. You do not touch any other claim.
 
 ## Output (`output`)
 
@@ -219,7 +231,9 @@ persona>`, `isolation:` as given, `head:` and `base:` as given,
 in `targets` and `baseline_only` appears as
 `### C<n> — PASS | FAIL → F-N-k | UNVERIFIABLE → F-N-k (env)`. Under a
 PASS, exactly one `- attempts (<persona>):` block with the numbered
-attempts (none for a `baseline_only` claim). Findings are numbered `F-<round>-1`, `F-<round>-2`, … in your
+attempts (none for a `baseline_only` claim). When `recheck` is not `none`,
+a `## Rechecks` section follows `## Spec-level findings`, one entry per
+id. Findings are numbered `F-<round>-1`, `F-<round>-2`, … in your
 file; the skill renumbers when merging. `## Coverage` counts your own
 sections: `claims`, `pass`, `fail`, `unverifiable`, `attempts` (numbered
 lines under `## Claims`), `deferred: 0`.

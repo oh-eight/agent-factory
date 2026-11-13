@@ -86,7 +86,8 @@ Invoke `adversarial-review KEY`. Read the merged verdict from
 
 Rounds after the first are delta rounds when the previous one was valid
 (`adversarial-review` step 2): only failed and changed claims are
-attacked, the rest are carried on their scripted checks. Deferred
+attacked, every finding sent back is rerun, and the rest are carried on
+their scripted checks. Deferred
 findings and notes never loop; they are in
 `verification/deferred-findings.md`.
 

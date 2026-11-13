@@ -19,6 +19,7 @@ import spec as speclib  # noqa: E402
 HEAD_RE = speclib.HEAD_RE
 FIND_RE = re.compile(r"^### (F-\d+-\d+)\s+fingerprint:\s*(\S+)(.*)$")
 ATTEMPT_RE = re.compile(r"^  \d+\. ")
+RECHECK_RE = re.compile(r"^- (F-\d+-\d+)(?:\s+(\S+))?:\s*(fixed|open|missing)\b")
 SEV = {"low": 0, "medium": 1, "high": 2}
 SRC_EXT = speclib.SOURCE_EXT + "|c|cpp|h"
 COVERAGE = "claims: %d  pass: %d  fail: %d  unverifiable: %d  attempts: %d  deferred: %d"
@@ -105,7 +106,15 @@ def parse_report(text):
                     cur["fields"].setdefault(field, f.group(2))
                 elif field and l.startswith(" ") and l.strip():
                     cur["fields"][field] += "\n" + l
-    return {"meta": meta, "claims": claims, "findings": findings,
+    rechecks, cur = OrderedDict(), None
+    for l in secs.get("Rechecks", []):
+        m = RECHECK_RE.match(l)
+        if m:
+            cur = {"fp": m.group(2), "state": m.group(3), "runs": []}
+            rechecks[m.group(1)] = cur
+        elif cur is not None and ATTEMPT_RE.match(l):
+            cur["runs"].append(l)
+    return {"meta": meta, "claims": claims, "findings": findings, "rechecks": rechecks,
             "env": [l for l in secs.get("Environment", []) if l.strip()],
             "files": [l.strip() for l in secs.get("Files opened", []) if l.strip()],
             "coverage": next((l for l in secs.get("Coverage", []) if l.strip()), "")}
@@ -175,11 +184,26 @@ def squash(s):
     return re.sub(r"\s+", " ", s).strip()
 
 
+def recheck_gaps(run, rep):
+    """R9 lines: findings the previous round sent back that this round neither reports again nor shows fixed."""
+    found = {f["fp"] for f in rep["findings"]}
+    out = []
+    for r in load_json(run.aux("plan"), {}).get("recheck") or []:
+        if r["fingerprint"] in found:
+            continue
+        got = rep["rechecks"].get(r["id"])
+        if not got or got["state"] != "fixed":
+            out.append("R9 no recheck: %s %s (retest)" % (r["id"], r["fingerprint"]))
+        elif not got["runs"]:
+            out.append("R9 no rerun: %s %s (retest)" % (r["id"], r["fingerprint"]))
+    return out
+
+
 # ---------------------------------------------------------------- plan
 
 def cmd_plan(run, a):
     plan = {"round": run.n, "scope": "full", "reason": "", "previous": None, "targets": list(run.live),
-            "baseline_only": [], "carried": {}, "security_targets": []}
+            "baseline_only": [], "carried": {}, "security_targets": [], "recheck": []}
     base = load_json(run.aux("baseline"), {}).get("results", {})
     prev_path = run.merged(run.n - 1)
     snap = os.path.join(run.dir, "history", "spec-round-%d.md" % (run.n - 1))
@@ -194,6 +218,18 @@ def cmd_plan(run, a):
         plan["reason"] = "no spec snapshot for round %d" % (run.n - 1)
     else:
         changed = set(speclib.changed_claims(speclib.read(snap), run.spec_text))
+        # Every finding the last round sent back is rerun, whatever its claim's verdict was: an
+        # out-of-bound break leaves the claim PASS, a spec-level or env finding has no claim at all.
+        recheck, looped = [], {}
+        for f in prev["findings"]:
+            claim = f["fields"].get("claim", "spec").strip()
+            if f["fields"].get("triage", "").strip() != "loop" or (claim != "spec" and claim not in run.live):
+                continue
+            if re.match(r"^env-.+-no-report$", f["fp"]):
+                continue  # written by the merge; the claims that persona owed are UNVERIFIABLE, so targets
+            recheck.append({"id": f["id"], "fingerprint": f["fp"], "claim": claim})
+            if claim != "spec":
+                looped.setdefault(claim, f["id"])
         targets, why = [], {}
         for c in run.live:
             pc = prev["claims"].get(c)
@@ -201,6 +237,8 @@ def cmd_plan(run, a):
                 why[c] = "not in the round %d report" % (run.n - 1)
             elif pc["verdict"] != "PASS":
                 why[c] = pc["verdict"] + " last round"
+            elif c in looped:
+                why[c] = "open finding %s last round" % looped[c]
             elif c in changed:
                 why[c] = "claim text changed"
             elif c in base and base[c].get("exit") != 0:
@@ -211,7 +249,8 @@ def cmd_plan(run, a):
         if len(targets) > a.max_share * len(run.live):
             plan["reason"] = "%d of %d claims are targets" % (len(targets), len(run.live))
         else:
-            plan.update(scope="delta", targets=targets, why=why, reason="round %d was valid" % (run.n - 1))
+            plan.update(scope="delta", targets=targets, why=why, recheck=recheck,
+                        reason="round %d was valid" % (run.n - 1))
             for c in run.live:
                 if c in why:
                     continue
@@ -222,7 +261,7 @@ def cmd_plan(run, a):
     plan["personas"] = None
     if plan["scope"] == "delta":
         plan["personas"] = {}
-        if plan["targets"] or plan["baseline_only"]:
+        if plan["targets"] or plan["baseline_only"] or plan["recheck"]:
             plan["personas"]["retest"] = plan["targets"] + plan["baseline_only"]
         if plan["security_targets"]:
             plan["personas"]["attacker"] = plan["security_targets"]
@@ -288,7 +327,7 @@ def cmd_merge(run, a):
             reports[p] = parse_report(speclib.read(run.persona(p)))
         else:
             reports[p] = {"meta": {}, "claims": OrderedDict(), "env": ["- persona returned no report"], "files": [],
-                          "missing": True, "findings": [{
+                          "rechecks": {}, "missing": True, "findings": [{
                               "id": "F-%d-0" % run.n, "fp": "env-%s-no-report" % p, "level": "claim", "repeat_of": "none",
                               "fields": OrderedDict([("claim", "spec"), ("category", "env"), ("severity", "high"),
                                                      ("reason", "persona returned no report")])}]}
@@ -396,6 +435,18 @@ def cmd_merge(run, a):
     for key in order:
         if groups[key]["level"] == "spec":
             out += merged_finding(run, key, groups[key], notes) + [""]
+    if plan.get("recheck"):
+        out.append("## Rechecks")
+        for r in plan["recheck"]:
+            label = "- %s %s: " % (r["id"], r["fingerprint"])
+            fixed = next((p for p in personas if reports[p]["rechecks"].get(r["id"], {}).get("state") == "fixed"), None)
+            if r["fingerprint"] in groups:
+                out.append(label + "open → " + groups[r["fingerprint"]]["id"])
+            elif fixed:
+                out += [label + "fixed (%s)" % fixed] + reports[fixed]["rechecks"][r["id"]]["runs"]
+            else:
+                out.append(label + "missing")
+        out.append("")
     files = sorted({f for p in personas for f in reports[p]["files"]})
     out += ["## Files opened"] + files + ["", "## Coverage", "pending", ""]
     out[-2] = coverage_line(out)
@@ -481,6 +532,8 @@ def cmd_lint(run, a):
             for pf in r["findings"]:
                 if clusters.get(pf["fp"], pf["fp"]) == f["fp"] and pf["repeat_of"] != "none":
                     out.append("R8 %s %s: %s reported repeat-of %s" % (f["id"], f["fp"], p, pf["repeat_of"]))
+
+    out += recheck_gaps(run, rep)
 
     for l in out:
         print(l)
@@ -617,6 +670,7 @@ def update_ledger(run, rep, verdict):
             e["status"] = "noted"
         else:
             e["status"] = "open"
+    # Absence proves a fix in a delta round too: finish refuses a round with an unanswered recheck (R9).
     if verdict != "INVALID":
         for fp, e in ledger.items():
             if e["status"] == "open" and fp not in seen:
@@ -635,6 +689,12 @@ def cmd_finish(run, a):
             "## Spec-level findings", "", "## Files opened", "", "## Coverage", "", ""]))
     lines = speclib.read(path).split("\n")
     rep = parse_report("\n".join(lines))
+    gaps = [] if a.invalid else recheck_gaps(run, rep)
+    if gaps:
+        # Writing a verdict here would mark an unchecked finding fixed in the ledger.
+        print("\n".join(gaps + ["finish refused: re-prompt the retest verifier, or record the round with --invalid"]),
+              file=sys.stderr)
+        return 1
     loops = [f for f in rep["findings"] if f["fields"].get("triage", "").strip() == "loop"]
     verdicts = [c["verdict"] for c in rep["claims"].values()]
     unv = verdicts.count("UNVERIFIABLE")
@@ -716,7 +776,7 @@ def main(argv=None):
     p.add_argument("--head")
     p.add_argument("--base")
     p.add_argument("--isolation", default="subagent")
-    p = cmd("lint", cmd_lint, "rules 1-5, 7, 8 on the merged report; exit 1 on any failure")
+    p = cmd("lint", cmd_lint, "rules 1-5 and 7-9 on the merged report; exit 1 on any failure")
     p.add_argument("--min", type=int, default=3)
     p.add_argument("--min-ux", type=int, default=1)
     p = cmd("triage", cmd_triage, "apply the blocking rule, write triage lines and deferred-findings.md")

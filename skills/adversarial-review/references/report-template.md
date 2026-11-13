@@ -58,6 +58,13 @@ claim, claims that cannot be verified as written, bounds too vague to
 decide membership. Each becomes a finding with category spec-gap and
 claim "spec".>
 
+## Rechecks
+<Delta rounds only, when the plan has a `recheck` list. One entry per
+finding the previous round sent back.>
+- F-(N-1)-2 <fingerprint>: fixed
+  1. <its repro as rerun> → <observed>
+- F-(N-1)-5 <fingerprint>: open        # the finding is reported again, same fingerprint
+
 ## Files opened
 <Every path read during the run, one per line, including scratch files.>
 
@@ -85,6 +92,19 @@ claim's scripted `check:` at the new head, or, for `check: none`, the
 baseline the retest verifier ran by hand (no attempts). A carried claim
 whose baseline fails is not carried: it becomes a target or a FAIL. The
 header carries `scope: delta`; `personas:` names who ran.
+
+A claim's verdict does not say everything the previous round sent back: a
+high break outside a claim's bounds leaves the claim PASS, and a
+spec-level or env finding has no claim. So the plan also lists every
+`triage: loop` finding of the previous round under `recheck`. A claim with
+one is a target, and the retest verifier runs even when no claim is.
+Each entry ends the round in one of two ways: reported again under the
+same fingerprint, or `fixed` under `## Rechecks` with the rerun that shows
+it. The merged file names which (`fixed (retest)`, `open → F-N-k`, or
+`missing` when the verifier left it out). Passing scripted checks never
+close a finding. The one finding not listed is the merge's own
+`env-<persona>-no-report`: the claims that persona owed are UNVERIFIABLE,
+so they are targets already.
 
 ## Fingerprints
 
@@ -133,6 +153,10 @@ them to `verification/clusters-round-N.json` (`{"<member slug>":
    id. A merged block with `repeat-of: none` whose fingerprint appears in an
    earlier merged report, or whose persona block carried a `repeat-of`,
    fails lint.
+9. Every entry of the plan's `recheck` list is either a finding of this
+   round with the same fingerprint or a `fixed` line under `## Rechecks`
+   with at least one numbered rerun. `report.py finish` refuses the round
+   while this rule fails, unless it is recorded `--invalid`.
 
 A report that says CLEAN and fails any rule is INVALID. The skill re-prompts
 the persona once with the failing rule numbers, then records INVALID.

@@ -143,7 +143,7 @@ Schema:
 }
 ```
 
-Update rules each round (`report.py ledger`, step 7 of the skill):
+Update rules each round (`report.py finish`, step 7 of the skill):
 
 - a fingerprint in this round's merged report: append the round number to
   `rounds`; `status` is `deferred` with its `ticket` when triage deferred
@@ -151,8 +151,10 @@ Update rules each round (`report.py ledger`, step 7 of the skill):
   finding.
 - a fingerprint already `open` that is **absent** from this round: set
   `status: fixed`. It stays in the file as a record. In a delta round
-  this is still sound: a claim with an open finding is always a target,
-  and the retest verifier re-runs every open repro.
+  this is still sound, and not because the checks pass: every finding the
+  previous round sent back is in the plan's `recheck` list, whatever its
+  claim's verdict, and `finish` refuses a round in which one of them is
+  neither reported again nor shown `fixed` with its rerun (lint rule 9).
 - a `deferred` or `noted` entry is never reopened or marked fixed.
 - an INVALID round records its findings as `open` but marks nothing
   `fixed`, because absence in a round that failed lint proves nothing.

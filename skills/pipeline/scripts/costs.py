@@ -119,7 +119,8 @@ def cmd_checkpoint(a):
     print(line)
     over = [name for name, used, limit in (("rounds", a.round, budget["max_rounds"] + 1),
                                            ("spawns", spawns, budget["max_agent_spawns"] + 1),
-                                           ("wall", wall, budget["max_wall_minutes"] + 1)) if used >= limit]
+                                           ("wall", wall, budget["max_wall_minutes"] + 1),
+                                           ("inner", a.inner, budget["max_inner_passes"] + 1)) if used >= limit]
     if over:
         print("over: " + ", ".join(over))
     return 1 if over else 0

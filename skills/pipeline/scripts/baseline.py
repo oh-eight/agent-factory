@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Run every live claim's `check:` command at the current head and record the results.
 
-Exit 0 when every check passed, 1 when any failed or timed out, 2 when all
-passed but a check left files in the repository. Never cleans the tree.
+Exit 0 when every check passed and the tree is as it was. Otherwise the sum
+of 1 (a check failed or timed out) and 2 (a check left files in the
+repository, listed under "dirty"). Never cleans the tree.
 """
 import argparse
 import json
@@ -79,7 +80,7 @@ def main(argv=None):
     speclib.write_whole(a.out, json.dumps(out, indent=1) + "\n")
     print(json.dumps({"head": out["head"], "passed": len(out["results"]) - len(out["failed"]),
                       "failed": out["failed"], "none": out["none"], "dirty": out["dirty"], "out": a.out}))
-    return 1 if out["failed"] else 2 if out["dirty"] else 0
+    return (1 if out["failed"] else 0) + (2 if out["dirty"] else 0)
 
 
 if __name__ == "__main__":

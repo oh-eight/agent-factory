@@ -120,8 +120,9 @@ inside a claim's stated bounds, a security problem, or a claim nobody
 could check. Smaller findings and breaks outside the bounds become
 follow-up tickets or notes instead of another round
 (`skills/adversarial-review/references/triage.md`). After the first round
-only the claims that failed or changed are attacked again; the rest are
-carried on the scripted `check:` each claim carries. A valve escalates
+only the claims that failed or changed are attacked again and every
+finding that was sent back is rerun; the rest are carried on the scripted
+`check:` each claim carries. A valve escalates
 instead after five rounds, a repeated finding, or a blown budget; the
 dashboard shows the one question that unblocks it.
 
