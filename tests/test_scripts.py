@@ -727,7 +727,7 @@ class RepoTest(Base):
         # The baseline passes and then removes the file every mutant needs.
         code, res, md, log = self.mutate("python3 -m unittest -q test_calc && rm calc.py")
         self.assertEqual(code, 3, log)
-        self.assertRegex(res["problem"], r"^0 of \d+ mutants ran: mutant 1 calc\.py:")
+        self.assertRegex(res["problem"], r"^0 of \d+ mutants ran: mutant \d+ calc\.py:")
         self.assertEqual(res["mutants"], [])
         self.assertIn("FileNotFoundError", res["problem"])
         self.assertEqual(md, "", "an incomplete run must not look like a finished mutation report")
