@@ -16,10 +16,12 @@ every change on the dashboard.
 | `auto_merge` | false | | merge without the `merge` gate (ignored unless `gates` lacks `merge`) |
 | `pr_ready` | false | | open PRs ready for review instead of draft |
 | `parallel` | 2 | | dispatcher slots |
-| `personas` | `["fuzzer","attacker","stranger"]` | | verifier personas of a full round |
+| `personas` | `["fuzzer","attacker","stranger"]` | | verifier personas a full round may spawn; `verify.partition` decides which claims each one gets |
 | `verify.delta` | true | | after a valid round, attack only failed and changed claims and carry the rest on their scripted checks; `false` makes every round full |
-| `verify.min_attempts` | 3 | | fewest attempts per persona on a PASS (`type: ux` claims: 1) |
-| `verify.max_attempts` | 6 | | most attempts per persona on one claim (`type: ux` claims: 2) |
+| `verify.partition` | true | | in a full round give each claim to the personas that fit its type: `security` and `negative` → attacker and fuzzer; `functional`, `perf`, `compat` → fuzzer; `ux` → stranger. An object replaces rows (`{"functional": ["fuzzer","attacker"]}`); `false` sends every claim to every persona |
+| `verify.min_attempts` | 3 | | fewest attempts per persona on a PASS, for claim types `verify.attempts` does not name (`security`, `negative`) |
+| `verify.max_attempts` | 6 | | most attempts per persona on one claim, for the same types |
+| `verify.attempts` | `{"functional":[2,4],"perf":[2,4],"compat":[2,4],"ux":[1,2]}` | | `[fewest, most]` attempts per persona by claim type; an entry replaces the range for that type |
 | `verify.check_timeout` | 120 | | seconds one claim's `check:` command may run |
 | `mutation` | true | | run mutants against QA's tests (scripted first, the auditor on survivors) |
 | `burn_in_runs` | 5 | yes | times each new test is run for flakiness |

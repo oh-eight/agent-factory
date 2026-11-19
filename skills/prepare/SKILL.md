@@ -188,6 +188,13 @@ A fingerprint that already appears in `verification/ledger.json` with
 `status: open` for round N-1 is marked `repeat` in the table; the valve in
 `pipeline` decides what that means, prepare only records it.
 
+A claim that rounds N-2 and N-1 both sent back (`repeat_claims` in the
+output of `report.py finish`, the `## Premise checks` section of
+`report.py loop-findings --round N-1`) gets one more line under the
+delta: `premise: C<n> — <what the last change assumed>; test: <one
+command that shows whether it holds>`. The spec-writer and the builder
+start from that line instead of from the last patch.
+
 Append a `## Round N delta` section in the shape given in the template:
 the classification table, then one short paragraph per `spec-gap` with
 the proposed claim change, then any new sources or related items found in

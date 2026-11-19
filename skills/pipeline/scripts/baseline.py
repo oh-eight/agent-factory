@@ -4,10 +4,14 @@
 Exit 0 when every check passed and the tree is as it was. Otherwise the sum
 of 1 (a check failed or timed out) and 2 (a check left files in the
 repository, listed under "dirty"). Never cleans the tree.
+
+With --setup the setup command of `## How to run` runs first. When it fails
+no check is run and the exit code is 4.
 """
 import argparse
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -31,6 +35,23 @@ def command_of(check):
     if len(c) > 1 and c.startswith("`") and c.endswith("`") and c.count("`") == 2:
         c = c[1:-1]
     return c
+
+
+def setup_command(text):
+    """The first backticked command of the `- setup:` bullet under `## How to run`, or None."""
+    bullet = None
+    for line in speclib.sections(text).get("How to run", []):
+        if line.startswith("- "):
+            if bullet is not None:
+                break
+            if line.startswith("- setup:"):
+                bullet = line[len("- setup:"):]
+        elif bullet is not None:
+            if line.startswith("```"):
+                break
+            bullet += " " + line.strip()
+    m = re.search(r"`([^`]+)`", bullet or "")
+    return m.group(1).strip() if m and not bullet.strip().lower().startswith("none") else None
 
 
 def run_check(cmd, repo, timeout):
@@ -58,13 +79,27 @@ def main(argv=None):
     ap.add_argument("--out", required=True, help="JSON file to write")
     ap.add_argument("--only", help="comma-separated claim ids")
     ap.add_argument("--timeout", type=int, default=120, help="seconds per check")
+    ap.add_argument("--setup", action="store_true", help="run the setup command of How to run before the checks")
+    ap.add_argument("--setup-timeout", type=int, default=900, help="seconds for the setup command")
     a = ap.parse_args(argv)
 
     repo = os.path.abspath(a.repo)
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     only = {c.strip() for c in a.only.split(",")} if a.only else None
+    text = speclib.read(a.spec)
+    out = {"head": git(repo, "rev-parse", "HEAD").strip(), "setup": None, "results": {}, "none": [], "failed": [],
+           "dirty": []}
+    cmd = setup_command(text) if a.setup else None
+    if cmd:
+        out["setup"] = run_check(cmd, repo, a.setup_timeout)
+        out["setup"]["cmd"] = out["setup"].pop("check")
+        print("setup exit %d (%.1fs)" % (out["setup"]["exit"], out["setup"]["seconds"]), file=sys.stderr)
+        if out["setup"]["exit"] != 0:
+            speclib.write_whole(a.out, json.dumps(out, indent=1) + "\n")
+            print(json.dumps({"head": out["head"], "setup": out["setup"], "out": a.out}))
+            return 4
     before = set(git(repo, "status", "--porcelain").splitlines())
-    out = {"head": git(repo, "rev-parse", "HEAD").strip(), "results": {}, "none": [], "failed": [], "dirty": []}
-    for c in speclib.parse_claims(speclib.read(a.spec)):
+    for c in speclib.parse_claims(text):
         if not c["live"] or (only is not None and c["id"] not in only):
             continue
         cmd = command_of(c["fields"].get("check", ""))

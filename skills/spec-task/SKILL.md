@@ -85,7 +85,7 @@ Copy this and track it:
 ```
 - [ ] 1. spec-writer (full, delta or re-spec)
 - [ ] 2. intent-verifier ∥ spec-critic → intent-gaps.md, revision pass(es)
-- [ ] 3. Spec lint, snapshot to history/
+- [ ] 3. Spec lint and claim freeze, snapshot to history/
 - [ ] 4. Gate `spec` when enabled
 - [ ] 5. builder, confirm pushed
 - [ ] 6. qa ∥ security ∥ ux
@@ -113,7 +113,10 @@ re-attacks exactly those claims. Track this list instead of the one above:
 ```
 
 - b printing nothing means the lane is stale: set `status.lane: spec`,
-  `stage: prepare`, return `lane: spec — no looped findings`.
+  `stage: prepare`, return `lane: spec — no looped findings`. Its file
+  ends with `## Premise checks` when a claim was sent back two rounds
+  running: the builder tests what the last fix assumed before it changes
+  code (`agents/builder.md`, step 9).
 - c: qa's retest adds one regression test per finding. A non-empty
   `## Disputed` in the builder's report (the finding is the spec's fault
   or needs a decision) ends the lane: write `summary.md` with
@@ -198,14 +201,19 @@ Output: `$B/intent-checks.md`, `$B/intent-gaps.md`, `$B/spec-critique.md`.
 ```bash
 S="$RUN/spec.md"
 python3 "$SCRIPTS/spec.py" lint "$S"     # one line per problem, exit 1 when any
+python3 "$SCRIPTS/spec.py" freeze --run "$RUN" --round "$N"   # N > 1, not in mode respec
 ```
 
 The lines are listed in `spec-format.md` (`NO CLAIMS`,
 `INCOMPLETE C3 missing bounds, check`, `DUPLICATE C3`, `NO HOW TO RUN`,
-`SOURCE IN VERIFY <path>`). Any output → spawn the spec-writer
+`SOURCE IN VERIFY <path>`; `FROZEN C12 source "…"` for a claim added
+after round 1 that no finding sent back and no instruction asked for).
+Any output → spawn the spec-writer
 (`mode: revise`, `lint` input holding the output) once; still failing →
 fix the mechanical part yourself (never invent a claim, a bound or a
-check) and record it in the Changelog. Then
+check; delete a claim that is still frozen and name it in a
+`## Non-goals` line and in `summary.md` `## Open`) and record it in the
+Changelog. Then
 `cp "$S" "$RUN/history/spec-round-$N.md"`; the next verification round
 compares against this snapshot to find the claims that changed.
 
@@ -339,8 +347,12 @@ Then run every claim's `check:` at the pushed head:
 
 ```bash
 python3 "$SCRIPTS/baseline.py" --spec "$RUN/spec.md" --repo "$REPO" \
-  --out "$B/checks.json" --timeout <verify.check_timeout, default 120>
+  --out "$B/checks.json" --timeout <verify.check_timeout, default 120> --setup
 ```
+
+Exit 4: the setup command of "How to run" failed and no check ran. Treat
+it as one failed check (`F-N-check-0`, `claim: spec`), routed like the
+others below, and re-run once it is fixed.
 
 Each id under `failed` is a blocking finding for step 9
 (`F-N-check-<n>`, `category: implementation-bug`, `severity: high`,

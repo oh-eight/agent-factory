@@ -1,6 +1,6 @@
 ---
 name: adversarial-review
-description: One black-box verification round for a ticket. Runs the spec's scripted checks, plans a full round (one verifier per persona - fuzzer, attacker, stranger - attacking every claim without seeing source) or a delta round (one retest verifier on the claims that failed or changed), then merges, lints and triages the reports with scripts and writes the round verdict and lane the pipeline reads. Invoked by the pipeline engine after spec-task with a ticket key; run by name only to debug a round (`adversarial-review KEY`).
+description: One black-box verification round for a ticket. Runs the spec's scripted checks, plans a full round (verifier personas - fuzzer, attacker, stranger - each attacking the claims its type assigns it, without seeing source) or a delta round (one retest verifier on the claims that failed or changed), then merges, lints and triages the reports with scripts and writes the round verdict and lane the pipeline reads. Invoked by the pipeline engine after spec-task with a ticket key; run by name only to debug a round (`adversarial-review KEY`).
 argument-hint: "<KEY>"
 metadata:
   tags: [factory, engine, verification, adversarial]
@@ -10,8 +10,8 @@ metadata:
 
 The builder says the claims hold. This skill tries to prove it wrong, from
 the outside, and writes down exactly what it tried. Round 1 attacks every
-claim three different ways at once. Later rounds attack only what failed or
-changed and carry the rest on a scripted check. A round ends CLEAN only when
+claim, each from the personas that fit its type. Later rounds attack only
+what failed or changed and carry the rest on a scripted check. A round ends CLEAN only when
 nothing that blocks is open and the report survives a mechanical lint.
 Everything else sends the ticket back to the builder or through `prepare`,
 or trips the valve in `pipeline`.
@@ -53,11 +53,11 @@ Every script prints what it did; a non-zero exit is described per step.
    status → stop: the pipeline did not initialise this run. `stage` must be
    `verify`; otherwise stop and say what it is. `python3` missing → stop
    and say so.
-2. From config: `personas` (default `fuzzer, attacker, stranger`),
-   `verify.min_attempts` (3), `verify.max_attempts` (6),
-   `verify.check_timeout` (120), `verify.delta` (true),
-   `triage.defer_below` (`medium`). Claims with `type: ux` use 1 and 2
-   attempts.
+2. From config: `verify.check_timeout` (120), `verify.delta` (true),
+   `triage.defer_below` (`medium`). Who attacks which claim (`personas`,
+   `verify.partition`) and how many attempts a claim gets
+   (`verify.min_attempts`, `verify.max_attempts`, `verify.attempts`) are
+   read by `report.py plan`: take them from the plan, never from config.
 3. In `repo.path`: `git rev-parse --abbrev-ref HEAD` equals `branch.name`
    and `git status --porcelain` prints nothing. A dirty tree here is the
    pipeline's problem, not the verifier's: stop and report it.
@@ -69,12 +69,15 @@ Every script prints what it did; a non-zero exit is described per step.
 
 ```bash
 python3 "$SCRIPTS/baseline.py" --spec "$S" --repo "<repo.path>" \
-  --out "$V/baseline-round-$N.json" --timeout <verify.check_timeout>
+  --out "$V/baseline-round-$N.json" --timeout <verify.check_timeout> --setup
 $RP plan --delta <on|off>          # writes $V/plan-round-$N.json and prints it
 ```
 
-`baseline.py` runs every live claim's `check:` at this head. Its exit is a
-sum: 1 means some check failed, which is not a stop, the plan and the
+`baseline.py` first runs the setup command of `## How to run` (the first
+command in backticks on its `- setup:` line), then every live claim's
+`check:` at this head. Exit 4 means the setup command failed and no check
+ran; the plan below turns that into a blocked round. Otherwise the exit is
+a sum: 1 means some check failed, which is not a stop, the plan and the
 verifiers read the result; 2 means a check left files in the repository.
 On exit 2 or 3 (the printed `dirty` list is not empty) save
 `git status --porcelain` to `$V/round-$N-tree.txt`, restore the tree as in
@@ -82,10 +85,20 @@ step 4, add `check left files: <the "dirty" list>` to `run.log`, continue.
 
 The plan decides who runs:
 
-- `scope: full` (round 1, or the reason the plan prints) → every persona
-  in `personas`, each with `targets: all`, `baseline_only: none`.
-- `scope: delta` → the plan's `personas` map, persona → claim ids.
-  `retest` gets `targets` = the plan's `targets`, `baseline_only` = the
+- `preflight` set (reason `setup failed`) → the system does not come up,
+  so no verifier could exercise a claim. Spawn nobody, skip steps 3 and 4,
+  go to step 5 with `--personas none`. The merge writes one finding,
+  `env-setup-failed`, with the command, its exit code and the last line it
+  printed; every claim comes out UNVERIFIABLE and the round ends BLOCKED
+  on lane `spec`.
+- `scope: full` (round 1, or the reason the plan prints) → the plan's
+  `personas` map, persona → claim ids. Each persona gets its list as
+  `targets`, with `baseline_only: none`. A claim goes to the personas that
+  fit its type (`report-template.md`, "Who attacks what"); a persona with
+  no claim is not in the map and is not spawned. `personas: null`
+  (`verify.partition: false`) → every persona in config `personas`, each
+  with `targets: all`.
+- `scope: delta` → the plan's `personas` map again. `retest` gets `targets` = the plan's `targets`, `baseline_only` = the
   plan's `baseline_only` and `recheck` = the plan's `recheck` list: every
   finding the previous round sent back (`triage: loop`), including those
   on a claim that kept its PASS and the spec-level and env ones. A claim
@@ -99,8 +112,9 @@ The plan decides who runs:
   go to step 5 with `--personas none`.
 
 Append `<iso> verify round $N plan scope=<scope> targets=<n> carried=<n>
-(<reason>)` to `run.log`. Never edit the plan to shrink a round; to force a
-full round set `verify.delta: false`.
+(<reason>)` to `run.log`. Never edit the plan to shrink or widen a round;
+to force a full round set `verify.delta: false`, to send every claim to
+every persona set `verify.partition: false`.
 
 ### 3. Spawn the verifiers
 
@@ -126,10 +140,8 @@ full text of `agents/verifier.md` followed by:
 - baseline_only: none | <claim ids>
 - recheck: none | <"F-(N-1)-k fingerprint" of each entry in the plan's recheck list>
 - baselines: $V/baseline-round-N.json
-- min_attempts: 3
-- max_attempts: 6
-- min_attempts_ux: 1
-- max_attempts_ux: 2
+- attempts: <the plan's `attempts` map, e.g. default 3-6, functional 2-4, perf 2-4, compat 2-4, ux 1-2>
+- selfcheck: python3 <$SCRIPTS, absolute>/report.py selfcheck --run $D --round N --persona <persona>
 - catalogue: <absolute path of this skill's references/attack-catalogue.md>
 - template: <absolute path of this skill's references/report-template.md>
 - output: $V/round-N-<persona>.md
@@ -175,7 +187,8 @@ go to step 8.
 
 A verifier that returned without writing its `output` file needs nothing
 here: the merge turns it into an env finding and marks the claims it owed
-UNVERIFIABLE.
+UNVERIFIABLE. The same happens to a persona the plan names and nobody
+spawned, so a claim never passes because its attacker was left out.
 
 ### 5. Merge
 
@@ -209,16 +222,18 @@ survived a fix under a new name. When in doubt, do not cluster.
 ### 6. Lint
 
 ```bash
-$RP lint --min <verify.min_attempts> --min-ux 1
+$RP lint
 ```
 
-No output and exit 0 → continue. Otherwise one line per problem:
+Each verifier ran the same rules on its own file before it returned
+(`selfcheck`), so a line here is the exception. No output and exit 0 →
+continue. Otherwise one line per problem:
 
 | Line | Meaning |
 |---|---|
 | `R1 verdict` | no single verdict line |
 | `R2 missing C7 (personas)` / `R2 unknown C9` | a live claim without a verdict / a verdict for no claim |
-| `R3 C2 attacker 1` | a PASS with fewer than the minimum attempts by that persona |
+| `R3 C2 attacker 1` | a PASS with fewer attempts than the plan's minimum for the claim's type, by a persona that owed the claim |
 | `R4 no finding: C7` / `R4 no repro: C4 F-N-2` | FAIL or UNVERIFIABLE without a finding that has `repro:` or `reason:` |
 | `R5 src/foo.ts (personas)` | a repository source file opened outside `## Entry points` |
 | `R7 …` / `R8 …` | coverage line or `repeat-of:` wrong: a merge problem, re-run step 5 |
@@ -328,6 +343,10 @@ is the file tracker and still produces a key.
 - A finding the previous round sent back is closed only by its rerun under
   `## Rechecks`. Passing checks do not close it, and a round with one
   unanswered is never CLEAN.
+- Who attacks what comes from the plan. Never add a persona, drop one, or
+  move a claim between personas by hand.
+- A setup command that fails is a BLOCKED round with one finding. Never
+  spawn verifiers to find out why it failed.
 - A dirty tree after the verifiers return is restored and the round is
   INVALID; the state dir is the only place this skill writes.
 - Scratch dirs live under `$V`, never inside the repository.

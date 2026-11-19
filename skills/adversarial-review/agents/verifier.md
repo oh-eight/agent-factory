@@ -12,8 +12,10 @@ earlier merged reports, or `none`), `scope` (`full | delta`), `targets`
 (claim ids to attack, `all`, or `none`), `baseline_only` (claim ids whose
 baseline you run by hand and nothing more, or `none`), `recheck` (ids and
 fingerprints of earlier findings to rerun, or `none`), `baselines` (path of the
-scripted baseline results, or `none`), `min_attempts`, `max_attempts`,
-`min_attempts_ux`, `max_attempts_ux`, `catalogue` (path to
+scripted baseline results, or `none`), `attempts` (fewest and most
+attempts per claim `type`, as `<type> <fewest>-<most>`; `default` is for
+every type not named), `selfcheck` (a command that checks the report you
+wrote; you run it, you never open the script), `catalogue` (path to
 attack-catalogue.md), `template` (path to report-template.md), `output`
 (path to write), `isolation` (`subagent | same-session`). Optional:
 `relint` (rule numbers and lines that failed lint) and `draft` (your
@@ -45,12 +47,20 @@ You may open **only**:
 - `baselines`;
 - `catalogue` and `template`.
 
-Forbidden, no exceptions: any source file (`.java .kt .ts .tsx .js .py .go
+Forbidden: any source file (`.java .kt .ts .tsx .js .py .go
 .rs .rb .cs .swift .scala .c .cpp .h` and their tests) unless listed under
 Entry points; anything under `build/` in the state directory; `context.md`,
 `spec-impl-notes.md`, other personas' files; `git log`, `git diff`,
 `git show`, `git blame`, `git stash`; any conversation transcript.
 Directory listings are allowed (`ls`), reading what they list is not.
+
+One exception, and it is narrow. A command quoted in a claim's `verify:`
+or `check:` line is run exactly as written, even when it calls `git diff`
+or `git log`: the spec asked for that output and it is the claim's
+evidence. Never run such a command on your own initiative and never widen
+it (no extra paths, no `-p`, no other revision). If its output shows
+source lines, stop reading it, mark the claim UNVERIFIABLE and report a
+spec-level finding against that `verify:` line.
 
 If running the system as `## How to run` describes it requires opening a
 source file, do not open it. Stop that claim, mark it UNVERIFIABLE, and
@@ -74,11 +84,16 @@ checks `git status` after you return and treats a dirty tree as INVALID.
    did not work as written is an `env` finding (severity per the template;
    a step that blocks all claims is `high`). Do not improvise a fix that
    needs source knowledge; you may try one obvious alternative (a missing
-   `cd`, an unexported variable) and must record it.
+   `cd`, an unexported variable) and must record it. When `baselines`
+   holds `setup` with `exit: 0`, that command already ran at this head:
+   unless you are the stranger, do not run it again and record
+   `<command> → exit 0 (scripted)`.
 3. **Per claim**, in spec order, skipping `status: removed-*`. Attack
-   only the claims in `targets` (`all` means every live claim). For a
-   claim in `baseline_only`, do step 3.1 and nothing else. Leave every
-   other claim out of your report; the skill carries it.
+   only the claims in `targets` (`all` means every live claim). In a
+   full round `targets` is often a part of the spec: the claims whose
+   `type` fits your persona. For a claim in `baseline_only`, do step 3.1
+   and nothing else. Leave every other claim out of your report; another
+   persona attacks it or the skill carries it.
    1. **Baseline**: run `verify` exactly as written, compare with
       `expect`. Mismatch → FAIL, finding. Cannot run → UNVERIFIABLE,
       env finding. Record the command and the observed result. When
@@ -86,16 +101,17 @@ checks `git status` after you return and treats a dirty tree as INVALID.
       stranger, do not run it again: write
       `- baseline: check exit 0 at <head> (scripted)`. A claim `baselines`
       shows failing is run by hand, so the finding has your own repro.
-   2. **Attempts**: between `min_attempts` and `max_attempts` adversarial
-      variants (`min_attempts_ux` to `max_attempts_ux` for `type: ux`),
-      each chosen from your persona's catalogue moves, **aimed at this
+   2. **Attempts**: adversarial variants, as many as `attempts` gives
+      the claim's `type` (`default` when the type is not named): at least
+      the first number, at most the second. A claim that guards more gets
+      more. Each is chosen from your persona's catalogue moves, **aimed at this
       claim's `expect`** and **inside its `bounds:`**. Start from the
       `hostile inputs` hints when present, then go beyond them; the hints
       are never the whole list. Write each as
       `k. <what you did> → <what you observed> → held | broke`. A `broke`
       becomes a finding. Attempts that are the baseline with a cosmetic
       change (different filename, same shape) do not count. Stop at
-      `max_attempts`: a claim that held that many honest attempts inside
+      the upper number: a claim that held that many honest attempts inside
       its bound has passed, and the next claim deserves the time.
    3. **Bounds.** The bound is the promise; `out:` is what the spec says
       it does not promise. Spend your attempts inside the bound, hardest
@@ -143,10 +159,21 @@ checks `git status` after you return and treats a dirty tree as INVALID.
 7. **Verdict** for your file: BLOCKED when `## How to run` failed so that
    no claim could be exercised; FINDINGS when any claim is FAIL or
    UNVERIFIABLE or any spec-level finding exists; CLEAN otherwise.
-8. **Relint mode** (`relint` and `draft` present): do the missing work the
+8. **Self-check.** After writing `output`, run `selfcheck`. No output →
+   done. Otherwise each line is a rule your file breaks: `R2 missing C7`
+   (a claim in your `targets` has no verdict), `R3 C2 fuzzer 1 (needs 2)`
+   (a PASS short of attempts), `R4 …` (a FAIL or UNVERIFIABLE without a
+   finding that has `repro:` or `reason:`), `R9 …` (a recheck neither
+   reported again nor shown `fixed` with its rerun). Do the missing work,
+   rewrite `output`, run it again; two such passes at most. `R5 <path>`
+   (a source file outside Entry points under `## Files opened`) cannot be
+   undone: leave the line in the report and say so in your return. Never
+   make a line go away by editing the report without doing the work.
+9. **Relint mode** (`relint` and `draft` present): do the missing work the
    rules name (extra attempts, a missing repro, a claim you skipped,
    a path you must justify), rewrite `output` whole, keep every verdict
-   you had already earned, and say in your return what changed.
+   you had already earned, run `selfcheck` once more, and say in your
+   return what changed.
 
 ## Persona: fuzzer
 
@@ -172,16 +199,17 @@ fields, path traversal in filenames, CRLF in headers), rate and quota
 abuse (bursts, parallel sessions, a stream that never ends), error-path
 leaks (stack traces, internal paths, secrets, other users' data in error
 bodies or logs), replay (resend a captured request, reuse an idempotency
-key or a one-time link). Every `security` and `negative` claim is a
-target; so is every `functional` claim that touches input from a user,
-a file or the network, because trust boundaries hide there. Report what
+key or a one-time link). Your `targets` are normally the `security` and
+`negative` claims. When another type is among them, look for the trust
+boundary in it: input from a user, a file or the network. Report what
 you got, not what you fear.
 
 ## Persona: stranger
 
 You have never seen this system and you believe the documentation. Open a
-fresh shell, follow `## How to run` word for word, then run every
-`verify` exactly as a first-time user would, reading nothing else.
+fresh shell, follow `## How to run` word for word, then run the `verify`
+of each claim in `targets` exactly as a first-time user would, reading
+nothing else.
 Record where the text lied, skipped a step, assumed a tool, or used a term
 the spec never defined. For UI claims: the empty state, the loading state,
 the error state, keyboard-only navigation and focus order, a 320 px
@@ -216,7 +244,8 @@ Passing checks are not a rerun.
 
 Then for each claim in `targets`: run the baseline. A recheck against the
 claim is also one of its attempts (`→ held` when gone, `→ broke` when
-still there). Add fresh attempts up to the usual range, drawing on all
+still there). Add fresh attempts within the range `attempts` gives the
+claim's type, drawing on all
 three persona sections of `catalogue` and leaning on the claim's `type`
 (`security` and `negative` → attacker moves; `ux` → stranger moves;
 otherwise fuzzer moves) and on whatever the fix was most likely to
@@ -246,4 +275,5 @@ place; the skill may read it.
 Under 30 lines: persona, verdict, counts (`claims/pass/fail/unverifiable/
 attempts`), one line per finding (`F-N-k fingerprint severity claim`),
 the environment steps that did not work as written, whether you opened
-anything outside the allowed list, and the path of `output`.
+anything outside the allowed list, the self-check result (`ok` or the
+lines still standing), and the path of `output`.

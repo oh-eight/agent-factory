@@ -2,7 +2,7 @@
 
 One file per persona (`verification/round-N-<persona>.md`) in this exact
 shape, then one merged file (`verification/round-N.md`) in the same shape
-with the attempts of every persona under each claim. The merged file is
+with the attempts of every persona that attacked a claim under it. The merged file is
 written by `scripts/report.py merge`, never by hand. The lint below runs on
 the merged file; a report that fails it is INVALID, whatever its verdict
 says.
@@ -72,6 +72,36 @@ finding the previous round sent back.>
 claims: 12  pass: 11  fail: 1  unverifiable: 0  attempts: 123  deferred: 0
 ```
 
+## Who attacks what
+
+A full round does not send every claim to every persona. `report.py plan`
+gives each claim to the personas that fit its type and writes the result
+as the plan's `personas` map (persona → claim ids) and `attempts` map
+(type → fewest and most attempts per persona):
+
+| Claim type | Personas | Attempts per persona |
+|---|---|---|
+| `security`, `negative` | attacker, fuzzer | 3 to 6 |
+| `functional`, `perf`, `compat` | fuzzer | 2 to 4 |
+| `ux` | stranger | 1 to 2 |
+
+A type the table does not name goes to every persona. A persona missing
+from config `personas` passes its claims to the ones left for that type,
+or to the first configured persona when none is left. A persona with no
+claim is not spawned. Config `verify.partition` replaces rows or, set to
+`false`, sends every claim to every persona (the plan then has
+`personas: null`); `verify.attempts` replaces ranges.
+
+In the merged file a claim carries attempts only from the personas that
+owed it, and `personas:` names who ran. A persona the plan names that
+left no report, because it returned nothing or was never spawned, becomes
+the finding `env-<persona>-no-report` and its claims are UNVERIFIABLE.
+
+When the setup command of `## How to run` fails (`baseline.py --setup`,
+exit 4), nobody is spawned. The merged file has `personas: preflight`,
+the single finding `env-setup-failed` and every claim UNVERIFIABLE, which
+is a BLOCKED round.
+
 ## Bounds and scope
 
 Each claim in the spec has a `bounds:` line. Attempts stay inside it. A
@@ -135,10 +165,12 @@ them to `verification/clusters-round-N.json` (`{"<member slug>":
 1. `verdict:` line present with one of the three values.
 2. Every `### C<n>:` in `spec.md` (except `status: removed-*`) appears as
    `### C<n> — PASS|FAIL|UNVERIFIABLE`.
-3. Every PASS that is not carried has at least `min_attempts` numbered
-   attempts under **each** persona in `personas:` (default 3; 1 for
-   `type: ux`). `max_attempts` is an instruction to the verifier, not a
-   lint rule: extra attempts are wasted time, not an invalid report.
+3. Every PASS that is not carried has at least the fewest attempts the
+   plan's `attempts` map gives its type, numbered, under **each** persona
+   that owed the claim (the plan's `personas` map; every persona in
+   `personas:` when the map is `null`). The upper number is an
+   instruction to the verifier, not a lint rule: extra attempts are
+   wasted time, not an invalid report.
 4. Every FAIL and UNVERIFIABLE has a finding with a `repro:` line (or
    `reason:` for env).
 5. `## Files opened` contains no repo-relative path with a source extension
@@ -157,6 +189,10 @@ them to `verification/clusters-round-N.json` (`{"<member slug>":
    round with the same fingerprint or a `fixed` line under `## Rechecks`
    with at least one numbered rerun. `report.py finish` refuses the round
    while this rule fails, unless it is recorded `--invalid`.
+
+Each verifier runs rules 1 to 5 and 9 on its own file before it returns
+(`report.py selfcheck --persona <persona>`) and does the missing work
+then, so the lint of the merged file is a second check, not the first.
 
 A report that says CLEAN and fails any rule is INVALID. The skill re-prompts
 the persona once with the failing rule numbers, then records INVALID.

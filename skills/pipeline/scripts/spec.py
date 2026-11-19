@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""spec.md tools: lint, claims, ic-diff, mark. Format: references/spec-format.md."""
+"""spec.md tools: lint, freeze, claims, ic-diff, mark. Format: references/spec-format.md."""
 import argparse
 import json
 import os
@@ -116,6 +116,41 @@ def lint(text):
     return problems
 
 
+def frozen(run_dir, n):
+    """Claims added since the round N-1 snapshot whose `source:` earns no place after round 1.
+
+    A new claim needs a finding some verification round sent back (`triage: loop`), a finding
+    from outside the verifiers (a build role, a nurse or a failed check: `F-3-qa-1`, `F-3-ci-1`),
+    or an instruction. A claim an earlier round already gave a verdict is not new, even when it
+    was added after that round's snapshot.
+    """
+    snap = os.path.join(run_dir, "history", "spec-round-%d.md" % (n - 1))
+    if n < 2 or not os.path.exists(snap):
+        return []
+    old = {c["id"] for c in parse_claims(read(snap))}
+    sent_back = set()
+    vdir = os.path.join(run_dir, "verification")
+    for name in sorted(os.listdir(vdir)) if os.path.isdir(vdir) else []:
+        m = re.match(r"^round-(\d+)\.md$", name)
+        if m and int(m.group(1)) < n:
+            for block in re.split(r"^### ", read(os.path.join(vdir, name)), flags=re.M)[1:]:
+                m = re.match(r"(F-\d+-\d+)\s", block)
+                if m and re.search(r"^- triage: loop\s*$", block, re.M):
+                    sent_back.add(m.group(1))
+                h = HEAD_RE.match("### " + block.split("\n", 1)[0])
+                if h:
+                    old.add(h.group(1))
+    out = []
+    for c in parse_claims(read(os.path.join(run_dir, "spec.md"))):
+        src = c["fields"].get("source", "")
+        if not c["live"] or c["id"] in old or set(re.findall(r"F-\d+-\d+\b", src)) & sent_back:
+            continue
+        if re.search(r"F-\d+-[A-Za-z]", src) or re.search(r"\binstruction\b", src, re.I):
+            continue
+        out.append('FROZEN %s source "%s"' % (c["id"], src or "none"))
+    return out
+
+
 def uncited_checks(checks_text, spec_text):
     ids = sorted(set(re.findall(r"^### (IC-\d+)", checks_text, re.M)), key=lambda s: int(s[3:]))
     cited = set(re.findall(r"IC-\d+", spec_text))
@@ -172,8 +207,16 @@ def main(argv=None):
     p = sub.add_parser("mark", help="stamp pass-rN / fail-rN from a merged report")
     p.add_argument("--spec", required=True)
     p.add_argument("--report", required=True)
+    p = sub.add_parser("freeze", help="claims added after round 1 that no looped finding asked for; exit 1 when any")
+    p.add_argument("--run", required=True, help="state directory of the ticket")
+    p.add_argument("--round", required=True, type=int)
     a = ap.parse_args(argv)
 
+    if a.cmd == "freeze":
+        problems = frozen(os.path.abspath(a.run), a.round)
+        for line in problems:
+            print(line)
+        return 1 if problems else 0
     if a.cmd == "lint":
         problems = lint(read(a.spec))
         for line in problems:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verification round tools: plan, merge, lint, triage, ticket, finish, loop-findings.
+"""Verification round tools: plan, merge, selfcheck, lint, triage, ticket, finish, loop-findings.
 
 Shapes and rules: adversarial-review/references/report-template.md and triage.md.
 Every command takes --run <state dir of the ticket> and --round N.
@@ -23,6 +23,12 @@ RECHECK_RE = re.compile(r"^- (F-\d+-\d+)(?:\s+(\S+))?:\s*(fixed|open|missing)\b"
 SEV = {"low": 0, "medium": 1, "high": 2}
 SRC_EXT = speclib.SOURCE_EXT + "|c|cpp|h"
 COVERAGE = "claims: %d  pass: %d  fail: %d  unverifiable: %d  attempts: %d  deferred: %d"
+PERSONAS = ["fuzzer", "attacker", "stranger"]
+# Who attacks a claim of each type in a full round. A type that is not here goes to every persona.
+PARTITION = {"security": ["attacker", "fuzzer"], "negative": ["attacker", "fuzzer"], "functional": ["fuzzer"],
+             "perf": ["fuzzer"], "compat": ["fuzzer"], "ux": ["stranger"]}
+# [fewest, most] attempts per persona by claim type; other types use verify.min_attempts and max_attempts.
+ATTEMPTS = {"functional": [2, 4], "perf": [2, 4], "compat": [2, 4], "ux": [1, 2]}
 
 
 def now():
@@ -60,6 +66,36 @@ class Run:
     def clusters(self):
         raw = load_json(self.aux("clusters"), {})
         return ({k: v for k, v in raw.items() if not k.startswith("_")}, raw.get("_notes", {}))
+
+    def config(self):
+        return load_json(os.path.join(os.path.dirname(self.dir), "config.json"), {})
+
+
+def attempt_ranges(verify):
+    default = [int(verify.get("min_attempts", 3)), int(verify.get("max_attempts", 6))]
+    out = {"default": default}
+    out.update({t: list(r) for t, r in ATTEMPTS.items()})
+    out.update({t: [int(r[0]), int(r[1])] for t, r in (verify.get("attempts") or {}).items()})
+    return out
+
+
+def min_attempts(plan, claim_type, a):
+    ranges = plan.get("attempts")
+    if not ranges:
+        return a.min_ux if claim_type == "ux" else a.min
+    return (ranges.get(claim_type) or ranges["default"])[0]
+
+
+def partition(run, claims, personas, table):
+    """Persona -> the claims it attacks. A persona the table never names attacks every claim."""
+    named = {p for ps in table.values() for p in ps}
+    out = OrderedDict((p, []) for p in personas)
+    for c in claims:
+        want = [p for p in table.get(run.types.get(c), personas) if p in personas] or personas[:1]
+        for p in personas:
+            if p in want or p not in named:
+                out[p].append(c)
+    return OrderedDict((p, cs) for p, cs in out.items() if cs)
 
 
 def parse_report(text):
@@ -204,11 +240,19 @@ def recheck_gaps(run, rep):
 def cmd_plan(run, a):
     plan = {"round": run.n, "scope": "full", "reason": "", "previous": None, "targets": list(run.live),
             "baseline_only": [], "carried": {}, "security_targets": [], "recheck": []}
-    base = load_json(run.aux("baseline"), {}).get("results", {})
+    cfg = run.config()
+    verify = cfg.get("verify") or {}
+    baseline = load_json(run.aux("baseline"), {})
+    base = baseline.get("results", {})
+    setup = baseline.get("setup") or {}
     prev_path = run.merged(run.n - 1)
     snap = os.path.join(run.dir, "history", "spec-round-%d.md" % (run.n - 1))
     prev = parse_report(speclib.read(prev_path)) if run.n > 1 and os.path.exists(prev_path) else None
-    if run.n == 1:
+    if setup.get("exit") not in (None, 0):
+        # Nothing can be verified on a system that does not come up: no persona is spawned.
+        plan["reason"] = "setup failed"
+        plan["preflight"] = {"cmd": setup.get("cmd", ""), "exit": setup["exit"], "tail": setup.get("tail", "")}
+    elif run.n == 1:
         plan["reason"] = "first round"
     elif a.delta == "off":
         plan["reason"] = "delta disabled"
@@ -259,12 +303,21 @@ def cmd_plan(run, a):
                     plan["baseline_only"].append(c)
     plan["security_targets"] = [c for c in plan["targets"] if run.types.get(c) == "security"]
     plan["personas"] = None
-    if plan["scope"] == "delta":
+    part = verify.get("partition", True)
+    if plan.get("preflight"):
+        plan["personas"] = {}
+    elif plan["scope"] == "delta":
         plan["personas"] = {}
         if plan["targets"] or plan["baseline_only"] or plan["recheck"]:
             plan["personas"]["retest"] = plan["targets"] + plan["baseline_only"]
         if plan["security_targets"]:
             plan["personas"]["attacker"] = plan["security_targets"]
+    elif part is not False:
+        table = dict(PARTITION)
+        table.update(part if isinstance(part, dict) else {})
+        plan["personas"] = partition(run, plan["targets"], cfg.get("personas") or PERSONAS, table)
+    plan["attempts"] = attempt_ranges(verify)
+    os.makedirs(run.v, exist_ok=True)
     speclib.write_whole(run.aux("plan"), json.dumps(plan, indent=1) + "\n")
     print(json.dumps(plan, indent=1))
     return 0
@@ -317,20 +370,33 @@ def cmd_merge(run, a):
     personas = [p.strip() for p in a.personas.split(",") if p.strip() not in ("", "none")]
     plan = load_json(run.aux("plan"), {"scope": "full", "targets": run.live, "baseline_only": [], "carried": {}})
     assign = plan.get("personas") or {}
+    # A planned persona that was never spawned owes its claims as much as one that returned nothing.
+    personas += [p for p in assign if p not in personas]
 
     def expected(p, c):
         return p not in assign or c in assign[p]
+
+    def no_report(fp, reason):
+        return {"meta": {}, "claims": OrderedDict(), "env": ["- " + reason], "files": [], "rechecks": {},
+                "missing": True, "findings": [{
+                    "id": "F-%d-0" % run.n, "fp": fp, "level": "claim", "repeat_of": "none",
+                    "fields": OrderedDict([("claim", "spec"), ("category", "env"), ("severity", "high"),
+                                           ("reason", reason)])}]}
     clusters, notes = run.clusters()
     reports = {}
+    pre = plan.get("preflight")
+    if pre:
+        last = squash((pre.get("tail") or "").strip().split("\n")[-1])[:200]
+        personas = ["preflight"]
+        reports["preflight"] = no_report("env-setup-failed", "setup command `%s` exited %s before any claim was run%s"
+                                         % (pre.get("cmd", ""), pre.get("exit"), ": " + last if last else ""))
     for p in personas:
+        if p in reports:
+            continue
         if os.path.exists(run.persona(p)):
             reports[p] = parse_report(speclib.read(run.persona(p)))
         else:
-            reports[p] = {"meta": {}, "claims": OrderedDict(), "env": ["- persona returned no report"], "files": [],
-                          "rechecks": {}, "missing": True, "findings": [{
-                              "id": "F-%d-0" % run.n, "fp": "env-%s-no-report" % p, "level": "claim", "repeat_of": "none",
-                              "fields": OrderedDict([("claim", "spec"), ("category", "env"), ("severity", "high"),
-                                                     ("reason", "persona returned no report")])}]}
+            reports[p] = no_report("env-%s-no-report" % p, "persona returned no report")
 
     groups, order, idmap = {}, [], {}
     for level in ("claim", "spec"):
@@ -458,13 +524,73 @@ def cmd_merge(run, a):
 
 # ---------------------------------------------------------------- lint
 
+def source_paths(files):
+    found = set()
+    for l in files:
+        m = re.search(r"([^\s`]+\.(?:%s))`?$" % SRC_EXT, l)
+        if m and not re.match(r"^(/|\$HOME|~)", m.group(1)):
+            found.add(m.group(1))
+    return found
+
+
+def unfounded(rep, who=lambda test: ""):
+    """R4 lines: a FAIL or UNVERIFIABLE with no finding, or a finding with neither repro nor reason."""
+    out = []
+    with_repro = {f["id"] for f in rep["findings"] if f["fields"].get("repro") or f["fields"].get("reason")}
+    for c, pc in rep["claims"].items():
+        if pc["verdict"] == "PASS":
+            continue
+        if not pc["ids"]:
+            out.append("R4 no finding: %s%s" % (c, who(lambda r: c in r["claims"] and r["claims"][c]["verdict"] != "PASS"
+                                                    and not r["claims"][c]["ids"])))
+        for i in pc["ids"]:
+            if i not in with_repro:
+                out.append("R4 no repro: %s %s" % (c, i))
+    return out
+
+
+def cmd_selfcheck(run, a):
+    """The rules one persona can break alone, on its own report, before the reports are merged."""
+    path = run.persona(a.persona)
+    if not os.path.exists(path):
+        print("R0 no report at " + path)
+        return 1
+    text = speclib.read(path)
+    rep = parse_report(text)
+    plan = load_json(run.aux("plan"), {})
+    assign = plan.get("personas") or {}
+    owed = assign.get(a.persona, run.live)
+    skip = set(plan.get("baseline_only") or [])
+    out = []
+    if len(re.findall(r"^verdict: (?:CLEAN|FINDINGS|BLOCKED)$", text, re.M)) != 1:
+        out.append("R1 verdict")
+    out += ["R2 missing " + c for c in owed if c not in rep["claims"]]
+    out += ["R2 unknown " + c for c in rep["claims"] if c not in run.live]
+    for c, pc in rep["claims"].items():
+        if pc["verdict"] != "PASS" or c in skip or c not in owed:
+            continue
+        need = min_attempts(plan, run.types.get(c), a)
+        have = sum(attempts_by_persona(pc["body"]).values())
+        if have < need:
+            out.append("R3 %s %s %d (needs %d)" % (c, a.persona, have, need))
+    out += unfounded(rep)
+    entry = "\n".join(speclib.sections(run.spec_text).get("Entry points", []))
+    out += ["R5 " + f for f in sorted(source_paths(rep["files"])) if f not in entry]
+    if a.persona == "retest":
+        out += recheck_gaps(run, rep)
+    for l in out:
+        print(l)
+    return 1 if out else 0
+
+
 def cmd_lint(run, a):
     text = speclib.read(run.merged())
     rep = parse_report(text)
     lines = text.split("\n")
     personas = rep["meta"]["personas"]
     per = {p: parse_report(speclib.read(run.persona(p))) for p in personas if os.path.exists(run.persona(p))}
-    assign = load_json(run.aux("plan"), {}).get("personas") or {}
+    plan = load_json(run.aux("plan"), {})
+    assign = plan.get("personas") or {}
     out = []
 
     if sum(1 for l in lines if re.match(r"^verdict: (CLEAN|FINDINGS|BLOCKED)$", l)) != 1:
@@ -484,7 +610,7 @@ def cmd_lint(run, a):
     for c, pc in rep["claims"].items():
         if pc["verdict"] != "PASS" or pc["carried"]:
             continue
-        need = a.min_ux if run.types.get(c) == "ux" else a.min
+        need = min_attempts(plan, run.types.get(c), a)
         counts = attempts_by_persona(pc["body"])
         for p in personas:
             if p in assign and c not in assign[p]:
@@ -492,27 +618,9 @@ def cmd_lint(run, a):
             if counts.get(p, 0) < need:
                 out.append("R3 %s %s %d" % (c, p, counts.get(p, 0)))
 
-    with_repro = {f["id"] for f in rep["findings"] if f["fields"].get("repro") or f["fields"].get("reason")}
-    for c, pc in rep["claims"].items():
-        if pc["verdict"] == "PASS":
-            continue
-        if not pc["ids"]:
-            out.append("R4 no finding: %s%s" % (c, who(lambda r: c in r["claims"] and r["claims"][c]["verdict"] != "PASS"
-                                                    and not r["claims"][c]["ids"])))
-        for i in pc["ids"]:
-            if i not in with_repro:
-                out.append("R4 no repro: %s %s" % (c, i))
+    out += unfounded(rep, who)
 
     entry = "\n".join(speclib.sections(run.spec_text).get("Entry points", []))
-
-    def source_paths(files):
-        found = set()
-        for l in files:
-            m = re.search(r"([^\s`]+\.(?:%s))`?$" % SRC_EXT, l)
-            if m and not re.match(r"^(/|\$HOME|~)", m.group(1)):
-                found.add(m.group(1))
-        return found
-
     for f in sorted(source_paths(rep["files"])):
         if f not in entry:
             out.append("R5 %s%s" % (f, who(lambda r: f in source_paths(r["files"]))))
@@ -745,15 +853,43 @@ def cmd_finish(run, a):
                       "fail": verdicts.count("FAIL"), "unverifiable": unv, "loop": [f["id"] for f in loops],
                       "deferred": sum(1 for t in triage if t.startswith("deferred")),
                       "notes": triage.count("note"), "pending": triage.count("pending"),
-                      "statuses_stamped": marked.get("marked", 0), "coverage": cov, "report": path}, indent=1))
+                      "statuses_stamped": marked.get("marked", 0), "coverage": cov, "report": path,
+                      "repeat_claims": list(repeat_claims(run, rep))}, indent=1))
     return 0
 
 
+def looped_by_claim(rep):
+    out = OrderedDict()
+    for f in rep["findings"]:
+        claim = f["fields"].get("claim", "spec").strip()
+        if claim != "spec" and f["fields"].get("triage", "").strip() == "loop":
+            out.setdefault(claim, []).append("%s %s" % (f["id"], f["fp"]))
+    return out
+
+
+def repeat_claims(run, rep):
+    """Claims sent back by this round and by the one before: claim -> (earlier findings, findings now)."""
+    prev_path = run.merged(run.n - 1)
+    if run.n < 2 or not os.path.exists(prev_path):
+        return OrderedDict()
+    before, after = looped_by_claim(parse_report(speclib.read(prev_path))), looped_by_claim(rep)
+    return OrderedDict((c, (before[c], after[c])) for c in after if c in before)
+
+
 def cmd_loop_findings(run, a):
-    lines = speclib.read(run.merged()).split("\n")
+    text = speclib.read(run.merged())
+    lines = text.split("\n")
     for _fid, _fp, start, end, _level in finding_blocks(lines):
         if any(l.strip() == "- triage: loop" for l in lines[start:end]):
             print("\n".join(lines[start:end]) + "\n")
+    repeats = repeat_claims(run, parse_report(text))
+    if repeats:
+        print("## Premise checks")
+        print("Each claim below was sent back by round %d and again by round %d, so the last fix rested on"
+              " something that is not true. Name that assumption and test it before changing anything else."
+              % (run.n - 1, run.n))
+        for c, (before, after) in repeats.items():
+            print("- %s: round %d %s; round %d %s" % (c, run.n - 1, ", ".join(before), run.n, ", ".join(after)))
     return 0
 
 
@@ -776,9 +912,13 @@ def main(argv=None):
     p.add_argument("--head")
     p.add_argument("--base")
     p.add_argument("--isolation", default="subagent")
-    p = cmd("lint", cmd_lint, "rules 1-5 and 7-9 on the merged report; exit 1 on any failure")
-    p.add_argument("--min", type=int, default=3)
-    p.add_argument("--min-ux", type=int, default=1)
+    for name, fn, text in (("lint", cmd_lint, "rules 1-5 and 7-9 on the merged report; exit 1 on any failure"),
+                           ("selfcheck", cmd_selfcheck, "rules 1-5 and 9 on one persona's report, before the merge")):
+        p = cmd(name, fn, text)
+        p.add_argument("--min", type=int, default=3, help="fewest attempts when the plan names no ranges")
+        p.add_argument("--min-ux", type=int, default=1)
+        if name == "selfcheck":
+            p.add_argument("--persona", required=True)
     p = cmd("triage", cmd_triage, "apply the blocking rule, write triage lines and deferred-findings.md")
     p.add_argument("--defer-below", default="medium", choices=("low", "medium", "high"))
     p.add_argument("--offline", action="store_true")

@@ -20,7 +20,7 @@ round: N   base: <base branch>@<sha>   repo: owner/repo   branch: <name>   size:
 turn the change off in production. "None" is a valid answer with a reason.>
 
 ## How to run
-- setup: <commands to install, build, seed>
+- setup: <commands to install, build, seed; the first one in backticks is run by script>
 - start: <command, URL or CLI invocation that brings the system up>
 - tests: <the test command QA added and the pre-existing suite command>
 - fixtures: <accounts, sample files, flags, environment variables>
@@ -37,7 +37,7 @@ binaries, scripts, config, fixture files. Never source files.>
 - bounds: <the inputs and conditions this claim holds for>; out: <nearby cases it does not promise>
 - check: <one shell command that exits 0 only when expect holds> | none (<why it cannot be scripted>)
 - hostile inputs: <optional hints the verifier should extend, never a complete list>
-- source: AC-2 | intent-check IC-3 | critique SC-1 | finding F-1-3
+- source: AC-2 | intent-check IC-3 | critique SC-1 | finding F-1-3 | instruction
 - status: open | built | pass-rN | fail-rN
 
 ### C2: …
@@ -64,6 +64,11 @@ claim against this sentence before finishing.
   verifier re-checks it.
 - `verify` lines reference nothing outside `## How to run` and
   `## Entry points`.
+- A `verify` or `check` line may call `git diff` or `git log` only to
+  print names or counts (`--stat`, `--name-only`, `| wc -l`) or the
+  content of a file that is not source. The verifier runs it exactly as
+  written and nothing wider; a line whose output would show source lines
+  is not valid.
 - Claim ids are stable across rounds. Removed claims stay in the file with
   `status: removed-rN` and a changelog line.
 - `status` is a display. `spec-task` sets `built`; `adversarial-review`
@@ -85,6 +90,32 @@ claim against this sentence before finishing.
   came from, and an external fact (tracker links, a release list) is copied
   there with the date it was read. The spec-writer greps each `expect` for
   paths and identifiers and adds the missing ones before finishing.
+
+## Claim freeze
+
+Round 1 decides what the change promises. After it the set of claims is
+closed, so that later rounds repair what was promised instead of
+promising more. From round 2 on a new claim needs a `source:` that names
+one of:
+
+- a finding a verification round sent back (`finding F-2-3`, a block with
+  `- triage: loop` in that round's merged report);
+- a finding from outside the verifiers: a build role, a nurse or a failed
+  check (`finding F-2-qa-1`, `finding F-3-ci-1`);
+- `instruction`, for something the human asked for during the run.
+
+An intent check, a critique item, a deferred finding or a note that turns
+up later may reword an existing claim. When it would need a new one, it
+becomes a line under `## Non-goals` that names it, and the Changelog says
+so. `spec-task` checks this before the snapshot:
+
+```bash
+python3 "$SCRIPTS/spec.py" freeze --run "$RUN" --round N
+```
+
+It prints `FROZEN C12 source "critique SC-2"` for each claim that breaks
+the rule and exits 1. A claim an earlier round already judged is never
+new. `mode: respec` is exempt: a re-spec starts the promise over.
 
 ## Bounds
 
@@ -109,6 +140,20 @@ converges.
 - A `negative` claim's bound is the set of inputs that must be rejected.
 - Widening or narrowing a bound is a spec change: a Changelog line and a
   `source:`.
+
+## Setup command
+
+The first command in backticks on the `- setup:` line is run by
+`scripts/baseline.py --setup` from the repository root, before any check
+and before any verifier is spawned. When it exits non-zero the round is
+BLOCKED at once with one finding that quotes the command and its last
+line of output, instead of every persona finding out on its own.
+
+- Put the command that installs and builds first, in backticks, as one
+  line `bash -c` can run: ``- setup: `npm ci`, then …``.
+- It is safe to run again where it already ran, writes only files the
+  repository ignores, and exits 0 only when the system is ready.
+- `- setup: none` (or no backticks) when there is nothing to run.
 
 ## Checks
 

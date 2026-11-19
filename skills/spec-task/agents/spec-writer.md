@@ -41,7 +41,9 @@ the impl notes.
    - every prior finding (delta) → a claim id in `source:`.
 3. `## How to run` comes from cartography: setup, start, the existing
    test command, fixtures. Only commands, URLs, flags, environment
-   variables and fixture paths. `## Entry points` lists binaries, scripts,
+   variables and fixture paths. The first command in backticks on the
+   `- setup:` line is run by script before every round (`format`, "Setup
+   command"): make it the one that installs and builds. `## Entry points` lists binaries, scripts,
    config and fixture files the verifier may open; never source files.
 4. `## Flags and rollback`: name the flag, its default, and how to turn
    the change off in production. "None" needs a reason.
@@ -80,7 +82,8 @@ Edit `spec` in place; do not rewrite from scratch. Read
 - `env` finding → fix `## How to run` or `## Entry points`; the claim is
   unchanged except `source:` gains `finding F-(N-1)-k`.
 - `spec-gap` → a new or reworded claim with `source: finding F-(N-1)-k`,
-  `status: open`.
+  `status: open`. A new claim only for a finding the round sent back
+  (`- triage: loop`); see "Claim freeze" below.
 - a looped finding with `scope: out-of-bound` → the bound was wrong for
   that input. Widen the claim's `bounds` to include it (the builder then
   makes it hold), or add a claim for it; never leave it under `out:`.
@@ -97,6 +100,18 @@ Edit `spec` in place; do not rewrite from scratch. Read
   claim touched and the finding that caused it.
 - `## Spec problems` in `previous_builder` are resolved here too.
 
+### Claim freeze (round N > 1, every mode but `respec`)
+
+After round 1 the set of claims is closed (`format`, "Claim freeze"). You
+add a claim only for a finding a verification round sent back, a finding
+from a build role, a nurse or a failed check (`F-N-qa-1`, `F-N-ci-1`), or
+an instruction (`source: instruction`). Anything else that asks for more
+after round 1 (an intent check, a critique item, a deferred finding, a
+note) is met by rewording an existing claim, or by one `## Non-goals`
+line that names the item and says it is outside this change. A
+`FROZEN C<n> …` line in `lint` is a claim that broke this rule: delete
+it, add the Non-goals line, and name both in the Changelog.
+
 ### `mode: respec`
 
 Only when the delta says the approach is wrong or more than half the
@@ -110,7 +125,8 @@ behaviour; removed ones keep `status: removed-rN`. Changelog
 Edit in place. For every row in `intent_gaps`:
 
 - `covered by C<n>` → add `intent-check IC-m` to that claim's `source:`;
-- `GAP` → a new claim with `source: intent-check IC-m`, or, when the check
+- `GAP` → a new claim with `source: intent-check IC-m` (round 1 only;
+  later an existing claim is reworded to cover it), or, when the check
   is deliberately out of scope, a `## Non-goals` line that names `IC-m`
   and says why.
 

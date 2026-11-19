@@ -187,6 +187,11 @@ claims: 3  pass: 3  fail: 0  unverifiable: 0  attempts: 6  deferred: 0
 """
 
 
+def persona_report(persona, claims, n=1, scope="full", files="calc.py\n"):
+    return (HEADER.format(n=n, p=persona, scope=scope) + claims +
+            "## Findings\n\n## Spec-level findings\n\n## Files opened\n" + files + "\n## Coverage\nx\n")
+
+
 def run_script(name, *args):
     r = subprocess.run([sys.executable, "-B", os.path.join(SCRIPTS, name)] + list(args),
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
@@ -217,6 +222,11 @@ class Base(unittest.TestCase):
         self.run_dir = os.path.join(self.tmp, "home", "TOY-1")
         self.v = os.path.join(self.run_dir, "verification")
         write(os.path.join(self.run_dir, "spec.md"), SPEC)
+        # Most tests were written for rounds where every persona attacks every claim three times.
+        self.configure({"verify": {"partition": False, "attempts": {"functional": [3, 6]}}})
+
+    def configure(self, config):
+        write(os.path.join(self.tmp, "home", "config.json"), json.dumps(config))
 
     def report(self, cmd, n, *args):
         code, out, err = run_script("report.py", cmd, "--run", self.run_dir, "--round", str(n), *args)
@@ -597,6 +607,102 @@ class RoundTest(Base):
         self.assertEqual(json.loads(read(os.path.join(self.v, "ledger.json")))["c1-float-crash"]["ticket"], "TOY-12")
 
 
+class PartitionTest(Base):
+    def test_a_full_round_gives_each_claim_to_the_personas_for_its_type(self):
+        self.configure({})
+        plan = self.json("plan", 1)
+        self.assertEqual(plan["personas"], {"fuzzer": ["C1", "C2", "C5", "C6"], "attacker": ["C2"], "stranger": ["C3"]})
+        self.assertEqual(plan["attempts"], {"default": [3, 6], "functional": [2, 4], "perf": [2, 4], "compat": [2, 4],
+                                            "ux": [1, 2]})
+        write(os.path.join(self.v, "round-1-fuzzer.md"), persona_report(
+            "fuzzer", passed("C1", "fuzzer", 2) + passed("C2", "fuzzer") + passed("C5", "fuzzer", 2) +
+            passed("C6", "fuzzer", 1)))
+        write(os.path.join(self.v, "round-1-attacker.md"), persona_report("attacker", passed("C2", "attacker")))
+
+        # The stranger was planned and never spawned: its claim is not verified, whatever --personas says.
+        self.json("merge", 1, "--personas", "fuzzer,attacker")
+        text = read(os.path.join(self.v, "round-1.md"))
+        self.assertIn("personas: fuzzer, attacker, stranger", text)
+        self.assertIn("### C3 — UNVERIFIABLE → F-1-1 (env)", text)
+        self.assertIn("fingerprint: env-stranger-no-report", text)
+
+        write(os.path.join(self.v, "round-1-stranger.md"), persona_report("stranger", passed("C3", "stranger", 1)))
+        self.assertEqual(self.json("merge", 1, "--personas", "fuzzer,attacker,stranger")["verdict"], "CLEAN")
+        text = read(os.path.join(self.v, "round-1.md"))
+        self.assertNotIn("not reported by", text)
+        self.assertEqual(self.report("lint", 1)[1], "R3 C6 fuzzer 1\n", "two attempts are enough on a functional claim")
+
+    def test_partition_follows_the_configured_personas(self):
+        self.configure({"personas": ["fuzzer", "auditor"]})
+        every = ["C1", "C2", "C3", "C5", "C6"]
+        self.assertEqual(self.json("plan", 1)["personas"], {"fuzzer": every, "auditor": every},
+                         "a claim whose personas are not configured falls to the first; an unknown persona gets all")
+        self.configure({"verify": {"partition": {"functional": ["attacker"]}, "min_attempts": 4,
+                                   "attempts": {"functional": [1, 2]}}})
+        plan = self.json("plan", 1)
+        self.assertEqual(plan["personas"], {"fuzzer": ["C2"], "attacker": ["C1", "C2", "C5", "C6"], "stranger": ["C3"]})
+        self.assertEqual((plan["attempts"]["default"], plan["attempts"]["functional"]), ([4, 6], [1, 2]))
+        self.configure({"verify": {"partition": False}})
+        self.assertIsNone(self.json("plan", 1)["personas"])
+
+    def test_a_verifier_can_check_its_own_report_before_the_merge(self):
+        self.configure({})
+        self.json("plan", 1)
+        path = os.path.join(self.v, "round-1-attacker.md")
+        self.assertEqual(self.report("selfcheck", 1, "--persona", "attacker")[0], 1, "no report yet")
+        write(path, persona_report("attacker", passed("C2", "attacker", 2), files="calc.py\nsrc/guard.ts\n"))
+        code, out, _ = self.report("selfcheck", 1, "--persona", "attacker")
+        self.assertEqual((code, out), (1, "R3 C2 attacker 2 (needs 3)\nR5 src/guard.ts\n"))
+        write(path, persona_report("attacker", "### C2 - FAIL\n- baseline: ran it → exit 0\n\n"))
+        self.assertEqual(self.report("selfcheck", 1, "--persona", "attacker")[1], "R4 no finding: C2\n")
+        write(path, persona_report("attacker", passed("C9", "attacker")))
+        self.assertEqual(self.report("selfcheck", 1, "--persona", "attacker")[1], "R2 missing C2\nR2 unknown C9\n")
+        write(path, persona_report("attacker", passed("C2", "attacker")))
+        self.assertEqual(self.report("selfcheck", 1, "--persona", "attacker"), (0, "", ""))
+
+    def test_the_retest_verifier_checks_its_rechecks_itself(self):
+        self.passing_round_one(lambda t: t.replace("- severity: medium\n- scope: out-of-bound",
+                                                   "- severity: high\n- scope: out-of-bound"))
+        self.json("plan", 2)
+        path = os.path.join(self.v, "round-2-retest.md")
+        write(path, persona_report("retest", passed("C1", "retest"), n=2, scope="delta"))
+        self.assertEqual(self.report("selfcheck", 2, "--persona", "retest")[1],
+                         "R9 no recheck: F-1-1 c1-float-crash (retest)\n")
+
+    def test_a_claim_sent_back_twice_asks_for_a_premise_check(self):
+        self.round_one()
+        self.json("triage", 1, "--offline")
+        self.assertEqual(self.json("finish", 1)["repeat_claims"], [])
+        self.assertNotIn("Premise", self.report("loop-findings", 1)[1])
+        again = FUZZER_1.replace("round 1", "round 2").replace("F-1-", "F-2-")
+        write(os.path.join(self.v, "round-2-fuzzer.md"), again.replace("c2-word-accepted", "c2-empty-word-accepted"))
+        self.json("merge", 2, "--personas", "fuzzer")
+        self.json("triage", 2, "--offline")
+        self.assertEqual(self.json("finish", 2)["repeat_claims"], ["C2"])
+        out = self.report("loop-findings", 2)[1]
+        self.assertIn("## Premise checks\n", out)
+        self.assertIn("- C2: round 1 F-1-1 c2-word-accepted; round 2 F-2-1 c2-empty-word-accepted\n", out)
+
+    def test_after_round_one_a_new_claim_needs_a_finding_that_was_sent_back(self):
+        self.round_one()
+        self.json("triage", 1, "--offline")
+        self.json("finish", 1)
+        spec_path = os.path.join(self.run_dir, "spec.md")
+        claim = "\n### C%d: late idea\n- type: functional\n- verify: x\n- expect: y\n- bounds: z\n- check: true\n- source: %s\n"
+        sources = ["finding F-1-1", "critique SC-2", "finding F-1-2", "finding F-2-ci-1", "instruction of 2026-01-02", ""]
+        write(spec_path, read(spec_path) + "".join(claim % (n, s) for n, s in enumerate(sources, 7)))
+        self.assertEqual(run_script("spec.py", "freeze", "--run", self.run_dir, "--round", "1")[:2], (0, ""))
+        code, out, _ = run_script("spec.py", "freeze", "--run", self.run_dir, "--round", "2")
+        self.assertEqual(code, 1)
+        self.assertEqual(out.split("\n")[:-1], ['FROZEN C8 source "critique SC-2"', 'FROZEN C9 source "finding F-1-2"',
+                                                'FROZEN C12 source "none"'],
+                         "F-1-2 was deferred, so it does not buy a claim")
+        snap = os.path.join(self.run_dir, "history", "spec-round-1.md")
+        write(snap, read(snap).split("### C6:")[0])
+        self.assertNotIn("C6", run_script("spec.py", "freeze", "--run", self.run_dir, "--round", "2")[1],
+                         "round 1 gave C6 a verdict, so it is not new even when the snapshot missed it")
+
+
 class BlockingRuleTest(unittest.TestCase):
     def test_every_row_of_the_table(self):
         def f(claim="C1", category="implementation-bug", severity="low", scope="in-bound"):
@@ -681,6 +787,36 @@ class RepoTest(Base):
         code, _, _ = run_script("baseline.py", "--spec", spec_path, "--repo", self.repo, "--out", out,
                                 "--only", "C2")
         self.assertEqual((code, json.loads(read(out))["failed"]), (2, []))
+
+    def test_a_failed_setup_blocks_the_round_before_anyone_is_spawned(self):
+        spec_path = os.path.join(self.run_dir, "spec.md")
+        out = os.path.join(self.v, "baseline-round-1.json")
+        args = ("baseline.py", "--spec", spec_path, "--repo", self.repo, "--out", out, "--setup")
+        self.assertEqual(run_script(*args)[0], 0)
+        self.assertIsNone(json.loads(read(out))["setup"], "setup: none runs nothing")
+
+        write(spec_path, SPEC.replace("- setup: none", "- setup: from the root, `touch built.txt`; then `exit 9` never runs"))
+        self.assertEqual(run_script(*args)[0], 0)
+        res = json.loads(read(out))
+        self.assertEqual((res["setup"]["cmd"], res["setup"]["exit"], res["dirty"]), ("touch built.txt", 0, []))
+        self.assertEqual(len(res["results"]), 4)
+
+        write(spec_path, SPEC.replace("- setup: none", "- setup: `echo no lockfile; exit 7`"))
+        code, _, _ = run_script(*args)
+        res = json.loads(read(out))
+        self.assertEqual((code, res["setup"]["exit"], res["results"]), (4, 7, {}))
+        plan = self.json("plan", 1)
+        self.assertEqual((plan["reason"], plan["personas"], plan["preflight"]["exit"]), ("setup failed", {}, 7))
+        self.json("merge", 1, "--personas", "none")
+        text = read(os.path.join(self.v, "round-1.md"))
+        self.assertIn("personas: preflight", text)
+        self.assertIn("### C1 — UNVERIFIABLE → F-1-1 (env)", text)
+        self.assertIn("- reason: setup command `echo no lockfile; exit 7` exited 7 before any claim was run: no lockfile",
+                      text)
+        self.assertEqual(self.report("lint", 1), (0, "", ""))
+        self.assertEqual(self.json("triage", 1, "--offline")["loop"], ["F-1-1"])
+        done = self.json("finish", 1)
+        self.assertEqual((done["verdict"], done["lane"], done["unverifiable"]), ("BLOCKED", "spec", 5))
 
     def mutate(self, test_cmd, *extra):
         out = os.path.join(self.tmp, "mutation.json")
