@@ -818,6 +818,32 @@ class RepoTest(Base):
         done = self.json("finish", 1)
         self.assertEqual((done["verdict"], done["lane"], done["unverifiable"]), ("BLOCKED", "spec", 5))
 
+    def test_a_failed_setup_reports_the_files_it_left(self):
+        spec_path = os.path.join(self.run_dir, "spec.md")
+        out = os.path.join(self.v, "baseline-round-1.json")
+        write(spec_path, SPEC.replace("- setup: none", "- setup: `touch half-installed; exit 7`"))
+        code, stdout, _ = run_script("baseline.py", "--spec", spec_path, "--repo", self.repo, "--out", out, "--setup")
+        self.assertEqual((code, json.loads(read(out))["dirty"], json.loads(stdout)["dirty"]),
+                         (6, ["?? half-installed"], ["?? half-installed"]))
+
+    def test_a_blocked_round_closes_nothing_in_the_ledger(self):
+        self.round_one()
+        self.json("triage", 1, "--offline")
+        self.json("finish", 1)
+        self.assertEqual(self.ledger()["c2-word-accepted"]["status"], "open")
+        spec_path = os.path.join(self.run_dir, "spec.md")
+        write(os.path.join(self.run_dir, "history", "spec-round-2.md"), read(spec_path))
+        write(spec_path, read(spec_path).replace("- setup: none", "- setup: `exit 7`"))
+        code, _, _ = run_script("baseline.py", "--spec", spec_path, "--repo", self.repo,
+                                "--out", os.path.join(self.v, "baseline-round-2.json"), "--setup")
+        self.assertEqual(code, 4)
+        self.assertEqual(self.json("plan", 2)["recheck"], [])
+        self.json("merge", 2, "--personas", "none")
+        self.json("triage", 2, "--offline")
+        self.assertEqual(self.json("finish", 2)["verdict"], "BLOCKED")
+        self.assertEqual(self.ledger()["c2-word-accepted"]["status"], "open", "nothing was rerun")
+        self.assertEqual(self.json("plan", 3)["scope"], "full")
+
     def mutate(self, test_cmd, *extra):
         out = os.path.join(self.tmp, "mutation.json")
         md = os.path.join(self.tmp, "mutation.md")

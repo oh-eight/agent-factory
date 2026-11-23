@@ -75,11 +75,11 @@ $RP plan --delta <on|off>          # writes $V/plan-round-$N.json and prints it
 
 `baseline.py` first runs the setup command of `## How to run` (the first
 command in backticks on its `- setup:` line), then every live claim's
-`check:` at this head. Exit 4 means the setup command failed and no check
-ran; the plan below turns that into a blocked round. Otherwise the exit is
-a sum: 1 means some check failed, which is not a stop, the plan and the
-verifiers read the result; 2 means a check left files in the repository.
-On exit 2 or 3 (the printed `dirty` list is not empty) save
+`check:` at this head. The exit is a sum: 4 means the setup command failed
+and no check ran, the plan below turns that into a blocked round; 1 means
+some check failed, which is not a stop, the plan and the verifiers read
+the result; 2 means a check, or the failed setup, left files in the
+repository. On exit 2, 3 or 6 (the printed `dirty` list is not empty) save
 `git status --porcelain` to `$V/round-$N-tree.txt`, restore the tree as in
 step 4, add `check left files: <the "dirty" list>` to `run.log`, continue.
 

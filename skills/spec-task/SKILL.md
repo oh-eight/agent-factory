@@ -350,9 +350,10 @@ python3 "$SCRIPTS/baseline.py" --spec "$RUN/spec.md" --repo "$REPO" \
   --out "$B/checks.json" --timeout <verify.check_timeout, default 120> --setup
 ```
 
-Exit 4: the setup command of "How to run" failed and no check ran. Treat
-it as one failed check (`F-N-check-0`, `claim: spec`), routed like the
-others below, and re-run once it is fixed.
+Exit 4 or 6: the setup command of "How to run" failed and no check ran.
+Treat it as one failed check (`F-N-check-0`, `claim: spec`), routed like
+the others below, and re-run once it is fixed. On 6 it also left files:
+restore the tree as below first.
 
 Each id under `failed` is a blocking finding for step 9
 (`F-N-check-<n>`, `category: implementation-bug`, `severity: high`,
@@ -361,7 +362,7 @@ the command itself is wrong (not found, wrong path, needs something
 "How to run" does not set up): that one goes to the spec-writer
 (`mode: revise`, `lint` input `CHECK C<n>: <tail>`), then re-run with
 `--only C<n>`. The exit is a sum, 1 for a failed check and 2 for a check
-that left files in the repository. On exit 2 or 3 (`dirty` is not empty),
+that left files in the repository. On exit 2, 3 or 6 (`dirty` is not empty),
 whether or not a check also failed: restore the tree with
 `git checkout -- . && git clean -fd -- <the "dirty" paths>` and send the
 check that left them to the spec-writer the same way. The verifiers start from

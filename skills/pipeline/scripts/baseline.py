@@ -6,7 +6,7 @@ of 1 (a check failed or timed out) and 2 (a check left files in the
 repository, listed under "dirty"). Never cleans the tree.
 
 With --setup the setup command of `## How to run` runs first. When it fails
-no check is run and the exit code is 4.
+no check is run and the exit code is 4, plus 2 when it left files behind.
 """
 import argparse
 import json
@@ -90,15 +90,18 @@ def main(argv=None):
     out = {"head": git(repo, "rev-parse", "HEAD").strip(), "setup": None, "results": {}, "none": [], "failed": [],
            "dirty": []}
     cmd = setup_command(text) if a.setup else None
+    before = set(git(repo, "status", "--porcelain").splitlines())
     if cmd:
         out["setup"] = run_check(cmd, repo, a.setup_timeout)
         out["setup"]["cmd"] = out["setup"].pop("check")
         print("setup exit %d (%.1fs)" % (out["setup"]["exit"], out["setup"]["seconds"]), file=sys.stderr)
         if out["setup"]["exit"] != 0:
+            # What a setup that works leaves behind is the system; what a failed one leaves is debris.
+            out["dirty"] = sorted(set(git(repo, "status", "--porcelain").splitlines()) - before)
             speclib.write_whole(a.out, json.dumps(out, indent=1) + "\n")
-            print(json.dumps({"head": out["head"], "setup": out["setup"], "out": a.out}))
-            return 4
-    before = set(git(repo, "status", "--porcelain").splitlines())
+            print(json.dumps({"head": out["head"], "setup": out["setup"], "dirty": out["dirty"], "out": a.out}))
+            return 4 + (2 if out["dirty"] else 0)
+        before = set(git(repo, "status", "--porcelain").splitlines())
     for c in speclib.parse_claims(text):
         if not c["live"] or (only is not None and c["id"] not in only):
             continue

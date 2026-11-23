@@ -779,7 +779,8 @@ def update_ledger(run, rep, verdict):
         else:
             e["status"] = "open"
     # Absence proves a fix in a delta round too: finish refuses a round with an unanswered recheck (R9).
-    if verdict != "INVALID":
+    # A BLOCKED round ran nothing (failed setup, every claim UNVERIFIABLE), so its silence proves nothing.
+    if verdict in ("CLEAN", "FINDINGS"):
         for fp, e in ledger.items():
             if e["status"] == "open" and fp not in seen:
                 e["status"] = "fixed"
