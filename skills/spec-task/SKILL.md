@@ -286,21 +286,24 @@ Output: `$B/qa.md`, `$B/security.md`, `$B/ux.md`.
 Skip when `config.mutation` is `false` (write `$B/mutation.md` with
 `skipped: config.mutation=false`). Otherwise record
 `git -C "$REPO" status --porcelain > /tmp/before.txt`, then, unless
-cartography or the profile names a mutation tool for this repository, run
-the mechanical mutants first:
+cartography or the profile names a mutation tool, run the mechanical mutants:
 
 ```bash
-python3 "$SCRIPTS/mutate.py" --repo "$REPO" --since "<base sha>" \
+python3 "$SCRIPTS/mutate.py" --repo "$REPO" --since "<since>" \
   --test-cmd "<the command that runs QA's tests, from qa.md '## Tests run'>" \
   --scratch "$B/mutants" --out "$B/mutants/mutate.json" --md "$B/mutation.md" \
   --key "$KEY" --round "$N" --max 20      # --setup "<install command>" when the tests need one
 ```
 
+`<since>`: the base sha in round 1; later the `head` in the newest earlier
+`build/round-*/mutants/mutate.json` without a `problem` (none → the base
+sha), so only lines added since that run are mutated.
+
 | Exit | Meaning | Next |
 |---|---|---|
 | 0 | every mutant killed | `mutation.md` is final; no auditor |
 | 1 | survivors, written with `- claim: unjudged` | spawn the auditor with `mode: judge`, `mechanical: $B/mutants/mutate.json` |
-| 2 | no added line has a mechanical mutant | spawn the auditor with `mode: full`, `mechanical: none` |
+| 2 | no added line has a mechanical mutant | round 1: spawn the auditor with `mode: full`, `mechanical: none`; later rounds: nothing new to mutate, `mutation.md` is final |
 | 3 | no scratch worktree, the tests fail there, or a mutant could not be run (the result is incomplete) | same as 2; note the script's `problem` in `summary.md` `## Open` |
 
 Auditor inputs: `key`, `round`, `spec`, `cartography`, `repo`, `base`,
@@ -314,7 +317,8 @@ Afterwards `git -C "$REPO" status --porcelain | diff - /tmp/before.txt`
 must be empty; if not, `git -C "$REPO" checkout -- .` and
 `git -C "$REPO" clean -fd -- <paths that appeared>`, and note
 `auditor left the tree dirty` in `summary.md` `## Open`. Survivors appear
-in `mutation.md` as QA findings. If any: spawn qa with
+in `mutation.md` as QA findings; the ones the judge calls equivalent are
+gone from it and need no test. If any remain: spawn qa with
 `mode: kill-survivors`, `findings: $B/mutation.md`, `output: $B/qa-kill.md`.
 Survivors qa reports as real bugs (the mutant is behaviour the spec wants
 and the code gets wrong) become blocking findings for step 9.
@@ -348,12 +352,22 @@ Then run every claim's `check:` at the pushed head:
 ```bash
 python3 "$SCRIPTS/baseline.py" --spec "$RUN/spec.md" --repo "$REPO" \
   --out "$B/checks.json" --timeout <verify.check_timeout, default 120> --setup
+python3 "$SCRIPTS/baseline.py" --spec "$RUN/spec.md" --repo "$REPO" --setup \
+  --red-at "<base sha>" --scratch "$B/red" --out "$RUN/verification/red.json"
 ```
 
-Exit 4 or 6: the setup command of "How to run" failed and no check ran.
-Treat it as one failed check (`F-N-check-0`, `claim: spec`), routed like
-the others below, and re-run once it is fixed. On 6 it also left files:
-restore the tree as below first.
+The second command runs each new or reworded check once in a scratch
+worktree at the base commit. A check that fails there can fail, which
+lets a `cover: exhaustive` claim be verified by its check alone
+(`spec-format.md`). Ids under both `ran` and `green` pass without the
+change: send each to the spec-writer once (`mode: revise`, `lint` input
+`CHECK C<n>: passes at the base commit`), then re-run both commands. Exit
+3 or 4 → note it in `summary.md` `## Open` and go on.
+
+The first command, exit 4 or 6: the setup command of "How to run" failed
+and no check ran. Treat it as one failed check (`F-N-check-0`,
+`claim: spec`), routed like the others below, and re-run once it is
+fixed. On 6 it also left files: restore the tree as below first.
 
 Each id under `failed` is a blocking finding for step 9
 (`F-N-check-<n>`, `category: implementation-bug`, `severity: high`,

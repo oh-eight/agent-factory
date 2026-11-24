@@ -97,7 +97,11 @@ The plan decides who runs:
   fit its type (`report-template.md`, "Who attacks what"); a persona with
   no claim is not in the map and is not spawned. `personas: null`
   (`verify.partition: false`) → every persona in config `personas`, each
-  with `targets: all`.
+  with `targets: all`. A claim in the plan's `scripted` list is in nobody's
+  list: its `check:` covers its whole bound (`cover: exhaustive` in the
+  spec), passes at this head and was seen failing at the base commit
+  (`$V/red.json`, written by `spec-task`), so the check is its verdict.
+  `verify.scripted: false` sends those claims to the personas as well.
 - `scope: delta` → the plan's `personas` map again. `retest` gets `targets` = the plan's `targets`, `baseline_only` = the
   plan's `baseline_only` and `recheck` = the plan's `recheck` list: every
   finding the previous round sent back (`triage: loop`), including those
@@ -106,7 +110,9 @@ The plan decides who runs:
   brings `retest`, with `targets: none`. `attacker` appears only when a
   target is a `type: security` claim and gets those ids as `targets`,
   `baseline_only: none`, `recheck: none`. Every other claim is carried
-  from the round that last attacked it.
+  from the round that last attacked it. After an INVALID round the plan
+  builds on the newest valid round before it (`previous`) and also
+  targets every claim the invalid round failed or reported a finding on.
 - `scope: delta` with an empty `personas` map → nothing to attack, nothing
   to recheck, and every carried claim has a passing check. Spawn nobody;
   go to step 5 with `--personas none`.
@@ -199,9 +205,13 @@ $RP merge --personas "<personas spawned, in order | none>" \
 
 The script writes `$R` in the shape of `report-template.md`: one verdict
 per live claim (FAIL beats UNVERIFIABLE beats PASS; a claim outside a delta
-round's targets is `PASS (carried rK)`), one finding block per fingerprint
+round's targets is `PASS (carried rK)`, a claim in the plan's `scripted`
+list is `PASS (scripted)`), one finding block per fingerprint
 renumbered `F-N-1…`, `repeat-of:` from earlier rounds, the union of
-environments and files opened, `- triage: pending` on every finding.
+environments and files opened, `- triage: pending` on every finding. A
+persona file whose `head:` is not this round's head is a verdict on other
+code: the merge drops it and treats that persona as having returned
+nothing.
 
 Then the one judgement of this step. Read `## Findings` and
 `## Spec-level findings` in `$R` next to the `open` entries of
@@ -234,6 +244,7 @@ continue. Otherwise one line per problem:
 | `R1 verdict` | no single verdict line |
 | `R2 missing C7 (personas)` / `R2 unknown C9` | a live claim without a verdict / a verdict for no claim |
 | `R3 C2 attacker 1` | a PASS with fewer attempts than the plan's minimum for the claim's type, by a persona that owed the claim |
+| `R3 C2 scripted, but the plan does not say so` | a `PASS (scripted)` on a claim the plan gave to the personas: re-run step 5 |
 | `R4 no finding: C7` / `R4 no repro: C4 F-N-2` | FAIL or UNVERIFIABLE without a finding that has `repro:` or `reason:` |
 | `R5 src/foo.ts (personas)` | a repository source file opened outside `## Entry points` |
 | `R7 …` / `R8 …` | coverage line or `repeat-of:` wrong: a merge problem, re-run step 5 |
@@ -280,6 +291,8 @@ stamps `pass-rN` / `fail-rN` on the claims in `$S`, and prints `lane`:
 
 - `fix` — every looped finding is an in-bound `implementation-bug` on a
   claim and nothing is UNVERIFIABLE. The spec stands; the builder fixes.
+- `verify` — the round is INVALID. Nothing was learned about the code or
+  the spec, so neither is touched: the pipeline runs verification again.
 - `spec` — anything else that is not CLEAN. The round goes back through
   `prepare` and the spec-writer.
 
@@ -301,8 +314,8 @@ and the human, not into the file.
 - Hygiene (`hygiene.md`): on FINDINGS, BLOCKED or INVALID, one
   `tracker.comment` after `voice.polish(text, durable)`:
   `Round N: Y findings to fix (Z deferred to follow-ups KEY-…), back to
-  <the builder | prepare>` by lane, with BLOCKED or INVALID named as the
-  reason instead of a count. On CLEAN post nothing here; the pipeline's
+  <the builder | prepare | verification>` by lane, with BLOCKED or INVALID
+  named as the reason instead of a count. On CLEAN post nothing here; the pipeline's
   `→ pr` comment carries the counts. Skip comments when `config.offline`.
 - Release nothing: the pipeline holds the lock.
 

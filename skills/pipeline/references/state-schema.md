@@ -43,7 +43,8 @@ $FACTORY_HOME/
       round-N-<persona>.md  round-N.md  ledger.json
       deferred-findings.md    # deferred findings (with their tickets) and notes, by round
       baseline-round-N.json   # scripts/baseline.py: the setup command and every claim's check at the verified head
-      plan-round-N.json       # scripts/report.py plan: scope, targets, carried claims, findings to recheck, personas and their claims, attempt ranges, preflight when setup failed
+      plan-round-N.json       # scripts/report.py plan: scope, head, targets, carried and scripted claims, findings to recheck, personas and their claims, attempt ranges, preflight when setup failed
+      red.json                # scripts/baseline.py --red-at: each claim's check as run at the base commit; "red": true means it was seen failing
       clusters-round-N.json   # fingerprints judged to be the same break (optional)
       scratch-round-N-<persona>/
     escalation.md
@@ -90,9 +91,10 @@ Field rules:
 
 - `stage` ∈ `intake | prepare | spec | verify | pr | nurse | gated | merge |
   sentinel | incident | learn | done | escalated | stopped`.
-- `lane` ∈ `null | fix | spec`: how the next round starts. Written by
+- `lane` ∈ `null | fix | spec | verify`: how the next round starts. Written by
   `adversarial-review` from `report.py finish` (`fix` when every finding
-  that loops is an in-bound code bug on a claim), read by `pipeline` after
+  that loops is an in-bound code bug on a claim, `verify` when the round
+  was INVALID and only verification is run again), read by `pipeline` after
   the valve and by `spec-task`, reset to `spec` by `prepare` and to `null`
   when `spec-task` closes a round.
 - `mode` ∈ `code | research | measure | decision | rollout | closeout`.

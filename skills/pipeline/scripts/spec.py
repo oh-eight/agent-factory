@@ -67,6 +67,16 @@ def parse_claims(text):
     return claims
 
 
+def check_command(check):
+    """The shell command of a `check:` value, or None for `none (...)`."""
+    c = check.strip()
+    if not c or c.lower().startswith("none"):
+        return None
+    if len(c) > 1 and c.startswith("`") and c.endswith("`") and c.count("`") == 2:
+        c = c[1:-1]
+    return c
+
+
 def live_ids(text):
     return [c["id"] for c in parse_claims(text) if c["live"]]
 

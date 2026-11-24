@@ -62,6 +62,15 @@ the impl notes.
    rounds and one that is too narrow hides bugs: the critic checks both.
 8. `check` on every claim, per the Checks section of `format`: one
    command that exits 0 only when `expect` holds, or `none (<reason>)`.
+   When a `functional`, `perf` or `compat` claim's bound can be listed
+   in full (flag combinations, sizes 0 to N, character classes), make
+   the check run every case and add `- cover: exhaustive (<n> cases:
+   <what they are>)` (`format`, "Exhaustive checks"): that claim then
+   needs no verifier. Never write `cover:` on a check that samples. A
+   `lint` line `CHECK C<n>: passes at the base commit` means the check
+   exits 0 without the change: make it test what the change adds, or
+   leave it and say why in the Changelog when the behaviour was already
+   there.
 9. Write `spec-impl-notes.md` (shape below) with everything the builder
    needs that the verifier must not see: approach, nearest similar code,
    files likely touched, risks, open decisions.

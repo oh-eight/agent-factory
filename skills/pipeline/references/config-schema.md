@@ -23,6 +23,7 @@ every change on the dashboard.
 | `verify.max_attempts` | 6 | | most attempts per persona on one claim, for the same types |
 | `verify.attempts` | `{"functional":[2,4],"perf":[2,4],"compat":[2,4],"ux":[1,2]}` | | `[fewest, most]` attempts per persona by claim type; an entry replaces the range for that type |
 | `verify.check_timeout` | 120 | | seconds one claim's `check:` command may run |
+| `verify.scripted` | true | | a claim marked `cover: exhaustive` whose check passes at the head and failed at the base commit is verified by that check, with no persona; `false` sends every claim to the personas |
 | `mutation` | true | | run mutants against QA's tests (scripted first, the auditor on survivors) |
 | `burn_in_runs` | 5 | yes | times each new test is run for flakiness |
 | `budget.max_rounds` | 5 | | see `governor.md` |

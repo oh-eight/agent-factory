@@ -7,14 +7,23 @@ repository, listed under "dirty"). Never cleans the tree.
 
 With --setup the setup command of `## How to run` runs first. When it fails
 no check is run and the exit code is 4, plus 2 when it left files behind.
+
+With --red-at <base commit> the checks run in a scratch worktree at that
+commit instead, to learn which of them fail without the change. Only checks
+that are new or reworded since the last such run are run. --out then holds
+{"base": sha, "claims": {id: {"check", "exit", "red", "tail"}}}. Exit 0 when
+recorded, 3 when the worktree could not be made, 4 when setup failed there
+(nothing new is recorded). The worktree is removed afterwards.
 """
 import argparse
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -27,14 +36,7 @@ def git(repo, *args):
     return r.stdout if r.returncode == 0 else ""
 
 
-def command_of(check):
-    """The shell command of a `check:` value, or None for `none (...)`."""
-    c = check.strip()
-    if not c or c.lower().startswith("none"):
-        return None
-    if len(c) > 1 and c.startswith("`") and c.endswith("`") and c.count("`") == 2:
-        c = c[1:-1]
-    return c
+command_of = speclib.check_command
 
 
 def setup_command(text):
@@ -72,6 +74,78 @@ def run_check(cmd, repo, timeout):
     return {"check": cmd, "exit": code, "seconds": round(time.time() - start, 1), "tail": "\n".join(tail)[-2000:]}
 
 
+def squash(s):
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def red_run(a, repo, text):
+    """Run new or reworded checks at the base commit; a check that fails there is able to fail."""
+    base = git(repo, "rev-parse", "--verify", "--quiet", a.red_at + "^{commit}").strip()
+    if not base:
+        print("no such commit: " + a.red_at, file=sys.stderr)
+        return 3
+    old = {}
+    if os.path.exists(a.out):
+        with open(a.out, encoding="utf-8") as fh:
+            old = json.load(fh)
+    known = old.get("claims", {}) if old.get("base") == base else {}
+    out = {"base": base, "claims": {}}
+    todo = []
+    for c in speclib.parse_claims(text):
+        cmd = command_of(c["fields"].get("check", "")) if c["live"] else None
+        if cmd is None:
+            continue
+        got = known.get(c["id"])
+        if got and squash(got.get("check", "")) == squash(cmd):
+            out["claims"][c["id"]] = got
+        else:
+            todo.append((c, cmd))
+
+    def done(code, **more):
+        speclib.write_whole(a.out, json.dumps(out, indent=1) + "\n")
+        # "Still works" and "is refused" are often true before the change as well; for the rest it is a weak check.
+        green = [c["id"] for c in speclib.parse_claims(text)
+                 if c["live"] and c["fields"].get("type", "").strip() not in ("compat", "negative")
+                 and out["claims"].get(c["id"], {}).get("red") is False]
+        print(json.dumps(dict({"base": base, "ran": [c["id"] for c, _cmd in todo] if code == 0 else [],
+                               "green": green, "out": a.out}, **more)))
+        return code
+
+    if not todo:
+        return done(0)
+    if not a.scratch:
+        print("--red-at needs --scratch", file=sys.stderr)
+        return 3
+    scratch = os.path.abspath(a.scratch)
+    os.makedirs(scratch, exist_ok=True)
+    wt = tempfile.mkdtemp(prefix="red-wt-", dir=scratch)
+    try:
+        r = subprocess.run(["git", "-C", repo, "worktree", "add", "--detach", wt, base],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        if r.returncode != 0:
+            print("cannot create a scratch worktree at %s: %s" % (wt, r.stderr.strip()[-300:]), file=sys.stderr)
+            return 3
+        cmd = setup_command(text) if a.setup else None
+        if cmd:
+            res = run_check(cmd, wt, a.setup_timeout)
+            print("setup at base exit %d (%.1fs)" % (res["exit"], res["seconds"]), file=sys.stderr)
+            if res["exit"] != 0:
+                # Without a working setup every check fails, which would say nothing about the checks.
+                return done(4, setup={"cmd": cmd, "exit": res["exit"], "tail": res["tail"]})
+        for c, cmd in todo:
+            res = run_check(cmd, wt, a.timeout)
+            out["claims"][c["id"]] = {"check": cmd, "exit": res["exit"], "red": res["exit"] != 0,
+                                      "tail": res["tail"][-400:]}
+            print("%s exit %d at base (%.1fs)" % (c["id"], res["exit"], res["seconds"]), file=sys.stderr)
+        return done(0)
+    finally:
+        subprocess.run(["git", "-C", repo, "worktree", "remove", "--force", wt],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if os.path.isdir(wt):
+            shutil.rmtree(wt, ignore_errors=True)
+        git(repo, "worktree", "prune")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--spec", required=True)
@@ -81,12 +155,16 @@ def main(argv=None):
     ap.add_argument("--timeout", type=int, default=120, help="seconds per check")
     ap.add_argument("--setup", action="store_true", help="run the setup command of How to run before the checks")
     ap.add_argument("--setup-timeout", type=int, default=900, help="seconds for the setup command")
+    ap.add_argument("--red-at", help="base commit: run the checks there, in a scratch worktree, to see which can fail")
+    ap.add_argument("--scratch", help="directory for the scratch worktree of --red-at (outside the repository)")
     a = ap.parse_args(argv)
 
     repo = os.path.abspath(a.repo)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     only = {c.strip() for c in a.only.split(",")} if a.only else None
     text = speclib.read(a.spec)
+    if a.red_at:
+        return red_run(a, repo, text)
     out = {"head": git(repo, "rev-parse", "HEAD").strip(), "setup": None, "results": {}, "none": [], "failed": [],
            "dirty": []}
     cmd = setup_command(text) if a.setup else None

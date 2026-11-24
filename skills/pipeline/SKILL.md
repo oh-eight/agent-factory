@@ -44,7 +44,8 @@ pipeline dashboard    render and print the dashboard (references/dashboard.md)
 ```
 prepare ─► spec ─► verify ─┬─ CLEAN ─► pr ─► nurse ─► merge ─► sentinel ─► learn ─► done
     ▲        ▲               └─ FINDINGS / BLOCKED / INVALID ─► valve ─┬─ ok ─► round+1 ─┬─ lane fix ─► spec
-    │        └── lane fix: code bugs only, the spec stands             │                 └─ lane spec ─► prepare
+    │        └── lane fix: code bugs only, the spec stands             │                 ├─ lane verify ─► verify
+    │                                                                  │                 └─ lane spec ─► prepare
     │                                                                  └─ tripped ─► escalated
     └── lane spec / ci-findings / review-findings / sanity "fix code"
 ```
@@ -82,12 +83,18 @@ Invoke `adversarial-review KEY`. Read the merged verdict from
     the spec, the intent check, the critique and the mutation audit are
     not repeated, and the next verification is a delta round on the claims
     that failed.
+  - `verify` (the round was INVALID: the round went wrong, not the code
+    or the spec) → copy `spec.md` to `history/spec-round-<new round>.md`
+    in the run directory, set `lane: null`, keep `stage: verify` and run
+    this stage again. Nothing is prepared, specified or built again; the
+    new round builds on the last valid one and attacks again whatever the
+    invalid round had found.
   - `spec` or missing → `stage: prepare`, as for any other finding.
 
-Rounds after the first are delta rounds when the previous one was valid
-(`adversarial-review` step 2): only failed and changed claims are
-attacked, every finding sent back is rerun, and the rest are carried on
-their scripted checks. Deferred
+Rounds after the first are delta rounds when an earlier round was valid
+and only INVALID rounds came after it (`adversarial-review` step 2): only
+failed and changed claims are attacked, every finding sent back is rerun,
+and the rest are carried on their scripted checks. Deferred
 findings and notes never loop; they are in
 `verification/deferred-findings.md`.
 

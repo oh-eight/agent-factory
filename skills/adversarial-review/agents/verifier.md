@@ -164,7 +164,9 @@ checks `git status` after you return and treats a dirty tree as INVALID.
    (a claim in your `targets` has no verdict), `R3 C2 fuzzer 1 (needs 2)`
    (a PASS short of attempts), `R4 …` (a FAIL or UNVERIFIABLE without a
    finding that has `repro:` or `reason:`), `R9 …` (a recheck neither
-   reported again nor shown `fixed` with its rerun). Do the missing work,
+   reported again nor shown `fixed` with its rerun), `R10 head …` (the
+   `head:` line is not `head_sha`; a report for another commit is thrown
+   away, so check out nothing and write the head you were given). Do the missing work,
    rewrite `output`, run it again; two such passes at most. `R5 <path>`
    (a source file outside Entry points under `## Files opened`) cannot be
    undone: leave the line in the report and say so in your return. Never

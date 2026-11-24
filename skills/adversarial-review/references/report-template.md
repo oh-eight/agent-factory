@@ -40,6 +40,9 @@ written is a finding of category env.>
 ### C9 — PASS (carried r2)
 - baseline: check exit 0 at <head> (scripted)
 
+### C11 — PASS (scripted)
+- baseline: check exit 0 at <head> (scripted, covers the whole bound; failed at the base)
+
 ## Findings
 ### F-N-1  fingerprint: <claim-id>-<short-slug>  repeat-of: F-(N-1)-2 | none  personas: fuzzer, stranger
 - claim: C4
@@ -123,6 +126,22 @@ baseline the retest verifier ran by hand (no attempts). A carried claim
 whose baseline fails is not carried: it becomes a target or a FAIL. The
 header carries `scope: delta`; `personas:` names who ran.
 
+## Scripted claims
+
+In any round the plan may list a claim under `scripted`: the spec marks
+its check `cover: exhaustive`, the check passes at this head, and
+`baseline.py --red-at` saw the same command fail at the base commit. No
+persona is given the claim; the merge writes `### C11 — PASS (scripted)`.
+Only `functional`, `perf` and `compat` claims qualify, and never one that
+failed, was UNVERIFIABLE or had a finding sent back in the round the plan
+builds on. A verifier never writes `(scripted)` itself.
+
+## Head
+
+The `head:` line of a persona file is the `head_sha` it was given. A file
+with another head is dropped by the merge (finding
+`env-<persona>-no-report`), and `selfcheck` prints `R10 head …` for it.
+
 A claim's verdict does not say everything the previous round sent back: a
 high break outside a claim's bounds leaves the claim PASS, and a
 spec-level or env finding has no claim. So the plan also lists every
@@ -165,7 +184,7 @@ them to `verification/clusters-round-N.json` (`{"<member slug>":
 1. `verdict:` line present with one of the three values.
 2. Every `### C<n>:` in `spec.md` (except `status: removed-*`) appears as
    `### C<n> — PASS|FAIL|UNVERIFIABLE`.
-3. Every PASS that is not carried has at least the fewest attempts the
+3. Every PASS that is not carried or scripted has at least the fewest attempts the
    plan's `attempts` map gives its type, numbered, under **each** persona
    that owed the claim (the plan's `personas` map; every persona in
    `personas:` when the map is `null`). The upper number is an

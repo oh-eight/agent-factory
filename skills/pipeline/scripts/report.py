@@ -29,6 +29,8 @@ PARTITION = {"security": ["attacker", "fuzzer"], "negative": ["attacker", "fuzze
              "perf": ["fuzzer"], "compat": ["fuzzer"], "ux": ["stranger"]}
 # [fewest, most] attempts per persona by claim type; other types use verify.min_attempts and max_attempts.
 ATTEMPTS = {"functional": [2, 4], "perf": [2, 4], "compat": [2, 4], "ux": [1, 2]}
+# Claim types a check that covers the whole bound may take off the personas.
+SCRIPTABLE = ("functional", "perf", "compat")
 
 
 def now():
@@ -118,7 +120,8 @@ def parse_report(text):
         if h:
             carried = re.search(r"\(carried r(\d+)\)", h.group(3))
             cur = {"verdict": h.group(2), "ids": re.findall(r"F-\d+-\d+", h.group(3)),
-                   "carried": int(carried.group(1)) if carried else None, "body": []}
+                   "carried": int(carried.group(1)) if carried else None,
+                   "scripted": "(scripted)" in h.group(3), "body": []}
             claims[h.group(1)] = cur
         elif cur is not None:
             cur["body"].append(l)
@@ -237,17 +240,56 @@ def recheck_gaps(run, rep):
 
 # ---------------------------------------------------------------- plan
 
+def last_valid(run):
+    """(round, report, INVALID reports passed over) of the newest valid earlier round, or (None, None, []).
+
+    An INVALID round says nothing about the code, so the round before it still stands; any
+    other verdict in the way (BLOCKED, a missing file) means there is nothing to build on.
+    """
+    skipped = []
+    for k in range(run.n - 1, 0, -1):
+        if not os.path.exists(run.merged(k)):
+            break
+        rep = parse_report(speclib.read(run.merged(k)))
+        verdict = rep["meta"].get("verdict")
+        if verdict in ("CLEAN", "FINDINGS"):
+            return k, rep, skipped
+        if verdict != "INVALID":
+            break
+        skipped.append((k, rep))
+    return None, None, skipped
+
+
+def same_head(a, b):
+    a, b = (a or "").strip().lower(), (b or "").strip().lower()
+    return len(a) >= 4 and len(b) >= 4 and (a.startswith(b) or b.startswith(a))
+
+
+def red_checks(run):
+    """Claim -> True when its current check was seen failing without the change, False when it passed there."""
+    out = {}
+    recorded = load_json(os.path.join(run.v, "red.json"), {}).get("claims", {})
+    for c in run.claims:
+        got = recorded.get(c["id"])
+        if got and squash(got.get("check", "")) == squash(speclib.check_command(c["fields"].get("check", "")) or ""):
+            out[c["id"]] = bool(got.get("red"))
+    return out
+
+
 def cmd_plan(run, a):
     plan = {"round": run.n, "scope": "full", "reason": "", "previous": None, "targets": list(run.live),
-            "baseline_only": [], "carried": {}, "security_targets": [], "recheck": []}
+            "baseline_only": [], "carried": {}, "security_targets": [], "recheck": [], "scripted": [],
+            "head": None}
     cfg = run.config()
     verify = cfg.get("verify") or {}
     baseline = load_json(run.aux("baseline"), {})
     base = baseline.get("results", {})
     setup = baseline.get("setup") or {}
-    prev_path = run.merged(run.n - 1)
-    snap = os.path.join(run.dir, "history", "spec-round-%d.md" % (run.n - 1))
-    prev = parse_report(speclib.read(prev_path)) if run.n > 1 and os.path.exists(prev_path) else None
+    plan["head"] = baseline.get("head") or None
+    k, prev, skipped = last_valid(run)
+    snap = os.path.join(run.dir, "history", "spec-round-%s.md" % k)
+    red = red_checks(run)
+    why = {}
     if setup.get("exit") not in (None, 0):
         # Nothing can be verified on a system that does not come up: no persona is spawned.
         plan["reason"] = "setup failed"
@@ -256,10 +298,10 @@ def cmd_plan(run, a):
         plan["reason"] = "first round"
     elif a.delta == "off":
         plan["reason"] = "delta disabled"
-    elif prev is None or prev["meta"].get("verdict") not in ("CLEAN", "FINDINGS"):
+    elif prev is None:
         plan["reason"] = "round %d has no valid merged report" % (run.n - 1)
     elif not os.path.exists(snap):
-        plan["reason"] = "no spec snapshot for round %d" % (run.n - 1)
+        plan["reason"] = "no spec snapshot for round %d" % k
     else:
         changed = set(speclib.changed_claims(speclib.read(snap), run.spec_text))
         # Every finding the last round sent back is rerun, whatever its claim's verdict was: an
@@ -274,33 +316,57 @@ def cmd_plan(run, a):
             recheck.append({"id": f["id"], "fingerprint": f["fp"], "claim": claim})
             if claim != "spec":
                 looped.setdefault(claim, f["id"])
-        targets, why = [], {}
+        # What an INVALID round did find is not thrown away: those claims are attacked again.
+        suspect = {}
+        for n, r in skipped:
+            for c, pc in r["claims"].items():
+                if pc["verdict"] != "PASS":
+                    suspect.setdefault(c, "%s in invalid round %d" % (pc["verdict"], n))
+            for f in r["findings"]:
+                suspect.setdefault(f["fields"].get("claim", "spec").strip(), "finding %s in invalid round %d" % (f["id"], n))
+        targets = []
         for c in run.live:
             pc = prev["claims"].get(c)
             if pc is None:
-                why[c] = "not in the round %d report" % (run.n - 1)
+                why[c] = "not in the round %d report" % k
             elif pc["verdict"] != "PASS":
                 why[c] = pc["verdict"] + " last round"
             elif c in looped:
                 why[c] = "open finding %s last round" % looped[c]
+            elif c in suspect:
+                why[c] = suspect[c]
             elif c in changed:
                 why[c] = "claim text changed"
             elif c in base and base[c].get("exit") != 0:
                 why[c] = "check failed at the new head"
             if c in why:
                 targets.append(c)
-        plan["previous"] = run.n - 1
+        plan["previous"] = k
         if len(targets) > a.max_share * len(run.live):
             plan["reason"] = "%d of %d claims are targets" % (len(targets), len(run.live))
+            why = {}
         else:
             plan.update(scope="delta", targets=targets, why=why, recheck=recheck,
-                        reason="round %d was valid" % (run.n - 1))
+                        reason="round %d was valid" % k + ("" if k == run.n - 1 else ", %s invalid" % ", ".join(
+                            "round %d" % n for n, _r in reversed(skipped))))
             for c in run.live:
                 if c in why:
                     continue
-                plan["carried"][c] = prev["claims"][c]["carried"] or run.n - 1
+                plan["carried"][c] = prev["claims"][c]["carried"] or k
                 if c not in base:
                     plan["baseline_only"].append(c)
+    # A check that covers the claim's whole bound, passes here and failed without the change is the verdict.
+    if not plan.get("preflight") and verify.get("scripted", True) is not False:
+        held = ("FAIL", "UNVERIFIABLE", "open finding", "finding ")
+        for c in list(plan["targets"]):
+            cl = next(x for x in run.claims if x["id"] == c)
+            if (cl["fields"].get("cover", "").lower().startswith("exhaustive") and run.types.get(c) in SCRIPTABLE
+                    and base.get(c, {}).get("exit") == 0 and red.get(c) is True
+                    and not why.get(c, "").startswith(held)):
+                plan["scripted"].append(c)
+                plan["targets"].remove(c)
+                if "why" in plan:
+                    plan["why"].pop(c, None)
     plan["security_targets"] = [c for c in plan["targets"] if run.types.get(c) == "security"]
     plan["personas"] = None
     part = verify.get("partition", True)
@@ -384,6 +450,7 @@ def cmd_merge(run, a):
                                            ("reason", reason)])}]}
     clusters, notes = run.clusters()
     reports = {}
+    want_head = a.head or plan.get("head")
     pre = plan.get("preflight")
     if pre:
         last = squash((pre.get("tail") or "").strip().split("\n")[-1])[:200]
@@ -395,6 +462,11 @@ def cmd_merge(run, a):
             continue
         if os.path.exists(run.persona(p)):
             reports[p] = parse_report(speclib.read(run.persona(p)))
+            got = reports[p]["meta"].get("head")
+            if want_head and got and not same_head(got, want_head):
+                # A verdict is about one commit; a report written against another one says nothing here.
+                reports[p] = no_report("env-%s-no-report" % p, "report is for head %s, the round is at %s"
+                                       % (got[:12], want_head[:12]))
         else:
             reports[p] = no_report("env-%s-no-report" % p, "persona returned no report")
 
@@ -416,11 +488,16 @@ def cmd_merge(run, a):
             idmap[(f["persona"], f["id"])] = groups[key]["id"]
     by_id = {g["id"]: g for g in groups.values()}
 
-    head = a.head or next((r["meta"]["head"] for r in reports.values() if r["meta"].get("head")), "unknown")
+    head = want_head or next((r["meta"]["head"] for r in reports.values() if r["meta"].get("head")), "unknown")
     base = a.base or next((r["meta"]["base"] for r in reports.values() if r["meta"].get("base")), "unknown")
     claim_lines, by_claim = [], {}
     active = set(plan["targets"]) | set(plan["baseline_only"])
     for c in run.live:
+        if c in (plan.get("scripted") or []):
+            claim_lines += ["### %s — PASS (scripted)" % c,
+                            "- baseline: check exit 0 at %s (scripted, covers the whole bound; failed at the base)"
+                            % head[:12], ""]
+            continue
         if c not in active and c in plan["carried"]:
             claim_lines += ["### %s — PASS (carried r%s)" % (c, plan["carried"][c]),
                             "- baseline: check exit 0 at %s (scripted)" % head[:12], ""]
@@ -559,9 +636,12 @@ def cmd_selfcheck(run, a):
     rep = parse_report(text)
     plan = load_json(run.aux("plan"), {})
     assign = plan.get("personas") or {}
-    owed = assign.get(a.persona, run.live)
+    owed = assign.get(a.persona, plan.get("targets", run.live))
     skip = set(plan.get("baseline_only") or [])
     out = []
+    got = rep["meta"].get("head")
+    if plan.get("head") and not same_head(got, plan["head"]):
+        out.append("R10 head %s (the round is at %s)" % (got or "missing", plan["head"][:12]))
     if len(re.findall(r"^verdict: (?:CLEAN|FINDINGS|BLOCKED)$", text, re.M)) != 1:
         out.append("R1 verdict")
     out += ["R2 missing " + c for c in owed if c not in rep["claims"]]
@@ -609,6 +689,10 @@ def cmd_lint(run, a):
 
     for c, pc in rep["claims"].items():
         if pc["verdict"] != "PASS" or pc["carried"]:
+            continue
+        if pc["scripted"]:
+            if c not in (plan.get("scripted") or []):
+                out.append("R3 %s scripted, but the plan does not say so" % c)
             continue
         need = min_attempts(plan, run.types.get(c), a)
         counts = attempts_by_persona(pc["body"])
@@ -821,8 +905,11 @@ def cmd_finish(run, a):
                         and f["fields"].get("scope", "in-bound").strip() != "out-of-bound"
                         and f["fields"].get("claim", "spec").strip() != "spec" for f in loops)
         lane = "fix" if loops and code_only and not unv else "spec"
-    elif verdict in ("BLOCKED", "INVALID"):
+    elif verdict == "BLOCKED":
         lane = "spec"
+    elif verdict == "INVALID":
+        # The round failed, not the code or the spec: verify again without rebuilding either.
+        lane = "verify"
 
     lines = [l for l in lines if not l.startswith("lint: ")]
     cov = coverage_line(lines)

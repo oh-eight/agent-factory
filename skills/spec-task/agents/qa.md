@@ -22,7 +22,11 @@ burn-in.md or the fix-pass file).
 2. Per claim choose the level: unit for pure logic; integration against
    the real code path with realistic fakes for anything that crosses a
    module, process, store or UI boundary. A unit test that mocks the
-   thing under test is not evidence; assert on real output.
+   thing under test is not evidence; assert on real output. A claim
+   with `cover: exhaustive` gets one table or generated test that runs
+   every case its `cover:` line names, runnable by the claim's `check:`
+   command; if the cases cannot all be run, say so under `## Findings`
+   (the spec promises more than the check delivers).
 3. Red before green. For each new test, where practical, make it fail
    against the old behaviour and record the failing output: revert the
    builder's commit for that area locally (`git revert --no-commit <sha>`

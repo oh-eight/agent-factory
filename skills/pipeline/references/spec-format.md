@@ -36,6 +36,7 @@ binaries, scripts, config, fixture files. Never source files.>
 - expect: <exact observable result: exit code, response shape, screen state>
 - bounds: <the inputs and conditions this claim holds for>; out: <nearby cases it does not promise>
 - check: <one shell command that exits 0 only when expect holds> | none (<why it cannot be scripted>)
+- cover: <optional> exhaustive (<n> cases: <what they are>)
 - hostile inputs: <optional hints the verifier should extend, never a complete list>
 - source: AC-2 | intent-check IC-3 | critique SC-1 | finding F-1-3 | instruction
 - status: open | built | pass-rN | fail-rN
@@ -175,6 +176,37 @@ round is re-checked for regressions without a verifier.
 - `check: none (<reason>)` when the claim needs eyes or a browser, or a
   system a script cannot bring up. A verifier runs that baseline by hand
   every round.
+
+`scripts/baseline.py --red-at <base commit>` runs each check once more in
+a scratch worktree at the base commit and records the result in
+`verification/red.json`. A check that fails there is known to be able to
+fail. One that passes there says little about the change, unless the
+claim is `compat` or `negative`, where passing before the change is
+expected; the spec-writer is asked once to sharpen it.
+
+## Exhaustive checks
+
+When a claim's bound is small enough to list (every flag combination,
+sizes 0 to N, each character class, each role), the check can run every
+case instead of leaving personas to sample them. Say so on the claim:
+
+```
+- bounds: page sizes 1 to 100, sort asc or desc; out: page size 0 or over 100
+- check: `npm test -- pagination.table.test.ts`
+- cover: exhaustive (200 cases: every page size with both sort orders)
+```
+
+- `cover: exhaustive` is a promise that the check exercises **every**
+  member of the bound, usually as a table or a generated loop in one test
+  QA wrote. Name the count and what the cases are. A check that samples
+  the bound has no `cover:` line.
+- The claim is then verified by its check alone, with no persona, when
+  the check passes at the head and failed at the base commit. Until both
+  hold the personas attack it as usual.
+- Only for `functional`, `perf` and `compat` claims. `security`,
+  `negative` and `ux` claims always go to a persona: their bounds are
+  what an attacker or a reader brings, which no table lists.
+- Adding or changing `cover:` is a spec change like any other.
 
 ## Lint
 
