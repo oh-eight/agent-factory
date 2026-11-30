@@ -260,6 +260,28 @@ def last_valid(run):
     return None, None, skipped
 
 
+def held_claims(run):
+    """Claims an earlier round left unsettled; a passing check alone does not settle them.
+
+    Read from the reports, not from the delta plan's `why`, so a full round holds them as well.
+    Walks back to the newest valid round; BLOCKED and INVALID rounds on the way count too.
+    """
+    out = set()
+    for k in range(run.n - 1, 0, -1):
+        if not os.path.exists(run.merged(k)):
+            continue
+        rep = parse_report(speclib.read(run.merged(k)))
+        valid = rep["meta"].get("verdict") in ("CLEAN", "FINDINGS")
+        out.update(c for c, pc in rep["claims"].items() if pc["verdict"] != "PASS")
+        for f in rep["findings"]:
+            # A valid round's triage is final; elsewhere a finding may never have been triaged.
+            if not valid or f["fields"].get("triage", "").strip() == "loop":
+                out.add(f["fields"].get("claim", "spec").strip())
+        if valid:
+            break
+    return out
+
+
 def same_head(a, b):
     a, b = (a or "").strip().lower(), (b or "").strip().lower()
     return len(a) >= 4 and len(b) >= 4 and (a.startswith(b) or b.startswith(a))
@@ -357,12 +379,11 @@ def cmd_plan(run, a):
                     plan["baseline_only"].append(c)
     # A check that covers the claim's whole bound, passes here and failed without the change is the verdict.
     if not plan.get("preflight") and verify.get("scripted", True) is not False:
-        held = ("FAIL", "UNVERIFIABLE", "open finding", "finding ")
+        held = held_claims(run)
         for c in list(plan["targets"]):
             cl = next(x for x in run.claims if x["id"] == c)
             if (cl["fields"].get("cover", "").lower().startswith("exhaustive") and run.types.get(c) in SCRIPTABLE
-                    and base.get(c, {}).get("exit") == 0 and red.get(c) is True
-                    and not why.get(c, "").startswith(held)):
+                    and base.get(c, {}).get("exit") == 0 and red.get(c) is True and c not in held):
                 plan["scripted"].append(c)
                 plan["targets"].remove(c)
                 if "why" in plan:

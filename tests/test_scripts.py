@@ -752,17 +752,24 @@ class PartitionTest(Base):
         text = read(spec_path)
         for source in ("AC-1", "AC-2"):
             text = text.replace("- source: %s\n" % source, "- cover: exhaustive (2 cases)\n- source: %s\n" % source)
+        self.assertEqual(text.count("- type: negative\n"), 1)
+        text = text.replace("- type: negative\n", "- type: functional\n")
         write(spec_path, text)
         write(os.path.join(self.v, "baseline-round-2.json"), json.dumps(
             {"head": HEAD_2, "results": {c: {"exit": 0} for c in ("C1", "C2", "C5", "C6")}, "none": ["C3"]}))
         claims = {c["id"]: c["fields"]["check"] for c in speclib.parse_claims(text) if c["live"]}
         write(os.path.join(self.v, "red.json"), json.dumps(
-            {"base": "def456", "claims": {c: {"check": claims[c], "exit": 1, "red": True} for c in ("C1", "C5", "C6")}}))
+            {"base": "def456", "claims": {c: {"check": claims[c], "exit": 1, "red": True} for c in ("C1", "C2", "C5", "C6")}}))
         plan = self.json("plan", 2, "--max-share", "1")
         self.assertEqual(plan["scope"], "delta")
         self.assertEqual((plan["scripted"], plan["targets"]), (["C1", "C5", "C6"], ["C2"]),
                          "the reworded claims are settled by their checks; C2 failed last round and is attacked again")
         self.assertEqual(plan["personas"], {"retest": ["C2", "C3"]})
+        # A full round knows no more about C2 than a delta round does: its check passing settles nothing.
+        for more in (("--delta", "off"), ("--max-share", "0")):
+            plan = self.json("plan", 2, *more)
+            self.assertEqual((plan["scope"], plan["scripted"]), ("full", ["C1", "C5", "C6"]), more)
+            self.assertIn("C2", plan["targets"])
 
     def test_a_claim_sent_back_twice_asks_for_a_premise_check(self):
         self.round_one()

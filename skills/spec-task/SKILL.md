@@ -304,7 +304,7 @@ sha), so only lines added since that run are mutated.
 | 0 | every mutant killed | `mutation.md` is final; no auditor |
 | 1 | survivors, written with `- claim: unjudged` | spawn the auditor with `mode: judge`, `mechanical: $B/mutants/mutate.json` |
 | 2 | no added line has a mechanical mutant | round 1: spawn the auditor with `mode: full`, `mechanical: none`; later rounds: nothing new to mutate, `mutation.md` is final |
-| 3 | no scratch worktree, the tests fail there, or a mutant could not be run (the result is incomplete) | same as 2; note the script's `problem` in `summary.md` `## Open` |
+| 3 | no scratch worktree, the tests fail there, or a mutant could not be run (the result is incomplete) | every round: spawn the auditor with `mode: full`, `mechanical: none` (nothing was proven); note the script's `problem` in `summary.md` `## Open` |
 
 Auditor inputs: `key`, `round`, `spec`, `cartography`, `repo`, `base`,
 `qa_report`, `scratch` (`$B/mutants/`), `max_mutants: 10`, `output`
