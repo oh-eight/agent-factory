@@ -295,16 +295,16 @@ python3 "$SCRIPTS/mutate.py" --repo "$REPO" --since "<since>" \
   --key "$KEY" --round "$N" --max 20      # --setup "<install command>" when the tests need one
 ```
 
-`<since>`: the base sha in round 1; later the `head` in the newest earlier
-`build/round-*/mutants/mutate.json` without a `problem` (none → the base
-sha), so only lines added since that run are mutated.
+`<since>`: the base sha in round 1; later the `head` in the newest earlier `build/round-*/mutants/mutate.json`
+without a `problem` (none → the base sha), so only lines added since that run are mutated. Each scratch worktree
+is a full checkout: the script uses four, or one above 20,000 tracked files; `--jobs <n>` overrides it.
 
 | Exit | Meaning | Next |
 |---|---|---|
 | 0 | every mutant killed | `mutation.md` is final; no auditor |
 | 1 | survivors, written with `- claim: unjudged` | spawn the auditor with `mode: judge`, `mechanical: $B/mutants/mutate.json` |
 | 2 | no added line has a mechanical mutant | round 1: spawn the auditor with `mode: full`, `mechanical: none`; later rounds: nothing new to mutate, `mutation.md` is final |
-| 3 | no scratch worktree, the tests fail there, or a mutant could not be run (the result is incomplete) | every round: spawn the auditor with `mode: full`, `mechanical: none` (nothing was proven); note the script's `problem` in `summary.md` `## Open` |
+| 3 | no scratch worktree, the tests fail there, or a mutant could not be run or applied (the result is incomplete) | every round: spawn the auditor with `mode: full`, `mechanical: none` (nothing was proven); note the script's `problem` in `summary.md` `## Open` |
 
 Auditor inputs: `key`, `round`, `spec`, `cartography`, `repo`, `base`,
 `qa_report`, `scratch` (`$B/mutants/`), `max_mutants: 10`, `output`

@@ -7,7 +7,11 @@ are written out for a reviewer to judge.
 
 Exit 0: no survivors. 1: survivors. 2: nothing to mutate. 3: the scratch
 copy could not be made, the unmutated tests fail there, or a mutant could
-not be run, so the result is incomplete (use the hand path).
+not be run or applied, so the result is incomplete (use the hand path).
+
+Every scratch worktree is a full checkout. Without --jobs, a repository
+with more than LARGE_REPO_FILES tracked files gets one worktree instead of
+four, so a very large repository is checked out once.
 """
 import argparse
 import json
@@ -25,6 +29,9 @@ import time
 SOURCE = re.compile(r"\.(java|kt|ts|tsx|js|jsx|mjs|cjs|py|go|rs|rb|cs|swift|scala|c|cc|cpp|h|hpp|php)$")
 TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|specs?|testdata|fixtures|e2e|mocks?)(/|$)"
                        r"|(^|/)test_[^/]*$|(_test|\.test|\.spec|_spec|Tests?|IT)\.[a-z]+$")
+# Above this many tracked files, one scratch worktree unless --jobs says otherwise.
+LARGE_REPO_FILES = 20000
+DEFAULT_JOBS = 4
 COMMENT = re.compile(r"^\s*(#|//|/\*|\*|\"\"\"|'''|<!--|--\s)")
 
 # (name, pattern, replacement); the first match on the line is mutated.
@@ -78,6 +85,14 @@ def git(repo, *args):
     r = subprocess.run(("git", "-C", repo) + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                        universal_newlines=True)
     return r.returncode, r.stdout
+
+
+def default_jobs(repo):
+    """Worktrees to use when --jobs is not given: one for a very large repository."""
+    code, out = git(repo, "ls-files", "-z")
+    if code == 0 and out.count("\0") > LARGE_REPO_FILES:
+        return 1
+    return DEFAULT_JOBS
 
 
 def added_lines(diff_text):
@@ -220,7 +235,9 @@ def main(argv=None):
     ap.add_argument("--out", required=True, help="JSON results")
     ap.add_argument("--md", help="also write the mutation.md shape here")
     ap.add_argument("--max", type=int, default=20, help="most mutants to run")
-    ap.add_argument("--jobs", type=int, default=4, help="worktrees used in parallel")
+    ap.add_argument("--jobs", type=int, help="scratch worktrees used in parallel, each a full checkout "
+                    "(default %d, or 1 when the repository has more than %d tracked files)" % (
+                        DEFAULT_JOBS, LARGE_REPO_FILES))
     ap.add_argument("--key", default="KEY")
     ap.add_argument("--round", default="N")
     a = ap.parse_args(argv)
@@ -235,7 +252,7 @@ def main(argv=None):
     cands = candidates(diff)
     chosen = choose(cands, a.max)
     res = {"head": head, "since": a.since, "test_cmd": a.test_cmd, "mutants": [], "killed": 0, "survived": 0,
-           "invalid": 0, "score": "n/a", "lines_total": len(cands),
+           "invalid": 0, "score": "n/a", "jobs": 0, "lines_total": len(cands),
            "lines_mutated": len({(m["file"], m["line"]) for m in chosen}),
            "files": sorted({c["file"] for c in cands}), "baseline_seconds": None,
            "cleanup": {"scratch_removed": True, "status_unchanged": True, "head_unchanged": True}}
@@ -264,7 +281,8 @@ def main(argv=None):
         return finish(2, "no added source line has a mechanical mutant")
 
     scratch = os.path.abspath(a.scratch)
-    jobs = max(1, min(a.jobs, len(chosen)))
+    jobs = max(1, min(a.jobs if a.jobs is not None else default_jobs(repo), len(chosen)))
+    res["jobs"] = jobs
     # Only directories this run made: cleanup force-removes everything listed here.
     trees, errors = [], []
 
@@ -358,6 +376,11 @@ def main(argv=None):
     if errors or len(done) != len(chosen):
         return finish(3, "%d of %d mutants ran: %s" % (len(done), len(chosen),
                                                     "; ".join(errors) or "a worker stopped early"))
+    if res["invalid"]:
+        # A mutant that was never applied proves nothing; exit 0 here would read as "every mutant killed".
+        return finish(3, "%d of %d mutants could not be applied, the line in the scratch worktree does not "
+                         "match the diff: %s" % (res["invalid"], len(chosen), ", ".join(
+                             "%s:%d" % (m["file"], m["line"]) for m in res["mutants"] if m["result"] == "invalid")))
     return finish(1 if res["survived"] else 0)
 
 

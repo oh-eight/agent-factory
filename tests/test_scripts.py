@@ -1035,6 +1035,23 @@ class RepoTest(Base):
         self.assertEqual(md, "", "an incomplete run must not look like a finished mutation report")
         self.assertEqual(res["cleanup"], {"scratch_removed": True, "status_unchanged": True, "head_unchanged": True})
 
+    def test_mutation_run_fails_when_a_mutant_could_not_be_applied(self):
+        # The setup rewrites the file, so no line in the scratch worktree matches the diff.
+        code, res, md, log = self.mutate("true", "--setup", "printf '# rewritten\\n' > calc.py")
+        self.assertEqual(code, 3, log)
+        self.assertRegex(res["problem"], r"^(\d+) of \1 mutants could not be applied")
+        self.assertEqual((res["killed"], res["survived"], res["score"]), (0, 0, "n/a"))
+        self.assertEqual(md, "", "mutants that never ran must not read as every mutant killed")
+        self.assertEqual(res["cleanup"], {"scratch_removed": True, "status_unchanged": True, "head_unchanged": True})
+
+    def test_mutation_run_uses_one_worktree_for_a_very_large_repository(self):
+        self.assertEqual(mutate.default_jobs(self.repo), mutate.DEFAULT_JOBS)
+        limit, mutate.LARGE_REPO_FILES = mutate.LARGE_REPO_FILES, 1
+        self.addCleanup(setattr, mutate, "LARGE_REPO_FILES", limit)
+        self.assertEqual(mutate.default_jobs(self.repo), 1)
+        code, res, _, log = self.mutate("python3 -m unittest -q test_calc", "--jobs", "2")
+        self.assertEqual((code, res["jobs"]), (1, 2), log)
+
     def test_mutation_run_respects_the_limit(self):
         code, res, _, log = self.mutate("python3 -m unittest -q test_calc", "--max", "2", "--jobs", "1")
         self.assertEqual(len(res["mutants"]), 2, log)
