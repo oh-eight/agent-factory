@@ -246,6 +246,30 @@ To cut a release:
    `.github/workflows/release.yml` checks that the tag matches `VERSION`,
    runs `tests/lint.sh`, and publishes the release.
 
+If the release workflow fails, find the failed step with
+`gh run list --workflow release.yml` and `gh run view <run id> --log-failed`,
+then:
+
+- **Before publishing** (the tag does not match `VERSION`, the changelog has
+  no section for it, or a lint or test fails): no release exists yet, only
+  the tag. A failure that needs no change, such as a runner hiccup, only
+  needs `gh run rerun <run id>`. Otherwise fix it on `main` through a PR,
+  then move the tag to the new merge commit and push it again:
+
+  ```bash
+  git push origin :refs/tags/vX.Y.Z && git tag -d vX.Y.Z
+  git pull && git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z
+  ```
+
+  Anyone who fetched the old tag gets the new one with `git fetch --tags --force`.
+- **While publishing** (the release exists but has no tarball): delete the
+  release, keep the tag, and rerun the workflow:
+  `gh release delete vX.Y.Z --yes && gh run rerun <run id>`.
+- **After publishing** (the release is out and broken): leave its tag where it
+  is, since people may already have pinned it. Fix `main`, cut `X.Y.Z+1`, and
+  add a line to the broken version's changelog section and release notes
+  (`gh release edit vX.Y.Z --notes-file <file>`) that names the fix version.
+
 ## Site
 
 An animated explainer of the loop lives in `site/` (a Zola site) and is
