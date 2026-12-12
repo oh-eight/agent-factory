@@ -7,9 +7,11 @@ import argparse
 import datetime
 import json
 import os
+import re
 import sys
 
-BUDGET = {"max_rounds": 5, "max_inner_passes": 3, "max_agent_spawns": 60, "max_wall_minutes": 240}
+BUDGET = {"max_rounds": 5, "max_inner_passes": 3, "max_agent_spawns": 60, "max_wall_minutes": 240,
+          "max_round_minutes": 60}
 
 
 def now():
@@ -86,17 +88,64 @@ def cmd_add(a):
     return 0
 
 
-def wall_minutes(run, rows):
-    stamps = []
+# A run.log line in one of these stages means the run now waits for a person, until a line of another stage (a
+# resume, a stage start) or an agent row shows it working again. Without this a run answered a week after it
+# escalated is over every budget the moment it resumes.
+WAITING = ("escalated", "gated", "stopped", "incident")
+NEUTRAL = ("checkpoint",)  # written while waiting as well; changes nothing
+
+
+def wall_minutes(run, rows, since=None):
+    """Minutes from the first event (or `since`) to now, less the time the run spent waiting for a person."""
+    points = []  # (time, "wait" | "work" | None), in file order for equal times
     log = os.path.join(run, "run.log")
     if os.path.exists(log):
         with open(log, encoding="utf-8") as fh:
-            stamps += [when(l.split(" ", 1)[0]) for l in fh if l.strip()]
-    stamps += [when(r.get("started") or r.get("at")) for r in rows]
-    stamps = [s for s in stamps if s]
-    if not stamps:
+            for line in fh:
+                parts = line.split()
+                if parts:
+                    stage, event = (parts + ["", ""])[1:3]
+                    kind = "work" if event == "resume" else "wait" if stage in WAITING else \
+                        None if stage in NEUTRAL else "work"
+                    points.append((when(parts[0]), kind))
+    for r in rows:
+        points += [(when(r.get("started") or r.get("at")), "work"), (when(r.get("ended")), None)]
+    points = sorted((p for p in points if p[0]), key=lambda p: p[0])
+    if since is not None:
+        points = [(since, "work")] + [p for p in points if p[0] >= since]
+    if not points:
         return 0
-    return int((when(now()) - min(stamps)).total_seconds() // 60)
+    points.append((when(now()), None))
+    total, waiting = 0.0, False
+    for (a, kind), (b, _k) in zip(points, points[1:]):
+        if kind is not None:
+            waiting = kind == "wait"
+        if not waiting:
+            total += (b - a).total_seconds()
+    return int(total // 60)
+
+
+ROUND_START = r"^(\S+) (?:(?:prepare|spec) start round=%d\b|verify round %d start\b)"
+
+
+def round_start(run, n):
+    """When round n started: its first prepare, spec or verify start line in run.log, or None."""
+    log = os.path.join(run, "run.log")
+    if not os.path.exists(log):
+        return None
+    with open(log, encoding="utf-8") as fh:
+        for line in fh:
+            m = re.match(ROUND_START % (n, n), line)
+            if m:
+                return when(m.group(1))
+    return None
+
+
+def inner_passes(run, n):
+    """Fix passes of round n: the builder-fix-k.md reports spec-task wrote for it."""
+    b = os.path.join(run, "build", "round-%d" % n)
+    names = os.listdir(b) if os.path.isdir(b) else []
+    return sum(1 for f in names if re.match(r"^builder-fix-\d+\.md$", f))
 
 
 def cmd_checkpoint(a):
@@ -108,21 +157,29 @@ def cmd_checkpoint(a):
     spawns = int(status.get("costs", {}).get("spawns") or
                  sum(1 for r in rows if r.get("isolation") != "same-session"))
     wall = wall_minutes(a.run, rows)
+    inner = a.inner if a.inner is not None else inner_passes(a.run, a.round)
+    start = round_start(a.run, a.round)
+    round_wall = wall_minutes(a.run, rows, start) if start else None
     if status:
         status.setdefault("costs", {})["wall_minutes"] = wall
         write_whole(spath, json.dumps(status, indent=2) + "\n")
     line = "%s checkpoint round=%d spawns=%d/%d wall=%d/%dmin inner=%d/%d" % (
         now(), a.round, spawns, budget["max_agent_spawns"], wall, budget["max_wall_minutes"],
-        a.inner, budget["max_inner_passes"])
+        inner, budget["max_inner_passes"])
+    if round_wall is not None:
+        line += " round_wall=%d/%dmin" % (round_wall, budget["max_round_minutes"])
     with open(os.path.join(a.run, "run.log"), "a", encoding="utf-8") as fh:
         fh.write(line + "\n")
     print(line)
     over = [name for name, used, limit in (("rounds", a.round, budget["max_rounds"] + 1),
                                            ("spawns", spawns, budget["max_agent_spawns"] + 1),
                                            ("wall", wall, budget["max_wall_minutes"] + 1),
-                                           ("inner", a.inner, budget["max_inner_passes"] + 1)) if used >= limit]
+                                           ("inner", inner, budget["max_inner_passes"] + 1)) if used >= limit]
     if over:
         print("over: " + ", ".join(over))
+    if round_wall is not None and round_wall > budget["max_round_minutes"]:
+        # A target, not a valve: the line says which round ran long; the run carries on.
+        print("slow: round %d took %d min, target %d" % (a.round, round_wall, budget["max_round_minutes"]))
     return 1 if over else 0
 
 
@@ -160,7 +217,7 @@ def main(argv=None):
     p = sub.add_parser("checkpoint", help="append the checkpoint line to run.log; exit 1 when over a budget")
     p.add_argument("--run", required=True)
     p.add_argument("--round", required=True, type=int)
-    p.add_argument("--inner", type=int, default=0)
+    p.add_argument("--inner", type=int, help="fix passes this round (default: build/round-N/builder-fix-*.md)")
     p.set_defaults(fn=cmd_checkpoint)
     p = sub.add_parser("summary", help="rows and minutes by stage and by role")
     p.add_argument("--run", required=True)

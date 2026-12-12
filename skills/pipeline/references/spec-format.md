@@ -24,7 +24,7 @@ turn the change off in production. "None" is a valid answer with a reason.>
 - start: <command, URL or CLI invocation that brings the system up>
 - tests: <the test command QA added and the pre-existing suite command>
 - fixtures: <accounts, sample files, flags, environment variables>
-
+- ports: <the variable or flag that sets each port the system listens on; verifiers run in parallel and pick free ones>
 ## Entry points
 <Files the verifier MAY open because running the system needs them:
 binaries, scripts, config, fixture files. Never source files.>
@@ -74,8 +74,9 @@ claim against this sentence before finishing.
   `status: removed-rN` and a changelog line.
 - `status` is a display. `spec-task` sets `built`; `adversarial-review`
   stamps `pass-rN` or `fail-rN` after each valid round. Which claims a
-  delta round re-attacks is computed from the last merged report and the
-  spec snapshot, not from this line.
+  delta round re-attacks is computed from the last merged report, the
+  spec snapshot and this round's builder reports; `built` on a claim
+  that passed before also makes it a target.
 - For a design-spec deliverable (documents only, implemented by later
   tickets), a claim checks that a decision is made, named, and consistent
   across the documents, not that the design is complete against every
@@ -171,6 +172,18 @@ round is re-checked for regressions without a verifier.
   that starts and stops it, or `check: none`.
 - It can fail. A command that would still exit 0 if the claim were false
   (`true`, an `echo`, a search for a word in a document) is not a check.
+- It fails when no test runs. A name filter that matches nothing makes
+  some runners skip everything and exit 0 (vitest and jest `-t`, go
+  `-run`, cargo with a filter), so such a check also asserts that a test
+  passed, for example a JSON reporter plus
+  `jq -e '.numPassedTests >= 1 and .numFailedTests == 0'`.
+  `baseline.py` fails a check whose output says no test ran, but only for
+  the runners whose summary line it knows.
+- A name filter is a pattern, not the literal name: vitest and jest `-t`
+  and go `-run` read a regular expression, pytest `-k` an expression. A
+  test name holding `+ ( ) [ ] ? * . | ^ $` matches nothing unless those
+  are escaped (`U\+FFFD`); filter on the claim prefix (`-t "C19:"`)
+  instead of a whole name where it can.
 - It never writes inside the repository (`mktemp -d` for scratch) and
   finishes within `config.verify.check_timeout` seconds.
 - `check: none (<reason>)` when the claim needs eyes or a browser, or a

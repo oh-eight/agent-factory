@@ -113,6 +113,13 @@ The plan decides who runs:
   from the round that last attacked it. After an INVALID round the plan
   builds on the newest valid round before it (`previous`) and also
   targets every claim the invalid round failed or reported a finding on.
+- A persona the plan gives more than `verify.shard_claims` (12) claims
+  comes back split into shards of near-equal size, at most
+  `verify.max_shards` (3): `fuzzer`, `fuzzer-2`, `fuzzer-3`. Each shard is
+  one verifier with its own claims, checkout, scratch dir and output, and
+  `persona:` is the shard's name. Only `retest` itself gets the `recheck`
+  list; `retest-2` and later get `recheck: none`. Spawn them like any
+  other persona; the merge and the lint already treat a shard as one.
 - `scope: delta` with an empty `personas` map → nothing to attack, nothing
   to recheck, and every carried claim has a passing check. Spawn nobody;
   go to step 5 with `--personas none`.
@@ -124,6 +131,24 @@ every persona set `verify.partition: false`.
 
 ### 3. Spawn the verifiers
 
+Two or more personas → each gets its own checkout, so one verifier's
+server, port, build output or full test run cannot spoil another's. For
+each persona, before the spawn:
+
+```bash
+W="$V/wt-round-$N-<persona>"
+git -C "<repo.path>" worktree add --detach "$W" "$head"
+python3 "$SCRIPTS/baseline.py" --spec "$S" --repo "$W" --setup --only none \
+  --out "$V/setup-round-$N-<persona>.json"      # the setup of How to run, no check
+git -C "$W" status --porcelain > "$W.status"    # what the setup made, for step 4
+```
+
+That persona's `repo_root` is `$W` and its `baselines` stays the round's
+file. A worktree that cannot be made or whose setup exits non-zero (the
+setup passed in `<repo.path>` in step 2) → that persona uses
+`<repo.path>` and `run.log` gets `verify round $N <persona> shares the
+checkout: <why>`. One persona uses `<repo.path>` itself.
+
 One `Agent` call per persona in the plan, all in **one message** so they
 run in parallel. `subagent_type: general-purpose`, model `inherit`
 (`governor.md`), `description: "verifier <persona> for KEY"`, prompt = the
@@ -133,9 +158,9 @@ full text of `agents/verifier.md` followed by:
 ## Inputs
 - key: KEY
 - round: N
-- persona: fuzzer | attacker | stranger | retest
+- persona: fuzzer | attacker | stranger | retest | a shard name such as fuzzer-2
 - spec: $D/spec.md
-- repo_root: <repo.path, expanded>
+- repo_root: <$W for this persona, or repo.path, expanded>
 - branch: <branch.name>
 - head_sha: <head>
 - base_sha: <base>
@@ -155,8 +180,9 @@ full text of `agents/verifier.md` followed by:
 ```
 
 `previous_reports`: for `fuzzer`, `attacker` and `stranger`, that
-persona's own reports from earlier rounds (`$V/round-*-<persona>.md`); for
-`retest`, the merged reports of earlier rounds (`$V/round-<k>.md`), which
+persona's own reports from earlier rounds (`$V/round-*-<persona>.md`, and
+for a shard those of every shard of the same persona,
+`$V/round-*-<persona>-*.md`); for `retest` and its shards, the merged reports of earlier rounds (`$V/round-<k>.md`), which
 hold the repros it reruns. `mkdir` each scratch dir first (under `$V`,
 outside the repo).
 
@@ -177,16 +203,17 @@ python3 "$SCRIPTS/costs.py" add --run "$D" --stage verify \
 
 ### 4. Repository integrity
 
-After every verifier has returned, in `repo.path`:
+After every verifier has returned, in `repo.path` and in every `$W`:
 
 ```bash
 git rev-parse HEAD            # must equal $head
-git status --porcelain        # must print nothing
+git status --porcelain        # must print nothing but what the setup made in step 3
 ```
 
-Any output → save it to `$V/round-$N-tree.txt`, then
-`git checkout -- . && git clean -fd` to restore the tree. A changed HEAD →
-`git reset --hard "$head"`. Record `verifier modified repo` in `run.log`
+For a `$W`, compare with `$W.status`. Any other output → save it to `$V/round-$N-tree.txt` with the
+checkout's path, then restore: in `repo.path`
+`git checkout -- . && git clean -fd`, and a changed HEAD →
+`git reset --hard "$head"`; a `$W` is removed instead. Record `verifier modified repo` in `run.log`
 and `history[]`. The round is **INVALID**: still merge (step 5) so the
 findings are kept, then `$RP finish --invalid "verifier modified repo"` and
 go to step 8.
@@ -317,6 +344,9 @@ and the human, not into the file.
   <the builder | prepare | verification>` by lane, with BLOCKED or INVALID
   named as the reason instead of a count. On CLEAN post nothing here; the pipeline's
   `→ pr` comment carries the counts. Skip comments when `config.offline`.
+- Remove every `$W`: `git -C "<repo.path>" worktree remove --force "$W"`,
+  `rm -f "$W.status"`, then `git -C "<repo.path>" worktree prune`. The
+  re-prompt in step 6 still uses its persona's `$W`, so not before.
 - Release nothing: the pipeline holds the lock.
 
 Return under 30 lines: verdict, lane, scope and the plan's reason, `head`,

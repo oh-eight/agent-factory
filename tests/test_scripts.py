@@ -2,6 +2,7 @@
 """Tests for skills/pipeline/scripts. Run: python3 tests/test_scripts.py"""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -297,9 +298,27 @@ class SpecTest(Base):
         new += "\n### C7: new\n- type: functional\n"
         self.assertEqual(speclib.changed_claims(SPEC, new), ["C5", "C7"])
 
+    def test_changed_claims_ignores_a_new_source(self):
+        new = SPEC.replace("- source: AC-1\n- status: built\n\n### C2",
+                           "- source: AC-1, finding F-1-2,\n  intent-check IC-4\n- status: built\n\n### C2")
+        self.assertNotEqual(new, SPEC)
+        self.assertEqual(speclib.changed_claims(SPEC, new), [], "citing a finding promises nothing new")
+
     def test_uncited_intent_checks(self):
         checks = "### IC-1: a\n### IC-2: b\n### IC-10: c\n"
         self.assertEqual(speclib.uncited_checks(checks, SPEC + "- source: intent-check IC-2\n"), ["IC-1", "IC-10"])
+
+    def test_report_times_are_written_in_utc(self):
+        self.assertEqual(report.utc("2026-12-10T04:13:56+11:00"), "2026-12-09T17:13:56Z")
+        self.assertEqual(report.utc("2026-12-09T17:55:07Z"), "2026-12-09T17:55:07Z")
+        self.assertEqual(report.utc("soon"), "soon")
+
+    def test_a_renumbered_intent_check_is_not_taken_as_cited(self):
+        old = "### IC-1: Rejects  an empty name\n### IC-2: lists the tools\n"
+        new = "### IC-1: rejects an empty name\n### IC-2: refuses a busy port\n### IC-3: lists the tools\n"
+        spec = SPEC + "- source: intent-check IC-1, IC-2\n"
+        self.assertEqual(speclib.uncited_checks(new, spec), ["IC-3"], "ids alone: IC-2 looks cited")
+        self.assertEqual(speclib.uncited_checks(new, spec, old), ["IC-3", "IC-2 reworded"])
 
 
 class RoundTest(Base):
@@ -601,6 +620,28 @@ class RoundTest(Base):
         code, out, _ = self.report("lint", 2)
         self.assertEqual(out.strip(), "R3 C2 attacker 2")
 
+    def test_a_claim_whose_code_changed_this_round_is_attacked_again(self):
+        self.passing_round_one()
+        spec_path = os.path.join(self.run_dir, "spec.md")
+        write(spec_path, read(spec_path).replace("- expect: prints 0\n- bounds: no arguments; out: none\n"
+                                                 "- check: test \"$(python3 calc.py)\" = 0\n- source: AC-1\n"
+                                                 "- status: pass-r1",
+                                                 "- expect: prints 0\n- bounds: no arguments; out: none\n"
+                                                 "- check: test \"$(python3 calc.py)\" = 0\n- source: AC-1\n"
+                                                 "- status: built"))
+        b = os.path.join(self.run_dir, "build", "round-2")
+        write(os.path.join(b, "builder.md"), "# Builder\n\n## Claims\n| claim | state | note |\n|---|---|---|\n"
+                                             "| C1 (adds) | unchanged | |\n")
+        write(os.path.join(b, "builder-fix-1.md"), "# Fix 1\n\n## Claims\n| claim | state | note |\n|---|---|---|\n"
+                                                   "| C5 (one number) | done | fixed the parse |\n\n## Not done\n"
+                                                   "| C2 | done | not a claims row |\n")
+        plan = self.json("plan", 2)
+        self.assertEqual((plan["scope"], plan["targets"]), ("delta", ["C5", "C6"]))
+        self.assertEqual(plan["why"]["C5"], "code changed this round (builder-fix-1.md)")
+        self.assertEqual(plan["why"]["C6"], "status built")
+        self.assertNotIn("C1", plan["targets"], "a row not marked done changes nothing")
+        self.assertNotIn("C2", plan["targets"], "only the Claims section counts")
+
     def test_delta_falls_back_to_full(self):
         self.round_one()
         self.json("triage", 1, "--offline")
@@ -670,6 +711,20 @@ class PartitionTest(Base):
         self.assertEqual((plan["attempts"]["default"], plan["attempts"]["functional"]), ([4, 6], [1, 2]))
         self.configure({"verify": {"partition": False}})
         self.assertIsNone(self.json("plan", 1)["personas"])
+
+    def test_a_long_list_is_split_into_parallel_shards(self):
+        ids = ["C%d" % i for i in range(1, 33)]
+        out = report.shard({"fuzzer": ids, "attacker": ids[:16], "stranger": ["C3"], "retest": ids, "empty": []}, 12, 3)
+        self.assertEqual([len(out[k]) for k in ("fuzzer", "fuzzer-2", "fuzzer-3")], [11, 11, 10])
+        self.assertEqual(sum((out[k] for k in ("fuzzer", "fuzzer-2", "fuzzer-3")), []), ids, "every claim once, in order")
+        self.assertEqual([len(out[k]) for k in ("attacker", "attacker-2")], [8, 8])
+        self.assertEqual(out["stranger"], ["C3"])
+        self.assertNotIn("stranger-2", out)
+        self.assertEqual(out["empty"], [])
+        self.assertEqual(report.shard({"fuzzer": ids[:12]}, 12, 3), {"fuzzer": ids[:12]}, "at the size, no split")
+        self.assertEqual(len(report.shard({"fuzzer": ids}, 4, 3)), 3, "never more than the cap")
+        self.assertEqual(report.persona_type("fuzzer-2"), "fuzzer")
+        self.assertEqual(report.persona_type("attacker"), "attacker")
 
     def test_a_verifier_can_check_its_own_report_before_the_merge(self):
         self.configure({})
@@ -910,6 +965,21 @@ class RepoTest(Base):
         self.assertEqual(os.listdir(os.path.join(self.tmp, "scratch")), [])
         self.assertEqual(self.red(spec_path, "--red-at", "nope")[0], 3)
 
+    def test_a_check_that_runs_no_test_fails(self):
+        spec_path = os.path.join(self.tmp, "spec.md")
+        write(spec_path, "## Claims\n"
+              "### C1: filter matched nothing\n- check: printf ' Tests  40 skipped (40)\\n'\n\n"
+              "### C2: one ran\n- check: printf ' Tests  1 passed | 39 skipped (40)\\n'\n\n"
+              "### C3: go\n- check: printf 'ok  \\tpkg\\t0.01s [no tests to run]\\n'\n")
+        out = os.path.join(self.tmp, "b.json")
+        code, stdout, err = run_script("baseline.py", "--spec", spec_path, "--repo", self.repo, "--out", out)
+        res = json.loads(read(out))
+        self.assertEqual((code, res["failed"], res["vacuous"]), (1, ["C1", "C3"], ["C1", "C3"]), stdout + err)
+        self.assertEqual(res["results"]["C1"]["vacuous"], "Tests  40 skipped (40)")
+        self.assertEqual(res["results"]["C1"]["exit"], 0)
+        self.assertIn("C1 exit 0 (", err)
+        self.assertIn("no test ran: Tests  40 skipped (40)", err)
+
     def test_baseline_times_out_and_notices_litter(self):
         spec_path = os.path.join(self.tmp, "spec.md")
         write(spec_path, "## Claims\n### C1: slow\n- check: sleep 30\n\n### C2: litter\n- check: `touch left-behind`\n")
@@ -919,6 +989,7 @@ class RepoTest(Base):
         res = json.loads(read(out))
         self.assertEqual((code, res["results"]["C1"]["exit"], res["failed"]), (3, 124, ["C1"]),
                          "a failed check must not hide the files another check left")
+        self.assertEqual(res["timeout"], ["C1"])
         self.assertEqual(res["dirty"], ["?? left-behind"])
         code, _, _ = run_script("baseline.py", "--spec", spec_path, "--repo", self.repo, "--out", out,
                                 "--only", "C2")
@@ -1052,6 +1123,39 @@ class RepoTest(Base):
         code, res, _, log = self.mutate("python3 -m unittest -q test_calc", "--jobs", "2")
         self.assertEqual((code, res["jobs"]), (1, 2), log)
 
+    def test_mutation_run_stops_at_the_time_limit_and_keeps_what_ran(self):
+        code, res, md, log = self.mutate("sleep 0.2 && python3 -m unittest -q test_calc",
+                                         "--max-minutes", "0.01", "--jobs", "1")
+        self.assertEqual(code, 3, log)
+        m = re.match(r"^time limit of 0\.01 minutes: (\d+) of (\d+) mutants ran; run the same", res["problem"])
+        self.assertTrue(m, res["problem"])
+        self.assertEqual(int(m.group(1)), len(res["mutants"]))
+        self.assertLess(len(res["mutants"]), int(m.group(2)), "it stopped early")
+        self.assertEqual(md, "")
+        self.assertTrue(res["cleanup"]["scratch_removed"])
+
+    def test_mutation_run_resumes_from_the_mutants_already_recorded(self):
+        cmd = "python3 -m unittest -q test_calc"
+        code, full, _, log = self.mutate(cmd)
+        self.assertEqual((code, full["resumed"]), (1, 0), log)
+        # As if the run was killed after all but the first two mutants.
+        cut = dict(full, mutants=full["mutants"][2:], problem="incomplete: killed")
+        write(os.path.join(self.tmp, "mutation.json"), json.dumps(cut))
+        code, res, md, log = self.mutate(cmd)
+        self.assertEqual((code, res["resumed"]), (1, len(full["mutants"]) - 2), log)
+        self.assertNotIn("problem", res)
+        self.assertEqual([(m["n"], m["result"]) for m in res["mutants"]],
+                         [(m["n"], m["result"]) for m in full["mutants"]])
+        self.assertIn("## Survivors (QA findings)", md)
+        # Everything recorded: no scratch worktree is made at all.
+        shutil.rmtree(os.path.join(self.tmp, "scratch"))
+        code, res, _, log = self.mutate(cmd)
+        self.assertEqual((code, res["resumed"]), (1, len(full["mutants"])), log)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "scratch")))
+        # A different test command starts again.
+        code, res, _, log = self.mutate(cmd + " -v")
+        self.assertEqual(res["resumed"], 0, log)
+
     def test_mutation_run_respects_the_limit(self):
         code, res, _, log = self.mutate("python3 -m unittest -q test_calc", "--max", "2", "--jobs", "1")
         self.assertEqual(len(res["mutants"]), 2, log)
@@ -1107,6 +1211,26 @@ class CostsTest(Base):
         self.assertIn("over: wall", out)
         self.assertIn("checkpoint round=2", read(os.path.join(self.run_dir, "run.log")))
 
+    def test_wall_minutes_leave_out_the_wait_for_an_answer(self):
+        import costs
+        write(os.path.join(self.run_dir, "run.log"), "".join(l + "\n" for l in (
+            "2026-01-01T00:00:00Z prepare start round=1",
+            "2026-01-01T01:00:00Z escalated valve=builder-decision round=1",
+            "2026-01-01T01:00:00Z checkpoint round=1 spawns=3/60 wall=60/480min inner=0/3",
+            "2026-01-09T09:00:00Z escalated answered: option A",
+            "2026-01-09T09:00:00Z escalated resume",
+            "2026-01-09T09:30:00Z prepare start round=2",
+            "2026-01-09T10:00:00Z gated pending_gate=spec",
+            "2026-01-10T10:00:00Z spec resume",
+        )))
+        rows = [{"started": "2026-01-01T00:10:00Z", "ended": "2026-01-01T00:50:00Z"}]
+        real_now = costs.now
+        costs.now = lambda: "2026-01-10T10:20:00Z"
+        try:
+            self.assertEqual(costs.wall_minutes(self.run_dir, rows), 60 + 60 + 20)
+        finally:
+            costs.now = real_now
+
     def test_checkpoint_stops_when_the_inner_passes_are_spent(self):
         code, out, err = run_script("costs.py", "checkpoint", "--run", self.run_dir, "--round", "1", "--inner", "3")
         self.assertEqual(code, 0, out + err)
@@ -1114,6 +1238,41 @@ class CostsTest(Base):
         self.assertIn("inner=4/3", out)
         self.assertEqual(code, 1)
         self.assertIn("over: inner", out)
+
+    def test_checkpoint_counts_fix_passes_and_reports_a_slow_round(self):
+        import contextlib
+        import io
+        import costs
+        write(os.path.join(self.run_dir, "run.log"), "".join(l + "\n" for l in (
+            "2026-01-01T00:00:00Z prepare start round=1",
+            "2026-01-01T01:00:00Z checkpoint round=1 spawns=3/60 wall=60/240min inner=0/3",
+            "2026-01-01T01:00:00Z prepare start round=2",
+            "2026-01-01T01:05:00Z spec start round=2",
+        )))
+        for k in (1, 2):
+            write(os.path.join(self.run_dir, "build", "round-2", "builder-fix-%d.md" % k), "x\n")
+        write(os.path.join(self.run_dir, "build", "round-2", "builder.md"), "x\n")
+        real_now = costs.now
+
+        def checkpoint(at, *extra):
+            costs.now = lambda: at
+            buf = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf):
+                    code = costs.main(["checkpoint", "--run", self.run_dir, "--round", "2"] + list(extra))
+            finally:
+                costs.now = real_now
+            return code, buf.getvalue()
+
+        code, out = checkpoint("2026-01-01T01:50:00Z")
+        self.assertEqual(code, 0, out)
+        self.assertIn("inner=2/3 round_wall=50/60min", out)
+        self.assertNotIn("slow:", out)
+        code, out = checkpoint("2026-01-01T02:30:00Z")
+        self.assertEqual(code, 0, "a slow round is reported, not a valve")
+        self.assertIn("round_wall=90/60min", out)
+        self.assertIn("slow: round 2 took 90 min, target 60", out)
+        self.assertEqual(checkpoint("2026-01-01T01:50:00Z", "--inner", "4")[0], 1, "--inner still overrides")
 
 
 if __name__ == "__main__":

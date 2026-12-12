@@ -2,8 +2,13 @@
 """Run every live claim's `check:` command at the current head and record the results.
 
 Exit 0 when every check passed and the tree is as it was. Otherwise the sum
-of 1 (a check failed or timed out) and 2 (a check left files in the
-repository, listed under "dirty"). Never cleans the tree.
+of 1 (a check failed, timed out or ran no test) and 2 (a check left files in
+the repository, listed under "dirty"). Never cleans the tree.
+
+A check that exits 0 while its output says no test ran (every test skipped,
+a filter that matched nothing) is failed, with "vacuous" naming the line:
+it would pass at any commit. A check that timed out is also listed under
+"timeout": the command, not the code, may be what is wrong.
 
 With --setup the setup command of `## How to run` runs first. When it fails
 no check is run and the exit code is 4, plus 2 when it left files behind.
@@ -56,6 +61,31 @@ def setup_command(text):
     return m.group(1).strip() if m and not bullet.strip().lower().startswith("none") else None
 
 
+# Summary lines a test runner prints when it ran nothing, while still exiting 0.
+NO_TEST = [
+    re.compile(r"^\s*Tests:?\s+(?!.*\b(?:passed|failed)\b).*\b(?:skipped|todo)\b"),  # vitest, jest
+    re.compile(r"\bno tests ran\b|\bcollected 0 items\b"),                         # pytest
+    re.compile(r"\bno tests to run\b"),                                             # go test -run
+    re.compile(r"^Ran 0 tests\b"),                                                    # unittest
+    re.compile(r"^\s*0 passing\b"),                                                  # mocha
+    re.compile(r"\bTests run: 0, Failures: 0\b"),                                    # junit
+    re.compile(r"\bNo tests? (?:files? )?found\b", re.I),
+]
+RUNNING = re.compile(r"^running (\d+) tests?$")  # cargo prints one per test binary
+
+
+def vacuous(text):
+    """The line that says no test ran, or None."""
+    lines = [l.strip() for l in text.split("\n")]
+    counts = [int(m.group(1)) for m in (RUNNING.match(l) for l in lines) if m]
+    if counts and not any(counts):
+        return next(l for l in lines if RUNNING.match(l))
+    if re.search(r"\b[1-9]\d* (?:passed|passing)\b|^--- PASS|^ok\s+\S+\s+[\d.]+s(?!\s*\[no tests to run\])",
+                 text, re.M):
+        return None  # something ran somewhere in the output
+    return next((l for l in lines for p in NO_TEST if p.search(l)), None)
+
+
 def run_check(cmd, repo, timeout):
     start = time.time()
     proc = subprocess.Popen(["bash", "-c", cmd], cwd=repo, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -70,8 +100,13 @@ def run_check(cmd, repo, timeout):
             pass
         out, _ = proc.communicate()
         code = 124
-    tail = out.decode("utf-8", "replace").strip().split("\n")[-15:]
-    return {"check": cmd, "exit": code, "seconds": round(time.time() - start, 1), "tail": "\n".join(tail)[-2000:]}
+    text = out.decode("utf-8", "replace").strip()
+    tail = text.split("\n")[-15:]
+    res = {"check": cmd, "exit": code, "seconds": round(time.time() - start, 1), "tail": "\n".join(tail)[-2000:]}
+    empty = vacuous(text) if code == 0 else None
+    if empty:
+        res["vacuous"] = empty
+    return res
 
 
 def squash(s):
@@ -134,8 +169,12 @@ def red_run(a, repo, text):
                 return done(4, setup={"cmd": cmd, "exit": res["exit"], "tail": res["tail"]})
         for c, cmd in todo:
             res = run_check(cmd, wt, a.timeout)
-            out["claims"][c["id"]] = {"check": cmd, "exit": res["exit"], "red": res["exit"] != 0,
+            # A check that ran no test at the base commit is not red there; it is not yet a check.
+            out["claims"][c["id"]] = {"check": cmd, "exit": res["exit"],
+                                      "red": res["exit"] != 0 and not res.get("vacuous"),
                                       "tail": res["tail"][-400:]}
+            if res.get("vacuous"):
+                out["claims"][c["id"]]["vacuous"] = res["vacuous"]
             print("%s exit %d at base (%.1fs)" % (c["id"], res["exit"], res["seconds"]), file=sys.stderr)
         return done(0)
     finally:
@@ -166,7 +205,7 @@ def main(argv=None):
     if a.red_at:
         return red_run(a, repo, text)
     out = {"head": git(repo, "rev-parse", "HEAD").strip(), "setup": None, "results": {}, "none": [], "failed": [],
-           "dirty": []}
+           "vacuous": [], "timeout": [], "dirty": []}
     cmd = setup_command(text) if a.setup else None
     before = set(git(repo, "status", "--porcelain").splitlines())
     if cmd:
@@ -189,13 +228,20 @@ def main(argv=None):
             continue
         res = run_check(cmd, repo, a.timeout)
         out["results"][c["id"]] = res
-        if res["exit"] != 0:
+        if res["exit"] != 0 or res.get("vacuous"):
             out["failed"].append(c["id"])
-        print("%s exit %d (%.1fs)" % (c["id"], res["exit"], res["seconds"]), file=sys.stderr)
+        if res.get("vacuous"):
+            out["vacuous"].append(c["id"])
+        if res["exit"] == 124:
+            out["timeout"].append(c["id"])
+        print("%s exit %d (%.1fs)%s" % (c["id"], res["exit"], res["seconds"],
+                                         " no test ran: " + res["vacuous"] if res.get("vacuous") else ""),
+              file=sys.stderr)
     out["dirty"] = sorted(set(git(repo, "status", "--porcelain").splitlines()) - before)
     speclib.write_whole(a.out, json.dumps(out, indent=1) + "\n")
     print(json.dumps({"head": out["head"], "passed": len(out["results"]) - len(out["failed"]),
-                      "failed": out["failed"], "none": out["none"], "dirty": out["dirty"], "out": a.out}))
+                      "failed": out["failed"], "vacuous": out["vacuous"], "timeout": out["timeout"],
+                      "none": out["none"], "dirty": out["dirty"], "out": a.out}))
     return (1 if out["failed"] else 0) + (2 if out["dirty"] else 0)
 
 

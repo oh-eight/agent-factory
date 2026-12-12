@@ -38,7 +38,10 @@ burn-in.md or the fix-pass file).
    exact error or status the spec promises. `hostile inputs` hints are a
    starting point; add at least one case the spec did not list.
 5. Run the full relevant suite from cartography. A pre-existing failure
-   is reported with its first occurrence, not hidden.
+   is reported with its first occurrence, not hidden. Then run the
+   `check:` of every claim you added a test for, and write its exit and
+   seconds under `## Tests run`: a new test its filter matches makes it
+   slower, and a filter that matches no test makes it pass on nothing.
 6. Behaviour that disagrees with `expect` is a finding in the shape
    below; the test stays in the tree, failing, so the builder sees red.
 7. Commit `<key>: tests for C1, C3` and `git push -u origin <branch>`.
@@ -76,7 +79,7 @@ suite: <command> → <passed>/<total>, failed: <ids or none>
 ### F-N-qa-1  fingerprint: c4-non-numeric-exit-zero  blocking: yes
 - claim: C4
 - category: implementation-bug | spec-gap | env | test-gap
-- severity: high | medium | low
+- severity: high | medium | low   # blocking: yes for high and medium; low is no unless it is security
 - repro: <test id or command>
 - observed: …
 - expected: …
@@ -87,11 +90,18 @@ suite: <command> → <passed>/<total>, failed: <ids or none>
 ## Tests added or changed
 <one test id per line, runnable alone with cartography's single-test command>
 
+## Tests run
+command: <one command, from the repository root, that runs every test above and exits 0 only when they pass>
+| claim | check exit | seconds |
+
 ## Retest            # retest and kill-survivors modes
 | finding | status (closed/open) | evidence |
 ```
 
-`## Tests added or changed` feeds the burn-in; keep ids exact.
+`## Tests added or changed` feeds the burn-in; keep ids exact. The
+`command:` under `## Tests run` is what the mechanical mutation run uses
+to decide whether a mutant is killed, so it must run the tests you wrote
+and nothing that needs a person or a network.
 
 Return under 30 lines: tests added by level, red-seen count versus total,
 suite result, findings as one line each with blocking flag, claims with

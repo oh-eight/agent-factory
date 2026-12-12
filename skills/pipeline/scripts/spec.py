@@ -82,12 +82,21 @@ def live_ids(text):
 
 
 def claim_bodies(text):
-    """Claim id -> block text without the status line, whitespace-normalised."""
+    """Claim id -> block text without the status and source lines, whitespace-normalised.
+
+    Neither says what the claim promises: `source:` gains a finding id or an intent check whenever one is
+    cited, which would make the claim a delta target although nothing it promises changed.
+    """
     lines = text.split("\n")
     out = {}
     for c in parse_claims(text):
-        body = [l.strip() for l in lines[c["start"]:c["end"] + 1] if not l.startswith("- status:")]
-        out[c["id"]] = "\n".join(l for l in body if l)
+        body, skip = [], False
+        for l in lines[c["start"]:c["end"] + 1]:
+            if l.startswith("- "):
+                skip = l.startswith(("- status:", "- source:"))
+            if not skip and l.strip():
+                body.append(l.strip())
+        out[c["id"]] = "\n".join(body)
     return out
 
 
@@ -161,10 +170,23 @@ def frozen(run_dir, n):
     return out
 
 
-def uncited_checks(checks_text, spec_text):
-    ids = sorted(set(re.findall(r"^### (IC-\d+)", checks_text, re.M)), key=lambda s: int(s[3:]))
-    cited = set(re.findall(r"IC-\d+", spec_text))
-    return [i for i in ids if i not in cited]
+def intent_checks(text):
+    """{IC id: first line, squashed and lowercased}."""
+    return {m.group(1): re.sub(r"\s+", " ", m.group(2)).strip().lower()
+            for m in re.finditer(r"^### (IC-\d+)\b[:.\s]*(.*)$", text, re.M)}
+
+
+def uncited_checks(checks_text, spec_text, previous_text=None):
+    """Ids the spec does not cite, then with a previous round's checks, `IC-n reworded` for a cited id whose
+    first line changed since: the spec's citation may mean the old check."""
+    now = intent_checks(checks_text)
+    ids = sorted(now, key=lambda s: int(s[3:]))
+    cited = set(re.findall(r"IC-\d+\b", spec_text))
+    out = [i for i in ids if i not in cited]
+    if previous_text is not None:
+        old = intent_checks(previous_text)
+        out += ["%s reworded" % i for i in ids if i in cited and i in old and old[i] != now[i]]
+    return out
 
 
 def mark(spec_path, report_path):
@@ -214,6 +236,7 @@ def main(argv=None):
     p = sub.add_parser("ic-diff", help="intent checks the spec does not cite, one per line")
     p.add_argument("--checks", required=True)
     p.add_argument("--spec", required=True)
+    p.add_argument("--previous", help="the previous round's intent-checks.md: also print cited ids that changed")
     p = sub.add_parser("mark", help="stamp pass-rN / fail-rN from a merged report")
     p.add_argument("--spec", required=True)
     p.add_argument("--report", required=True)
@@ -238,7 +261,7 @@ def main(argv=None):
         print(json.dumps(out, indent=1))
         return 0
     if a.cmd == "ic-diff":
-        for i in uncited_checks(read(a.checks), read(a.spec)):
+        for i in uncited_checks(read(a.checks), read(a.spec), read(a.previous) if a.previous else None):
             print(i)
         return 0
     if a.cmd == "mark":

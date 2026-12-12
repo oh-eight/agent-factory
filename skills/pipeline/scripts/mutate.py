@@ -6,8 +6,13 @@ checkout), the test command decides killed or survived, and the survivors
 are written out for a reviewer to judge.
 
 Exit 0: no survivors. 1: survivors. 2: nothing to mutate. 3: the scratch
-copy could not be made, the unmutated tests fail there, or a mutant could
-not be run or applied, so the result is incomplete (use the hand path).
+copy could not be made, the unmutated tests fail there, a mutant could
+not be run or applied, or the time limit (--max-minutes) or a signal
+stopped the run, so the result is incomplete (use the hand path).
+
+The JSON is rewritten after every mutant, so a run that is killed leaves
+the mutants it finished. Run the same command again (same HEAD, --since
+and --test-cmd) and the mutants already recorded are not run again.
 
 Every scratch worktree is a full checkout. Without --jobs, a repository
 with more than LARGE_REPO_FILES tracked files gets one worktree instead of
@@ -60,6 +65,20 @@ OPERATORS = [
 ]
 
 
+# Set by a signal: workers take no new mutant and the running test commands are killed.
+STOP = threading.Event()
+RUNNING = set()  # process groups of the test commands in flight
+
+
+def stop(signum, _frame):
+    STOP.set()
+    for pid in list(RUNNING):
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
 def sh(args, cwd=None, timeout=None, shell=False):
     """Run a command in its own process group; (exit, seconds, tail of output)."""
     start = time.time()
@@ -67,6 +86,7 @@ def sh(args, cwd=None, timeout=None, shell=False):
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
     proc = subprocess.Popen(args if not shell else ["bash", "-c", args], cwd=cwd, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True, env=env)
+    RUNNING.add(proc.pid)
     try:
         out, _ = proc.communicate(timeout=timeout)
         code = proc.returncode
@@ -77,6 +97,8 @@ def sh(args, cwd=None, timeout=None, shell=False):
             pass
         out, _ = proc.communicate()
         code = 124
+    finally:
+        RUNNING.discard(proc.pid)
     text = out.decode("utf-8", "replace").strip()
     return code, round(time.time() - start, 1), "\n".join(text.split("\n")[-12:])[-1500:]
 
@@ -184,6 +206,22 @@ def run_mutant(wt, m, test_cmd, timeout):
     return dict(m, result=result, seconds=secs, tail="" if result == "survived" else tail)
 
 
+def key_of(m):
+    return (m["file"], m["line"], m["operator"], m["after"])
+
+
+def earlier(path, head, since, test_cmd):
+    """Results of an earlier run of the same command at the same HEAD, by mutant."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            old = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    if (old.get("head"), old.get("since"), old.get("test_cmd")) != (head, since, test_cmd):
+        return {}
+    return {key_of(m): m for m in old.get("mutants", []) if m.get("result") in ("killed", "survived", "timeout")}
+
+
 def slug(m):
     stem = re.sub(r"[^a-z0-9]+", "-", os.path.splitext(os.path.basename(m["file"]))[0].lower()).strip("-")
     return "survivor-%s-l%d-%s" % (stem, m["line"], m["operator"])
@@ -238,9 +276,19 @@ def main(argv=None):
     ap.add_argument("--jobs", type=int, help="scratch worktrees used in parallel, each a full checkout "
                     "(default %d, or 1 when the repository has more than %d tracked files)" % (
                         DEFAULT_JOBS, LARGE_REPO_FILES))
+    ap.add_argument("--max-minutes", type=float, default=60,
+                    help="stop taking mutants after this many minutes, exit 3 with the ones that ran (0: no limit)")
     ap.add_argument("--key", default="KEY")
     ap.add_argument("--round", default="N")
     a = ap.parse_args(argv)
+    started = time.time()
+    deadline = started + a.max_minutes * 60 if a.max_minutes > 0 else None
+    STOP.clear()
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        try:
+            signal.signal(sig, stop)
+        except ValueError:  # not the main thread (a test calling main())
+            pass
 
     repo = os.path.abspath(a.repo)
     _, status0 = git(repo, "status", "--porcelain")
@@ -257,15 +305,28 @@ def main(argv=None):
            "files": sorted({c["file"] for c in cands}), "baseline_seconds": None,
            "cleanup": {"scratch_removed": True, "status_unchanged": True, "head_unchanged": True}}
 
-    def finish(exit_code, problem=None):
-        if problem:
-            res["problem"] = problem
-            print(problem, file=sys.stderr)
+    def save():
         tmp = a.out + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(res, fh, indent=1)
             fh.write("\n")
         os.replace(tmp, a.out)
+
+    def tally(done):
+        res["mutants"] = sorted(done, key=lambda m: m["n"])
+        res["survived"] = sum(1 for m in done if m["result"] == "survived")
+        res["invalid"] = sum(1 for m in done if m["result"] == "invalid")
+        res["killed"] = len(done) - res["survived"] - res["invalid"]
+        valid = res["killed"] + res["survived"]
+        res["score"] = "%d%%" % round(100.0 * res["killed"] / valid) if valid else "n/a"
+
+    def finish(exit_code, problem=None):
+        res.pop("problem", None)
+        if problem:
+            res["problem"] = problem
+            print(problem, file=sys.stderr)
+        res["minutes"] = round((time.time() - started) / 60.0, 1)
+        save()
         if a.md and exit_code in (0, 1, 2):
             with open(a.md + ".tmp", "w", encoding="utf-8") as fh:
                 fh.write(markdown(a, res))
@@ -280,8 +341,23 @@ def main(argv=None):
     if not chosen:
         return finish(2, "no added source line has a mechanical mutant")
 
+    old = earlier(a.out, head, a.since, a.test_cmd)
+    done, pending = [], []
+    for n, m in enumerate(chosen, 1):
+        prior = old.get(key_of(m))
+        if prior:
+            done.append(dict(prior, n=n))
+        else:
+            pending.append(dict(m, n=n))
+    res["resumed"] = len(done)
+    if done:
+        print("resuming: %d of %d mutants already ran at this HEAD" % (len(done), len(chosen)), file=sys.stderr)
+    if not pending:
+        tally(done)
+        return finish(1 if res["survived"] else 0)
+
     scratch = os.path.abspath(a.scratch)
-    jobs = max(1, min(a.jobs if a.jobs is not None else default_jobs(repo), len(chosen)))
+    jobs = max(1, min(a.jobs if a.jobs is not None else default_jobs(repo), len(pending)))
     res["jobs"] = jobs
     # Only directories this run made: cleanup force-removes everything listed here.
     trees, errors = [], []
@@ -337,25 +413,35 @@ def main(argv=None):
         timeout = max(60, 3 * res["baseline_seconds"])
 
         todo = queue.Queue()
-        for n, m in enumerate(chosen, 1):
-            todo.put(dict(m, n=n))
-        done, lock = [], threading.Lock()
+        for m in pending:
+            todo.put(m)
+        lock = threading.Lock()
 
         def work(j):
             while True:
+                left = deadline - time.time() if deadline else None
+                if STOP.is_set() or (left is not None and left <= 0):
+                    return
                 try:
                     m = todo.get_nowait()
                 except queue.Empty:
                     return
+                # The last mutant may not run past the deadline; one cut short there did not time out.
+                cut = left is not None and left < timeout
                 try:
-                    r = run_mutant(trees[j], m, a.test_cmd, timeout)
+                    r = run_mutant(trees[j], m, a.test_cmd, max(1, left) if cut else timeout)
                 except Exception as e:  # counted below; a silent gap would read as "no survivors"
                     with lock:
                         errors.append("mutant %d %s:%d: %s: %s" % (m["n"], m["file"], m["line"],
                                                                  type(e).__name__, e))
                     return
+                if STOP.is_set() or (cut and r["result"] == "timeout"):
+                    return
                 with lock:
                     done.append(r)
+                    tally(done)
+                    res["problem"] = "incomplete: %d of %d mutants ran so far" % (len(done), len(chosen))
+                    save()
                 print("%d/%d %s:%d %s %s" % (len(done), len(chosen), r["file"], r["line"], r["operator"],
                                              r["result"]), file=sys.stderr)
 
@@ -367,12 +453,11 @@ def main(argv=None):
     finally:
         cleanup()
 
-    res["mutants"] = sorted(done, key=lambda m: m["n"])
-    res["survived"] = sum(1 for m in done if m["result"] == "survived")
-    res["invalid"] = sum(1 for m in done if m["result"] == "invalid")
-    res["killed"] = len(done) - res["survived"] - res["invalid"]
-    valid = res["killed"] + res["survived"]
-    res["score"] = "%d%%" % round(100.0 * res["killed"] / valid) if valid else "n/a"
+    tally(done)
+    if len(done) != len(chosen) and not errors and (STOP.is_set() or deadline):
+        why = "stopped by a signal" if STOP.is_set() else "time limit of %g minutes" % a.max_minutes
+        return finish(3, "%s: %d of %d mutants ran; run the same command again to run the rest" % (
+            why, len(done), len(chosen)))
     if errors or len(done) != len(chosen):
         return finish(3, "%d of %d mutants ran: %s" % (len(done), len(chosen),
                                                     "; ".join(errors) or "a worker stopped early"))

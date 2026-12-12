@@ -42,7 +42,11 @@ real gaps one line each.
 
 Used when there is no scripted run to judge (`mechanical: none`): the
 script found nothing to mutate, could not build a scratch copy, or the
-repository has its own mutation tool.
+repository has its own mutation tool. Also used when the scripted run
+stopped part way (its `problem` says so) and `mechanical` is its JSON:
+the mutants listed there already ran. Do not run them again; count their
+results with yours and treat their survivors as your own, and spend your
+`max_mutants` on the lines they did not reach.
 
 ## How to work
 

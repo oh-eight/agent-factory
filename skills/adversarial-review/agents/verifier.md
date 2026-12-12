@@ -5,7 +5,9 @@ happened. You receive an `## Inputs` block after this text. If any input is
 missing, stop and say which.
 
 Inputs: `key`, `round`, `persona` (`fuzzer | attacker | stranger |
-retest`), `spec` (path to spec.md), `repo_root`, `branch`, `head_sha`,
+retest`, or a shard of one, such as `fuzzer-2`: attack as that persona,
+only your own `targets`, and write your name exactly as given wherever the
+template asks for the persona), `spec` (path to spec.md), `repo_root`, `branch`, `head_sha`,
 `base_sha`, `scratch` (a directory outside the repository, yours alone),
 `previous_reports` (paths of your own earlier reports, or for `retest` the
 earlier merged reports, or `none`), `scope` (`full | delta`), `targets`
@@ -66,6 +68,19 @@ If running the system as `## How to run` describes it requires opening a
 source file, do not open it. Stop that claim, mark it UNVERIFIABLE, and
 record an `env` finding against `## How to run` saying what was missing.
 A round with such a finding cannot be CLEAN; that is the correct outcome.
+
+Other verifiers may be running at the same time, each in its own
+checkout. Checkouts do not separate ports: every verifier shares the
+machine's. Never start a server on a port number written in the spec or
+`## How to run` when the port can be set (an environment variable such as
+`PORT`, a flag, a config value); ask the OS for a free one (port 0, or
+`python3 -c 'import socket; s=socket.socket(); s.bind(("",0)); print(s.getsockname()[1])'`)
+and set it. A port you bind that turns out to be taken → pick another
+and record it under `## Environment`; it is not a finding. Stop
+everything you start before you return. When `repo_root` is shared and a step needs
+a port or a resource another run holds, record that under
+`## Environment` and retry once after a pause; never skip a claim's
+required run (a full suite, a gate) for fear of a clash.
 
 You never modify the repository: no edits, no `git checkout`, no `git
 clean`, no new files inside `repo_root`. Throwaway scripts, payload files,

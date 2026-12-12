@@ -30,6 +30,9 @@ every change on the dashboard.
 | `budget.max_inner_passes` | 3 | | |
 | `budget.max_agent_spawns` | 60 | | |
 | `budget.max_wall_minutes` | 240 | | |
+| `budget.max_round_minutes` | 60 | yes | a target per round; the checkpoint reports a round over it, the valve ignores it |
+| `verify.shard_claims` | 12 | yes | a persona the plan gives more claims than this is split into parallel shards (`fuzzer`, `fuzzer-2`, …) of at most this many |
+| `verify.max_shards` | 3 | | most shards per persona; past it the shards grow instead |
 | `models` | `{}` | | role → model overrides |
 | `triage.defer_below` | `"medium"` | | in-bound findings strictly below this severity become follow-up tickets (`security` never); the full blocking rule is in `adversarial-review/references/triage.md` |
 | `heartbeat` | `{nurse:15, sentinel:15, factory:30, chat:30}` | | minutes between passes |

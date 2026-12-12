@@ -16,7 +16,7 @@ body read later. The skill names no vendor tool; it asks the profile for
 capabilities (`../pipeline/references/capabilities.md`).
 
 Read before acting: `../pipeline/references/spec-format.md` (the spec shape
-and its lint), `governor.md` (models, budgets, `costs.json`), `gates.md`,
+and its lint), `references/build-findings.md`, `references/check-results.md`, `governor.md` (models, budgets, `costs.json`), `gates.md`,
 `harness.md`, `state-schema.md`. Mechanical work is done by the scripts in
 `../pipeline/scripts/` (`python3`, standard library only); run them
 instead of redoing their work by hand.
@@ -89,8 +89,8 @@ Copy this and track it:
 - [ ] 4. Gate `spec` when enabled
 - [ ] 5. builder, confirm pushed
 - [ ] 6. qa ∥ security ∥ ux
-- [ ] 7. Scripted mutants, auditor on survivors, qa kill pass
-- [ ] 8. Flake burn-in and the claims' scripted checks
+- [ ] 7. Scripted mutants in the background, auditor on survivors, qa kill pass
+- [ ] 8. Flake burn-in and the claims' scripted checks, while 7's mutants run
 - [ ] 9. Route blocking findings to builder (inner cap), rest to deferred.md
 - [ ] 10. Mark claims built, summary.md, stage verify, return
 ```
@@ -156,8 +156,14 @@ Output: `$RUN/spec.md`, `$RUN/spec-impl-notes.md`.
 ### 2. intent-verifier ∥ spec-critic (one message, two Agent calls)
 
 Intent-verifier inputs: `key`, `round`, `intake`, `context`, `sources`,
-`output` (`$B/intent-checks.md`). It never receives `spec.md` or
-`spec-impl-notes.md`; do not mention their paths in its prompt.
+`previous_checks` (`$RUN/intent/checks-round-$((N-1)).md`, or `none` in
+round 1), `output` (`$B/intent-checks.md`). It never receives `spec.md`,
+`spec-impl-notes.md` or a `build/` path; do not mention them in its
+prompt. Its output is written under `$B`, which it never reads; copy it
+out of `build/` as soon as it returns:
+`mkdir -p "$RUN/intent" && cp "$B/intent-checks.md" "$RUN/intent/checks-round-$N.md"`.
+(For a run that predates this copy, make it from
+`build/round-$((N-1))/intent-checks.md` before the spawn.)
 
 Spec-critic inputs: `key`, `round`, `spec`, `cartography`, `format`,
 `output` (`$B/spec-critique.md`).
@@ -165,9 +171,14 @@ Spec-critic inputs: `key`, `round`, `spec`, `cartography`, `format`,
 When both files exist, the skill diffs intent checks against claims:
 
 ```bash
-python3 "$SCRIPTS/spec.py" ic-diff --checks "$B/intent-checks.md" --spec "$RUN/spec.md"
-# prints the ICs the spec does not cite yet, one per line
+python3 "$SCRIPTS/spec.py" ic-diff --checks "$B/intent-checks.md" --spec "$RUN/spec.md" \
+  --previous "$RUN/build/round-$((N-1))/intent-checks.md"     # N > 1, first run of the round only
+# prints the ICs the spec does not cite yet, one per line,
+# then "IC-n reworded" for a cited id whose first line changed since last round
 ```
+
+A reworded id is judged like an uncited one (the citation may mean last
+round's check). Re-runs after a revise pass leave out `--previous`.
 
 For every uncited IC, read the check and judge: an existing claim covers
 it (record `covered by C<n>`), a `## Non-goals` line covers it, or it is a
@@ -290,10 +301,22 @@ cartography or the profile names a mutation tool, run the mechanical mutants:
 
 ```bash
 python3 "$SCRIPTS/mutate.py" --repo "$REPO" --since "<since>" \
-  --test-cmd "<the command that runs QA's tests, from qa.md '## Tests run'>" \
+  --test-cmd "<the `command:` line under qa.md '## Tests run'>" \
   --scratch "$B/mutants" --out "$B/mutants/mutate.json" --md "$B/mutation.md" \
-  --key "$KEY" --round "$N" --max 20      # --setup "<install command>" when the tests need one
+  --key "$KEY" --round "$N" --max 20 --max-minutes 60   # --setup "<install command>" when the tests need one
 ```
+
+Start it in the background (`run_in_background`, or `&` with its exit code
+saved to `$B/mutants/exit`) and do step 8 while it runs: the burn-in of
+`qa.md`'s tests, a `fix-flaky` pass, and both `baseline.py` commands. They
+use `$REPO` and their own scratch worktree; `mutate.py` uses only its
+own, at the head it started from, so neither disturbs the other. Come
+back here when it exits. A commit made meanwhile (a `fix-flaky` pass)
+changes only tests, which the next round's narrowed mutation covers.
+Without background jobs, run step 7 then step 8 as written.
+
+`mutate.json` is rewritten after every mutant. A run that was killed (`problem` starts `incomplete:`) or
+hit the time limit resumes when the same command runs again, skipping the mutants already recorded. Resume once.
 
 `<since>`: the base sha in round 1; later the `head` in the newest earlier `build/round-*/mutants/mutate.json`
 without a `problem` (none → the base sha), so only lines added since that run are mutated. Each scratch worktree
@@ -304,7 +327,7 @@ is a full checkout: the script uses four, or one above 20,000 tracked files; `--
 | 0 | every mutant killed | `mutation.md` is final; no auditor |
 | 1 | survivors, written with `- claim: unjudged` | spawn the auditor with `mode: judge`, `mechanical: $B/mutants/mutate.json` |
 | 2 | no added line has a mechanical mutant | round 1: spawn the auditor with `mode: full`, `mechanical: none`; later rounds: nothing new to mutate, `mutation.md` is final |
-| 3 | no scratch worktree, the tests fail there, or a mutant could not be run or applied (the result is incomplete) | every round: spawn the auditor with `mode: full`, `mechanical: none` (nothing was proven); note the script's `problem` in `summary.md` `## Open` |
+| 3 | no scratch worktree, the tests fail there, a mutant could not be run or applied, or the time limit stopped it (the result is incomplete) | every round: spawn the auditor with `mode: full`; `mechanical: $B/mutants/mutate.json` when it lists mutants that ran (it skips them), else `none`; note the script's `problem` in `summary.md` `## Open` |
 
 Auditor inputs: `key`, `round`, `spec`, `cartography`, `repo`, `base`,
 `qa_report`, `scratch` (`$B/mutants/`), `max_mutants: 10`, `output`
@@ -323,14 +346,21 @@ gone from it and need no test. If any remain: spawn qa with
 Survivors qa reports as real bugs (the mutant is behaviour the spec wants
 and the code gets wrong) become blocking findings for step 9.
 
-Output: `$B/mutation.md`, optionally `$B/qa-kill.md`.
+Output: `$B/mutation.md`, optionally `$B/qa-kill.md`. When `qa-kill.md`
+exists, burn in only its tests (step 8, second table) and re-run the first
+`baseline.py` command once; nothing else in step 8 is repeated.
 
 ### 8. Flake burn-in and scripted checks
 
 Take the test ids from `## Tests added or changed` in `qa.md` (and
 `qa-kill.md`). For each, run cartography's single-test command
 `config.burn_in_runs` times (default 5), or cartography's flake-check
-command once when it names one. Write `$B/burn-in.md`:
+command once when it names one. A run passes only when the test itself
+ran and passed (a JSON reporter's pass count, not the exit code), and a
+name filter is a regular expression in most runners: escape
+`+ ( ) [ ] ? * . | ^ $` in the test name first (`spec-format.md`, "check").
+A test that passes 0 of its runs is a filter problem until a run with the
+escaped name shows otherwise. Write `$B/burn-in.md`:
 
 ```markdown
 # Burn-in: KEY — round N
@@ -356,31 +386,11 @@ python3 "$SCRIPTS/baseline.py" --spec "$RUN/spec.md" --repo "$REPO" --setup \
   --red-at "<base sha>" --scratch "$B/red" --out "$RUN/verification/red.json"
 ```
 
-The second command runs each new or reworded check once in a scratch
-worktree at the base commit. A check that fails there can fail, which
-lets a `cover: exhaustive` claim be verified by its check alone
-(`spec-format.md`). Ids under both `ran` and `green` pass without the
-change: send each to the spec-writer once (`mode: revise`, `lint` input
-`CHECK C<n>: passes at the base commit`), then re-run both commands. Exit
-3 or 4 → note it in `summary.md` `## Open` and go on.
-
-The first command, exit 4 or 6: the setup command of "How to run" failed
-and no check ran. Treat it as one failed check (`F-N-check-0`,
-`claim: spec`), routed like the others below, and re-run once it is
-fixed. On 6 it also left files: restore the tree as below first.
-
-Each id under `failed` is a blocking finding for step 9
-(`F-N-check-<n>`, `category: implementation-bug`, `severity: high`,
-`repro:` the check command, `observed:` its exit code and `tail`), unless
-the command itself is wrong (not found, wrong path, needs something
-"How to run" does not set up): that one goes to the spec-writer
-(`mode: revise`, `lint` input `CHECK C<n>: <tail>`), then re-run with
-`--only C<n>`. The exit is a sum, 1 for a failed check and 2 for a check
-that left files in the repository. On exit 2, 3 or 6 (`dirty` is not empty),
-whether or not a check also failed: restore the tree with
-`git checkout -- . && git clean -fd -- <the "dirty" paths>` and send the
-check that left them to the spec-writer the same way. The verifiers start from
-these checks; a claim that cannot pass its own check is not ready for them.
+Read the results as `references/check-results.md` says: a failed check
+is a blocking finding for step 9, a wrong, vacuous or slow command goes
+to the spec-writer, and a dirty tree is restored first. The verifiers
+start from these checks; a claim that cannot pass its own check is not
+ready for them.
 
 Output: `$B/burn-in.md`, `$B/checks.json`.
 
@@ -388,8 +398,8 @@ Output: `$B/burn-in.md`, `$B/checks.json`.
 
 Collect every finding block from `qa.md`, `qa-kill.md`, `security.md`,
 `ux.md`, `mutation.md` (survivors not killed), `burn-in.md`, failed
-checks from step 8, plus builder `## Not done` rows. Blocking means `blocking: yes` (see "Findings
-in build reports"). Non-blocking → append to `$B/deferred.md`:
+checks from step 8, plus builder `## Not done` rows. Blocking means `blocking: yes`
+(`references/build-findings.md`). Non-blocking → append to `$B/deferred.md`:
 
 ```markdown
 # Deferred: KEY — round N
@@ -418,8 +428,11 @@ Output: `$B/deferred.md`, `$B/fix-pass-k.md`, `$B/builder-fix-k.md`,
 ### 10. Close the round
 
 1. For each claim the builder (and fix passes) report done, change its
-   `- status: open` (or `fail-rK` after a fix) to `- status: built` in
-   `spec.md`. Claims that were `pass-rK` and unchanged keep that status.
+   status (`open`, `fail-rK`, or `pass-rK` when a fix changed its code) to
+   `- status: built` in `spec.md`. Only claims no builder report of this
+   round names keep `pass-rK`. The next verification plan reads the
+   builder reports as well, so a claim whose code changed is attacked
+   again whatever its status says.
 2. Apply `## How to run changes` from the builder reports to `spec.md`
    (the skill edits the spec; roles never do). Add a Changelog line
    `rN: built; How to run: <what changed>`.
@@ -452,24 +465,7 @@ spec-writer: 2  builder: 1+1  qa: 1+1  inner: 1/3  spawns: 9
 
 ## Findings in build reports
 
-Every role that reports a problem uses the verification finding shape
-(`../adversarial-review/references/report-template.md`) with a role token
-in the id so it cannot collide with the verifiers' `F-N-n`:
-
-```markdown
-### F-N-<role>-<n>  fingerprint: <claim-id>-<three-to-five-word-slug>  blocking: yes | no
-- claim: C4 | spec
-- category: implementation-bug | spec-gap | env | test-gap
-- severity: high | medium | low
-- repro: <exact steps or command a developer can rerun>
-- observed: <what happened>
-- expected: <what the spec says>
-```
-
-Role tokens: `qa`, `sec`, `ux`, `mut`, `flake`, `check`. `blocking: yes` for
-`high` and `medium`; `low` is `no`, except security findings, which are
-always `yes`. `test-gap` is for weak, missing or flaky tests and routes
-to qa; the other categories route to the builder.
+Shape, role tokens and the blocking rule: `references/build-findings.md`.
 
 ## Harness notes
 

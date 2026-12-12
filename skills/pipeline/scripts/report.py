@@ -37,6 +37,16 @@ def now():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def utc(text):
+    """An ISO timestamp with any offset as UTC `...Z`, so the header's times compare; unparsable text as is."""
+    try:
+        t = datetime.datetime.strptime(re.sub(r"(\d\d):(\d\d)$", r"\1\2", text.replace("Z", "+0000")),
+                                       "%Y-%m-%dT%H:%M:%S%z")
+    except ValueError:
+        return text
+    return t.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def load_json(path, default):
     if not os.path.exists(path):
         return default
@@ -98,6 +108,31 @@ def partition(run, claims, personas, table):
             if p in want or p not in named:
                 out[p].append(c)
     return OrderedDict((p, cs) for p, cs in out.items() if cs)
+
+
+def shard(personas, size, most):
+    """Split each persona with more than `size` claims into up to `most` parallel shards of near-equal size.
+
+    The first shard keeps the persona's name, the others are `<persona>-2`, `<persona>-3`: each is one
+    verifier with its own report, so the merge and the lint treat it as a persona of its own.
+    """
+    out = OrderedDict()
+    for p, cs in personas.items():
+        k = min(most, -(-len(cs) // size)) if size > 0 else 1
+        if k <= 1:
+            out[p] = cs
+            continue
+        step = -(-len(cs) // k)
+        for i in range(k):
+            part = cs[i * step:(i + 1) * step]
+            if part:
+                out[p if i == 0 else "%s-%d" % (p, i + 1)] = part
+    return out
+
+
+def persona_type(name):
+    """`fuzzer-2` -> `fuzzer`: the role a shard plays."""
+    return re.sub(r"-\d+$", "", name)
 
 
 def parse_report(text):
@@ -260,6 +295,26 @@ def last_valid(run):
     return None, None, skipped
 
 
+CLAIM_ROW = re.compile(r"^\|\s*(C\d+)\b[^|]*\|\s*done\b")
+
+
+def touched_claims(run):
+    """Claim -> the builder report of this round that changed it (`## Claims` rows marked done).
+
+    A fix pass can change a claim's code without changing its text; such a claim is not carried.
+    """
+    out = OrderedDict()
+    b = os.path.join(run.dir, "build", "round-%d" % run.n)
+    names = sorted((f for f in os.listdir(b) if re.match(r"^builder(-fix-\d+)?\.md$", f)),
+                   key=lambda f: int(re.sub(r"\D", "", f) or 0)) if os.path.isdir(b) else []
+    for name in names:
+        for line in speclib.sections(speclib.read(os.path.join(b, name))).get("Claims", []):
+            m = CLAIM_ROW.match(line)
+            if m:
+                out.setdefault(m.group(1), name)
+    return out
+
+
 def held_claims(run):
     """Claims an earlier round left unsettled; a passing check alone does not settle them.
 
@@ -326,6 +381,8 @@ def cmd_plan(run, a):
         plan["reason"] = "no spec snapshot for round %d" % k
     else:
         changed = set(speclib.changed_claims(speclib.read(snap), run.spec_text))
+        touched = touched_claims(run)
+        status = {c["id"]: c["fields"].get("status", "").strip() for c in run.claims}
         # Every finding the last round sent back is rerun, whatever its claim's verdict was: an
         # out-of-bound break leaves the claim PASS, a spec-level or env finding has no claim at all.
         recheck, looped = [], {}
@@ -359,6 +416,10 @@ def cmd_plan(run, a):
                 why[c] = suspect[c]
             elif c in changed:
                 why[c] = "claim text changed"
+            elif c in touched:
+                why[c] = "code changed this round (%s)" % touched[c]
+            elif status.get(c) == "built":
+                why[c] = "status built"
             elif c in base and base[c].get("exit") != 0:
                 why[c] = "check failed at the new head"
             if c in why:
@@ -403,6 +464,9 @@ def cmd_plan(run, a):
         table = dict(PARTITION)
         table.update(part if isinstance(part, dict) else {})
         plan["personas"] = partition(run, plan["targets"], cfg.get("personas") or PERSONAS, table)
+    if plan["personas"]:
+        plan["personas"] = shard(plan["personas"], int(verify.get("shard_claims", 12)),
+                                 int(verify.get("max_shards", 3)))
     plan["attempts"] = attempt_ranges(verify)
     os.makedirs(run.v, exist_ok=True)
     speclib.write_whole(run.aux("plan"), json.dumps(plan, indent=1) + "\n")
@@ -575,7 +639,7 @@ def cmd_merge(run, a):
                     claim_lines += ["- %s (%s): %s" % (name, p, m.group(2))] + it[1:]
         claim_lines.append("")
 
-    started = [r["meta"]["started"] for r in reports.values() if r["meta"].get("started")]
+    started = [utc(r["meta"]["started"]) for r in reports.values() if r["meta"].get("started")]
     verdicts = [HEAD_RE.match(l).group(2) for l in claim_lines if HEAD_RE.match(l)]
     if verdicts and all(v == "UNVERIFIABLE" for v in verdicts):
         verdict = "BLOCKED"

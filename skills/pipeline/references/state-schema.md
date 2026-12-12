@@ -34,13 +34,14 @@ $FACTORY_HOME/
     spec.md                   # verifier-safe spec (spec-format.md)
     spec-impl-notes.md        # builder-only implementation notes
     history/spec-round-N.md   # spec as built in round N; the next round's delta plan diffs against it
+    intent/checks-round-N.md  # copy of round N's intent checks, the next intent-verifier's previous_checks (it may not open build/)
     build/round-N/
       intent-checks.md  intent-gaps.md  spec-critique.md
       builder.md  qa.md  security.md  ux.md  mutation.md  burn-in.md
       checks.json  mutants/mutate.json  fix-pass-K.md  fix-lane/
       summary.md  deferred.md  shots/
     verification/
-      round-N-<persona>.md  round-N.md  ledger.json
+      round-N-<persona>.md  round-N.md  ledger.json    # <persona> may be a shard: fuzzer-2, retest-2
       deferred-findings.md    # deferred findings (with their tickets) and notes, by round
       baseline-round-N.json   # scripts/baseline.py: the setup command and every claim's check at the verified head
       plan-round-N.json       # scripts/report.py plan: scope, head, targets, carried and scripted claims, findings to recheck, personas and their claims, attempt ranges, preflight when setup failed
@@ -130,8 +131,8 @@ Field rules:
   directory. Every stage appends a `costs.json` row when it starts and
   fills `ended` when it finishes, verify, pr, nurse and merge included,
   and roles run same-session record their real start and end. On reaching
-  `learn`, `costs.wall_minutes` is set from the first and last `run.log`
-  timestamps; a run that reaches `learn` without `costs.json`, or with
+  `learn`, `costs.wall_minutes` is set by `costs.py checkpoint` (active minutes,
+  waits for a person left out, `governor.md`); a run that reaches `learn` without `costs.json`, or with
   `costs.wall_minutes` still 0, records `costs: missing` in `gaps[]`
   before the learner runs.
 - Paths are stored with a literal `$HOME` and expanded on read, so the file
