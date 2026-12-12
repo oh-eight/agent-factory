@@ -53,7 +53,10 @@ burn-in.md or the fix-pass file).
    strengthen the test that kills it, apply the mutant locally to see red,
    restore, see green. A mutant that reveals wrong behaviour the spec
    wants right is reported as an `implementation-bug` finding for the
-   builder, not killed by weakening the assertion.
+   builder, not killed by weakening the assertion. A survivor still marked
+   `- claim: unjudged` (a light run has no auditor to judge it) that no
+   observable behaviour can tell apart from the original is equivalent:
+   give it the row `equivalent` in `## Retest` with the reason, and no test.
 10. `mode: retest`: re-run the suite and every test tied to the findings
     in `findings`; add a regression test for any finding that had none;
     mark each finding `closed` or `open` with evidence.

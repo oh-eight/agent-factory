@@ -126,6 +126,15 @@ finding that was sent back is rerun; the rest are carried on the scripted
 instead after five rounds, a repeated finding, or a blown budget; the
 dashboard shows the one question that unblocks it.
 
+Small tickets take a light path. When `prepare` sizes a code ticket S,
+the run leaves out the spec critic, the security reviewer, the ux reviewer
+without a ux claim, the mutation auditor's judging and most burn-in runs,
+and verification spawns no stranger. It turns full for good the first time
+it looks bigger than it was sized: a security claim, a diff over 150
+lines, two rounds that were not clean, or more than 25 spawns or 90
+minutes. Turning full never escalates a run. `light.mode: off` in
+`config.json` makes every run full.
+
 The mechanical parts of the loop are scripts in `skills/pipeline/scripts/`
 (Python 3 with the standard library only, or bash and `jq`), so they cost no model time and give the
 same answer every run:
@@ -139,6 +148,7 @@ same answer every run:
 | `costs.py` | `costs.json` rows, the round checkpoint, time by stage and role |
 | `valve.sh` | whether a round that did not come back CLEAN escalates: rounds, repeats, decisions, budgets |
 | `check-status.sh` | `status.json` fields, types and enums, after every stage write |
+| `light.py` | whether a run is on the light path, and the moment it turns full |
 
 ## State and config
 

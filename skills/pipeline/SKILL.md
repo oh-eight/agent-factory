@@ -97,7 +97,10 @@ conditions, budgets and their order documented in
 `references/governor.md` ("Valve") from the run's files and prints one
 line. Act on its exit code; never judge the conditions yourself.
 
-- 0, `ok` → `round += 1`, hygiene comment, then by `lane`:
+- 0, `ok` → `python3 "$SKILL_DIR/scripts/light.py" decide --run "<run dir>"`
+  (a light run that has now had two rounds that were not clean, or spent
+  past the light limits, turns full here), `round += 1`, hygiene comment,
+  then by `lane`:
   - `fix` (every finding that loops is an in-bound code bug on a claim) →
     `stage: spec`. `spec-task` hands the findings straight to the builder;
     the spec, the intent check, the critique and the mutation audit are
