@@ -1,0 +1,60 @@
+# Changelog
+
+Versions follow [semantic versioning](https://semver.org). Before 1.0, a
+minor release may change the layout of `config.json`, `status.json` or a run
+directory, so a run started on 0.2 stops on 0.3 until you accept the new
+version (see "Releases" in the README); a patch release never does.
+
+The top section is the next release's notes: `.github/workflows/release.yml`
+publishes the section whose heading matches the pushed tag.
+
+## [0.2.0] - 2026-12-13
+
+### Added
+
+- Light path for size-S code tickets (`scripts/light.py`): security review at
+  light depth on a faster model, no spec critic, no stranger persona, fewer
+  burn-in runs. A run turns full for good on a security claim or finding, a
+  diff over 150 lines, two unclean rounds, or more than 25 spawns or 90
+  minutes. `light.mode: off` turns it off.
+- Delta verify rounds with fix, verify and spec lanes, so a round after the
+  first rechecks only what changed and what looped.
+- Engine scripts for the verify loop: `spec.py`, `baseline.py`, `report.py`
+  (plan, merge, lint, triage, finish), `mutate.py`, `costs.py`, and shell
+  checks `valve.sh` and `check-status.sh`, with fixture and Python tests.
+- Claims are partitioned across verifier personas; rounds that cannot succeed
+  stop early.
+- `benchmark/compare.sh`: run one ticket through two versions on the toy repo
+  and save speed, claims and cost.
+- `VERSION`, this changelog, `install.sh --version`, and
+  `scripts/version.py`, which stamps each run with the factory version and
+  stops a run whose version changed in a way that may break it.
+- Release workflow: a pushed `v*` tag that matches `VERSION` is linted,
+  tested and published as a GitHub release with a tarball.
+
+### Changed
+
+- The verification report lint moved from `lint-report.sh` to `report.py
+  lint`; it exits 2 when an input cannot be read.
+- Escalation checks (the valve) and `status.json` validation are scripts
+  instead of prose; a per-run budget raise is capped at twice the config.
+- `install.sh` requires python3 3.8 or newer and links nothing without it.
+
+### Fixed
+
+- The nurse exits, including `pr.ready`, run from the heartbeat pass, and
+  only while the run is still in nurse; green draft PRs leave draft before
+  the merge gate.
+- Mutation runs with unapplied mutants count as incomplete; very large
+  repositories use one worktree.
+- A failed verify setup reports the files it left and closes nothing in the
+  ledger; invalid rounds are re-verified.
+
+## [0.1.0] - 2026-10-28
+
+First public version: the factory skills (intake-oss front door, pipeline,
+prepare, spec-task, adversarial-review, nurses, sentinel, learner), the
+installer, the toy repo, the lints, and the explainer site.
+
+[0.2.0]: https://github.com/oh-eight/agent-factory/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/oh-eight/agent-factory/releases/tag/v0.1.0

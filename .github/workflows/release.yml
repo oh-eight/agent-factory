@@ -1,0 +1,53 @@
+name: Release
+
+# Push a tag vX.Y.Z on a commit whose VERSION is X.Y.Z and whose
+# CHANGELOG.md has a "## [X.Y.Z]" section. The lints and tests run, then
+# the section becomes the release notes and a tarball of the skills and the
+# installer is attached.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag matches VERSION
+        run: |
+          version="$(cat VERSION)"
+          [ "${GITHUB_REF_NAME}" = "v${version}" ] || {
+            echo "::error::tag ${GITHUB_REF_NAME} does not match VERSION ${version}"; exit 1; }
+          echo "VERSION=${version}" >> "$GITHUB_ENV"
+
+      - name: Release notes from CHANGELOG.md
+        run: |
+          awk -v v="$VERSION" '
+            index($0, "## [" v "]") == 1 { on = 1; next }
+            on && /^## \[/ { exit }
+            on && /^\[[^]]+\]: / { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          [ -s notes.md ] && grep -q '[^[:space:]]' notes.md || {
+            echo "::error::CHANGELOG.md has no section for ${VERSION}"; exit 1; }
+
+      - name: Lints and tests
+        run: tests/lint.sh
+
+      - name: Tarball
+        run: |
+          git archive --format=tar.gz --prefix="agent-factory-${VERSION}/" \
+            -o "agent-factory-${VERSION}.tar.gz" HEAD \
+            VERSION CHANGELOG.md README.md install.sh skills
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" "agent-factory-${VERSION}.tar.gz" \
+            --title "agent-factory ${VERSION}" --notes-file notes.md --verify-tag

@@ -24,8 +24,10 @@ machine has. `/intake-oss` writes that profile by discovery on first run.
 ```bash
 git clone <this repo> ~/projects/agent-factory
 cd ~/projects/agent-factory
+git checkout v0.2.0     # optional: pin a release (see Releases below)
 ./install.sh            # symlinks skills/* into every harness found
-./install.sh --check    # what is linked where
+./install.sh --check    # version, and what is linked where
+./install.sh --version
 ./install.sh --uninstall
 ```
 
@@ -150,6 +152,7 @@ same answer every run:
 | `valve.sh` | whether a round that did not come back CLEAN escalates: rounds, repeats, decisions, budgets |
 | `check-status.sh` | `status.json` fields, types and enums, after every stage write |
 | `light.py` | whether a run is on the light path, and the moment it turns full |
+| `version.py` | the factory version; stamps each run with it and stops a run whose version changed incompatibly |
 
 ## State and config
 
@@ -210,6 +213,38 @@ dashboard. Required capabilities stop the run with a message naming them.
 | `knowledge` | web search when available, else skipped |
 | `design` | UX reviewer skips design-system checks |
 | `voice` | the engine's own prose rules |
+
+## Releases
+
+Releases are git tags (`v0.2.0`) with a GitHub release, its notes taken from
+[CHANGELOG.md](CHANGELOG.md) and a tarball of the skills and the installer.
+`VERSION` holds the version of the checkout. The skills are symlinks into
+your clone, so the checked-out commit is the installed version:
+
+```bash
+git fetch --tags && git checkout v0.2.0 && ./install.sh   # pin or upgrade
+git checkout main && ./install.sh                          # follow main
+```
+
+Versions follow semantic versioning. Before 1.0 a minor release may change
+`config.json`, `status.json` or the run directory; a patch release never
+does. Each run records the version it started on (`status.json`
+`factory_version`). When the pipeline resumes a run on a version that is not
+compatible with that one, it escalates instead of going on: check the run's
+version out again, or send `/intake-oss KEY accept the new factory version`
+to carry on with the new one.
+
+To cut a release:
+
+1. Move the changes under a new `## [X.Y.Z] - <date>` heading at the top of
+   `CHANGELOG.md`, add its compare link at the bottom, and set `VERSION` to
+   `X.Y.Z`, in one PR.
+2. Optionally run `benchmark/compare.sh v<previous> main` and link the
+   result from the changelog section.
+3. Once merged, tag the merge commit and push the tag:
+   `git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`.
+   `.github/workflows/release.yml` checks that the tag matches `VERSION`,
+   runs `tests/lint.sh`, and publishes the release.
 
 ## Site
 
