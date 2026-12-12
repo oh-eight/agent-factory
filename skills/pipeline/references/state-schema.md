@@ -68,6 +68,7 @@ $FACTORY_HOME/
   "round": 1,
   "lane": null,
   "light": null,
+  "factory_version": "0.2.0",
   "harness": "claude-code",
   "repo": {"path": "$HOME/work/repo", "remote": "owner/repo", "base": "main", "base_sha": null},
   "branch": {"name": "prefix-abc-123-slug", "pushed_sha": null},
@@ -105,6 +106,9 @@ line per problem and exit 1, and never repairs the file):
   checked only for being objects.
 - `stage` ∈ `intake | prepare | spec | verify | pr | nurse | gated | merge |
   sentinel | incident | learn | done | escalated | stopped`.
+- `factory_version`: the factory release (`VERSION`) the run started on.
+  Written only by `scripts/version.py check` on the first pipeline pass,
+  and again on `--accept`; a run without it is stamped then.
 - `light` ∈ `null | true | false`: whether the run is on the light path.
   Written only by `scripts/light.py decide` (`null` until `prepare` sizes
   the ticket). A run turns from `true` to `false` at most once and never

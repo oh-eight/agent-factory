@@ -36,7 +36,15 @@ pipeline dashboard    render and print the dashboard (references/dashboard.md)
    it by pasting KEY into a path. Missing → the front door did not
    initialise this run; stop and say so.
 3. Take the lock (`state-schema.md`). Younger than 2 hours and owned by
-   someone else → stop and print the owner, unless `--force`.
+   someone else → stop and print the owner, unless `--force`. Then
+   `python3 "$SKILL_DIR/scripts/version.py" check --run "<run dir>"`
+   (with `--accept` when `instructions[]` asks to accept the new factory
+   version; append `applied: …` for it). Exit 0 → print any `note:` line
+   and go on. Exit 3 → print its line, write `escalation.md` (`why:
+   factory version changed`, the line, and the two ways on: check out the
+   run's version and re-run `install.sh`, or `/intake-oss KEY accept the
+   new factory version`), `stage: escalated`, release the lock, stop. Exit
+   2 → print its stderr and stop without writing.
 4. Read `instructions[]`; apply any that this stage can honour (repo path,
    gates, skip a role, an answer to an escalation) and append
    `applied: …` to `history[]`.

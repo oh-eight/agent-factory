@@ -6,6 +6,10 @@
 #   ./install.sh --target claude      only ~/.claude/skills (also: cursor, codex, all)
 #   ./install.sh --check              list link status, change nothing
 #   ./install.sh --uninstall          remove only links that point into this repo
+#   ./install.sh --version            print the factory version of this checkout
+#
+# The version is the VERSION file; `git checkout vX.Y.Z` before installing
+# pins a release (CHANGELOG.md lists them).
 #
 # A target directory is skipped when another tool owns it: when the
 # directory is itself a symlink, or when it contains symlinks that resolve
@@ -20,6 +24,7 @@ set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 SKILLS_DIR="$REPO_DIR/skills"
+FACTORY_VERSION="$(cat "$REPO_DIR/VERSION" 2>/dev/null || echo unknown)"
 
 usage() {
   awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
@@ -222,6 +227,7 @@ while [ $# -gt 0 ]; do
     --target=*) target="${1#--target=}"; shift ;;
     --uninstall) mode=uninstall; shift ;;
     --check) mode=check; shift ;;
+    --version) echo "$FACTORY_VERSION"; exit 0 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage; exit 2 ;;
   esac
@@ -240,6 +246,10 @@ case "$target" in
   all) targets=(claude cursor codex) ;;
   claude|cursor|codex) targets=("$target") ;;
   *) echo "unknown target: $target (claude | cursor | codex | all)" >&2; exit 2 ;;
+esac
+
+case "$mode" in
+  install|check) echo "agent-factory $FACTORY_VERSION ($REPO_DIR)" ;;
 esac
 
 case "$mode" in

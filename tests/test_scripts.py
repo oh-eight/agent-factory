@@ -1474,5 +1474,64 @@ class LightTest(Base):
         self.assertIn("C3", light["fuzzer"])
         self.assertEqual(light.get("attacker"), ["C2"], "negative claims still get the attacker")
 
+
+class VersionTest(Base):
+    def setUp(self):
+        super().setUp()
+        code, out, _ = run_script("version.py")
+        self.assertEqual(code, 0)
+        self.cur = out.strip()
+        m = re.match(r"^(\d+)\.(\d+)\.(\d+)", self.cur)
+        self.assertIsNotNone(m, "VERSION must hold a semantic version, got %r" % self.cur)
+        self.major, self.minor, self.patch = map(int, m.groups())
+
+    def status(self, **fields):
+        st = {"key": "TOY-1", "mode": "code", "stage": "prepare", "round": 1, "history": []}
+        st.update(fields)
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(st))
+
+    def stamped(self):
+        st = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        return st.get("factory_version"), [h["event"] for h in st.get("history", [])]
+
+    def check(self, *args):
+        return run_script("version.py", "check", "--run", self.run_dir, *args)
+
+    def test_the_version_file_matches_the_changelog_head(self):
+        log = read(os.path.join(ROOT, "CHANGELOG.md"))
+        first = re.search(r"^## \[([^\]]+)\]", log, re.M)
+        self.assertEqual(first.group(1), self.cur)
+
+    def test_a_new_run_is_stamped_silently_and_then_passes(self):
+        self.status()
+        self.assertEqual(self.check(), (0, "", ""))
+        self.assertEqual(self.stamped(), (self.cur, []))
+        self.assertEqual(self.check(), (0, "", ""))
+
+    def test_a_patch_change_passes_with_a_note(self):
+        other = "%d.%d.%d" % (self.major, self.minor, self.patch + 1)
+        self.status(factory_version=other)
+        code, out, _ = self.check()
+        self.assertEqual((code, out), (0, "note: run started on factory %s, this is factory %s\n" % (other, self.cur)))
+        self.assertEqual(self.stamped(), (other, []))
+
+    def test_a_breaking_change_stops_until_accepted(self):
+        other = "%d.%d.0" % (self.major, self.minor + 1) if self.major == 0 else "%d.0.0" % (self.major + 1)
+        self.status(factory_version=other)
+        code, out, _ = self.check()
+        self.assertEqual((code, out), (3, "run started on factory %s, this is factory %s\n" % (other, self.cur)))
+        self.assertEqual(self.stamped(), (other, []))
+        self.assertEqual(self.check("--accept"), (0, "", ""))
+        self.assertEqual(self.stamped(), (self.cur, ["factory version accepted: %s -> %s" % (other, self.cur)]))
+        self.assertEqual(self.check(), (0, "", ""))
+
+    def test_an_unreadable_status_exits_2_with_empty_stdout(self):
+        write(os.path.join(self.run_dir, "status.json"), "{not json")
+        code, out, err = self.check()
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("version.py: cannot read an input", err)
+        write(os.path.join(self.run_dir, "status.json"), "[]")
+        self.assertEqual(self.check()[0], 2)
+
 if __name__ == "__main__":
     unittest.main()
