@@ -35,7 +35,7 @@ done
 # 2. No hardcoded home directories. The pattern is split so this file does
 #    not match itself.
 home_pat='/home/co''der|/Use''rs/'
-report_lines "hardcoded home path" "$(grep -rnE "$home_pat" skills/ install.sh README.md tests/ 2>/dev/null)"
+report_lines "hardcoded home path" "$(grep -rnE "$home_pat" skills/ install.sh README.md tests/ benchmark/ 2>/dev/null)"
 
 # 3. No secrets. Token-shaped strings and key=value assignments only, so
 #    prose about "design tokens" or "auth" does not trip it.
@@ -61,7 +61,7 @@ done
 # 6. Shell scripts parse. A skill script path that is not a readable regular
 #    file (a dangling symlink, a directory) fails too: the skill could not
 #    run it. A pattern that matches nothing is skipped.
-for s in install.sh tests/*.sh skills/*/scripts/*.sh; do
+for s in install.sh tests/*.sh skills/*/scripts/*.sh benchmark/*.sh; do
   [ -e "$s" ] || [ -L "$s" ] || continue
   if [ ! -f "$s" ] || [ ! -r "$s" ]; then
     bad "$s: not a readable regular file"
@@ -83,7 +83,7 @@ if ! scripts_out="$(bash tests/scripts.sh)"; then
 fi
 
 # 8. Engine Python scripts compile and their tests pass.
-for s in skills/*/scripts/*.py tests/*.py; do
+for s in skills/*/scripts/*.py tests/*.py benchmark/*.py; do
   [ -f "$s" ] || continue
   python3 -B -c 'import sys; compile(open(sys.argv[1], encoding="utf-8").read(), sys.argv[1], "exec")' "$s" 2>/dev/null \
     || bad "$s: does not compile"

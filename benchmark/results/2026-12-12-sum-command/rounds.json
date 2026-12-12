@@ -1,0 +1,67 @@
+[
+ {
+  "key": "before-1",
+  "version": "before",
+  "round": 1,
+  "verdict": "FINDINGS",
+  "scope": "full",
+  "claims": 14,
+  "fail": 0,
+  "attempts": 175,
+  "deferred": 0,
+  "findings": 4,
+  "personas": "fuzzer, attacker, stranger"
+ },
+ {
+  "key": "before-2",
+  "version": "before",
+  "round": 2,
+  "verdict": "FINDINGS",
+  "scope": "full",
+  "claims": 14,
+  "fail": 1,
+  "attempts": 174,
+  "deferred": 0,
+  "findings": 5,
+  "personas": "fuzzer, attacker, stranger"
+ },
+ {
+  "key": "before-3",
+  "version": "before",
+  "round": 3,
+  "verdict": "FINDINGS",
+  "scope": "full",
+  "claims": 15,
+  "fail": 2,
+  "attempts": 190,
+  "deferred": 2,
+  "findings": 5,
+  "personas": "fuzzer, attacker, stranger"
+ },
+ {
+  "key": "before-4",
+  "version": "before",
+  "round": 4,
+  "verdict": "CLEAN",
+  "scope": "full",
+  "claims": 15,
+  "fail": 0,
+  "attempts": 159,
+  "deferred": 0,
+  "findings": 0,
+  "personas": "fuzzer, attacker, stranger"
+ },
+ {
+  "key": "after-1",
+  "version": "after",
+  "round": 1,
+  "verdict": "CLEAN",
+  "scope": "full",
+  "claims": 5,
+  "fail": 0,
+  "attempts": 34,
+  "deferred": 1,
+  "findings": 2,
+  "personas": "fuzzer, attacker"
+ }
+]

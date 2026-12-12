@@ -1,0 +1,140 @@
+[
+ {
+  "key": "before-cartographer",
+  "version": "before",
+  "role": "cartographer",
+  "spawns": 1
+ },
+ {
+  "key": "before-decomposer",
+  "version": "before",
+  "role": "decomposer",
+  "spawns": 1
+ },
+ {
+  "key": "before-spec-writer",
+  "version": "before",
+  "role": "spec-writer",
+  "spawns": 6
+ },
+ {
+  "key": "before-intent-verifier",
+  "version": "before",
+  "role": "intent-verifier",
+  "spawns": 4
+ },
+ {
+  "key": "before-spec-critic",
+  "version": "before",
+  "role": "spec-critic",
+  "spawns": 4
+ },
+ {
+  "key": "before-builder",
+  "version": "before",
+  "role": "builder",
+  "spawns": 6
+ },
+ {
+  "key": "before-qa",
+  "version": "before",
+  "role": "qa",
+  "spawns": 9
+ },
+ {
+  "key": "before-security",
+  "version": "before",
+  "role": "security",
+  "spawns": 4
+ },
+ {
+  "key": "before-mutation-auditor",
+  "version": "before",
+  "role": "mutation-auditor",
+  "spawns": 4
+ },
+ {
+  "key": "before-verifier:fuzzer",
+  "version": "before",
+  "role": "verifier:fuzzer",
+  "spawns": 4
+ },
+ {
+  "key": "before-verifier:attacker",
+  "version": "before",
+  "role": "verifier:attacker",
+  "spawns": 4
+ },
+ {
+  "key": "before-verifier:stranger",
+  "version": "before",
+  "role": "verifier:stranger",
+  "spawns": 4
+ },
+ {
+  "key": "after-cartographer",
+  "version": "after",
+  "role": "cartographer",
+  "spawns": 1
+ },
+ {
+  "key": "after-decomposer",
+  "version": "after",
+  "role": "decomposer",
+  "spawns": 1
+ },
+ {
+  "key": "after-spec-writer",
+  "version": "after",
+  "role": "spec-writer",
+  "spawns": 2
+ },
+ {
+  "key": "after-intent-verifier",
+  "version": "after",
+  "role": "intent-verifier",
+  "spawns": 1
+ },
+ {
+  "key": "after-spec-critic",
+  "version": "after",
+  "role": "spec-critic",
+  "spawns": 1
+ },
+ {
+  "key": "after-builder",
+  "version": "after",
+  "role": "builder",
+  "spawns": 2
+ },
+ {
+  "key": "after-qa",
+  "version": "after",
+  "role": "qa",
+  "spawns": 2
+ },
+ {
+  "key": "after-security",
+  "version": "after",
+  "role": "security",
+  "spawns": 1
+ },
+ {
+  "key": "after-mutation-auditor",
+  "version": "after",
+  "role": "mutation-auditor",
+  "spawns": 1
+ },
+ {
+  "key": "after-verifier:fuzzer",
+  "version": "after",
+  "role": "verifier:fuzzer",
+  "spawns": 1
+ },
+ {
+  "key": "after-verifier:attacker",
+  "version": "after",
+  "role": "verifier:attacker",
+  "spawns": 1
+ }
+]
