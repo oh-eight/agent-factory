@@ -209,7 +209,10 @@ Spawn per **Spawning roles** with inputs `context`, `intake`,
 itself a train child (`status.json.epic` names a parent whose `train.json`
 lists this key): record the size the parent gave it.
 
-Return `S` or `M`: set `ticket.size`, continue to step 9.
+Return `S` or `M`: set `ticket.size`, run
+`python3 <this skill's directory>/../pipeline/scripts/light.py decide --run "$FACTORY_HOME/<KEY>"`
+(prints `light` or `full: <reason>`; it records `status.json.light`, and
+a run that is already full stays full), continue to step 9.
 
 Return `L` or `XL`: the role has written `split.md` and
 `train.proposal.json`. Then:

@@ -95,7 +95,9 @@ The plan decides who runs:
   `personas` map, persona → claim ids. Each persona gets its list as
   `targets`, with `baseline_only: none`. A claim goes to the personas that
   fit its type (`report-template.md`, "Who attacks what"); a persona with
-  no claim is not in the map and is not spawned. `personas: null`
+  no claim is not in the map and is not spawned. On a light run
+  (`status.json.light`) the plan gives ux claims to the fuzzer and has no
+  stranger. `personas: null`
   (`verify.partition: false`) → every persona in config `personas`, each
   with `targets: all`. A claim in the plan's `scripted` list is in nobody's
   list: its `check:` covers its whole bound (`cover: exhaustive` in the

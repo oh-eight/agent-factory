@@ -81,6 +81,10 @@ class Run:
         raw = load_json(self.aux("clusters"), {})
         return ({k: v for k, v in raw.items() if not k.startswith("_")}, raw.get("_notes", {}))
 
+    def light(self):
+        """True when status.json says this run is on the light path (light.py)."""
+        return load_json(os.path.join(self.dir, "status.json"), {}).get("light") is True
+
     def config(self):
         return load_json(os.path.join(os.path.dirname(self.dir), "config.json"), {})
 
@@ -465,7 +469,12 @@ def cmd_plan(run, a):
     elif part is not False:
         table = dict(PARTITION)
         table.update(part if isinstance(part, dict) else {})
-        plan["personas"] = partition(run, plan["targets"], cfg.get("personas") or PERSONAS, table)
+        personas = cfg.get("personas") or PERSONAS
+        if run.light():
+            # A light run sends ux claims to the fuzzer and spawns no stranger.
+            table["ux"] = ["fuzzer"]
+            personas = [p for p in personas if p != "stranger"]
+        plan["personas"] = partition(run, plan["targets"], personas, table)
     if plan["personas"]:
         plan["personas"] = shard(plan["personas"], int(verify.get("shard_claims", 12)),
                                  int(verify.get("max_shards", 3)))

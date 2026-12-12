@@ -34,6 +34,13 @@ every change on the dashboard.
 | `verify.shard_claims` | 12 | yes | a persona the plan gives more claims than this is split into parallel shards (`fuzzer`, `fuzzer-2`, …) of at most this many |
 | `verify.max_shards` | 3 | | most shards per persona; past it the shards grow instead |
 | `models` | `{}` | | role → model overrides |
+| `light.mode` | `"auto"` | | `auto`: a size-S code ticket takes the light path (`scripts/light.py`); `off`: every run is full |
+| `light.max_changed_lines` | 150 | yes | a light run whose branch diff adds and deletes more lines than this turns full |
+| `light.max_unclean_rounds` | 2 | | a light run turns full after this many FINDINGS or BLOCKED rounds |
+| `light.max_agent_spawns` | 25 | yes | a light run turns full past this many spawns (the valve's own budget still applies) |
+| `light.max_wall_minutes` | 90 | yes | a light run turns full past this many active minutes |
+| `light.security_model` | `"sonnet"` | | model of the light-depth security review on a light run; `models.security` wins when set |
+| `light.burn_in_runs` | 2 | yes | burn-in runs per new test on a light run, in place of `burn_in_runs` |
 | `triage.defer_below` | `"medium"` | | in-bound findings strictly below this severity become follow-up tickets (`security` never); the full blocking rule is in `adversarial-review/references/triage.md` |
 | `heartbeat` | `{nurse:15, sentinel:15, factory:30, chat:30}` | | minutes between passes |
 | `chat_channels` | `[]` | | channels `chat-intake` watches |

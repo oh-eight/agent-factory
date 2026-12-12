@@ -29,7 +29,11 @@ RUN="$FACTORY_HOME/<KEY>"            # must exist with status.json, intake.md, c
 N=$(jq .round "$RUN/status.json")    # round
 B="$RUN/build/round-$N"; mkdir -p "$B/shots" "$B/mutants" "$RUN/history"
 LANE=$(jq -r '.lane // "spec"' "$RUN/status.json")   # fix → "Fix lane" below
+LIGHT=$(jq -r '.light == true' "$RUN/status.json")   # true → references/light-path.md
 ```
+
+`LIGHT=true` changes steps 2, 3, 5, 6, 7 and 8 as `references/light-path.md`
+says; read it before step 2 and follow its row at each of those steps.
 
 - `SKILL_DIR` is the directory holding this file. Role files are
   `$SKILL_DIR/agents/<role>.md`; the spec format is

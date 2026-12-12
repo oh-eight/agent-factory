@@ -1238,3 +1238,48 @@ patch:
 +  "lane": 2,
    "harness": "claude-code",
    "repo": {"path": "$HOME/work/repo", "remote": "owner/repo", "base": "main", "base_sha": null},
+
+=== light-true
+args: status.json
+exit: 0
+stdout:
+
+patch:
+--- status.json
++++ status.json
+@@ -5,4 +5,5 @@
+   "stage": "prepare",
+   "round": 1,
++  "light": true,
+   "harness": "claude-code",
+   "repo": {"path": "$HOME/work/repo", "remote": "owner/repo", "base": "main", "base_sha": null},
+
+=== light-null
+args: status.json
+exit: 0
+stdout:
+
+patch:
+--- status.json
++++ status.json
+@@ -5,4 +5,5 @@
+   "stage": "prepare",
+   "round": 1,
++  "light": null,
+   "harness": "claude-code",
+   "repo": {"path": "$HOME/work/repo", "remote": "owner/repo", "base": "main", "base_sha": null},
+
+=== light-string
+args: status.json
+exit: 1
+stdout:
+light: want boolean or null, got string
+patch:
+--- status.json
++++ status.json
+@@ -5,4 +5,5 @@
+   "stage": "prepare",
+   "round": 1,
++  "light": "yes",
+   "harness": "claude-code",
+   "repo": {"path": "$HOME/work/repo", "remote": "owner/repo", "base": "main", "base_sha": null},

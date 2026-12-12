@@ -67,6 +67,7 @@ $FACTORY_HOME/
   "stage": "prepare",
   "round": 1,
   "lane": null,
+  "light": null,
   "harness": "claude-code",
   "repo": {"path": "$HOME/work/repo", "remote": "owner/repo", "base": "main", "base_sha": null},
   "branch": {"name": "prefix-abc-123-slug", "pushed_sha": null},
@@ -104,6 +105,12 @@ line per problem and exit 1, and never repairs the file):
   checked only for being objects.
 - `stage` ∈ `intake | prepare | spec | verify | pr | nurse | gated | merge |
   sentinel | incident | learn | done | escalated | stopped`.
+- `light` ∈ `null | true | false`: whether the run is on the light path.
+  Written only by `scripts/light.py decide` (`null` until `prepare` sizes
+  the ticket). A run turns from `true` to `false` at most once and never
+  back; each change appends `light on` or `light off: <reason>` to
+  `history[]`. `spec-task` and `adversarial-review` read it; see
+  `config-schema.md` `light.*` for what a light run leaves out.
 - `lane` ∈ `null | fix | spec | verify`: how the next round starts. Written by
   `adversarial-review` from `report.py finish` (`fix` when every finding
   that loops is an in-bound code bug on a claim, `verify` when the round

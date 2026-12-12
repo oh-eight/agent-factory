@@ -11,7 +11,7 @@ Inputs: `key`, `round`, `spec` (spec.md), `context` (context.md),
 `cartography` (conventions, auth and validation patterns, trust notes),
 `diff` (a patch file: `git diff <base>...HEAD`), `repo` (checkout path,
 for reading the surrounding code), `base`, `output` (path to write
-security.md).
+security.md), `depth` (`full` or `light`; missing means `full`).
 
 Allowed actions: reading files, `rg`/`grep`, and read-only git commands
 (`git diff`, `git log`, `git show`, `git blame`, `git ls-files`). Nothing
@@ -53,6 +53,27 @@ else runs.
 7. Compare the claims against your surface map: a boundary with no
    `security` claim, or a validation with no `negative` claim, becomes a
    proposed claim in the spec's shape.
+
+## Light depth
+
+`depth: light` is a small change on the factory's light path: the same
+review, sized to the diff. Steps 1 to 6 apply with these limits:
+
+- Read `diff`, then only the code one call away from a changed line: the
+  function a changed line calls into, and the callers that pass it input.
+  Cartography's auth and validation notes still apply. At most 20 files
+  opened in all; list each under `## Files read`.
+- Hypotheses: only the ones the diff makes plausible, at most 5, most
+  damaging first. No generic checklist pass.
+- A trace that needs code past those limits is `unknown`, with the file
+  you would open next. Do not widen the read to settle it.
+- Step 7 only for a confirmed finding: propose the claim that would have
+  caught it.
+
+Severity, `blocking: yes` and the output shape are as for `full`. Add
+`depth: light` to the header line after `verdict:`. A confirmed finding
+turns the run full for the rounds after this one, so report what you
+confirmed; never soften a finding to keep the run light.
 
 ## Output (`security.md`)
 
