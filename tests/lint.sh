@@ -58,20 +58,39 @@ for f in skills/*/agents/*.md; do
   fi
 done
 
-# 6. Shell scripts parse.
-for s in install.sh tests/*.sh; do
-  [ -f "$s" ] || continue
+# 6. Shell scripts parse. A skill script path that is not a readable regular
+#    file (a dangling symlink, a directory) fails too: the skill could not
+#    run it. A pattern that matches nothing is skipped.
+for s in install.sh tests/*.sh skills/*/scripts/*.sh; do
+  [ -e "$s" ] || [ -L "$s" ] || continue
+  if [ ! -f "$s" ] || [ ! -r "$s" ]; then
+    bad "$s: not a readable regular file"
+    continue
+  fi
   bash -n "$s" 2>/dev/null || bad "$s: does not parse"
 done
 
-# 7. Engine scripts compile and their tests pass.
+# 7. Every skill shell script passes its fixture cases. Relay each FAIL
+#    line of tests/scripts.sh; its "scripts ok" is not printed.
+if ! scripts_out="$(bash tests/scripts.sh)"; then
+  scripts_fails="$(printf '%s
+' "$scripts_out" | sed -n 's/^FAIL: //p')"
+  if [ -n "$scripts_fails" ]; then
+    report_lines "tests/scripts.sh" "$scripts_fails"
+  else
+    bad "tests/scripts.sh: failed without a FAIL line"
+  fi
+fi
+
+# 8. Engine Python scripts compile and their tests pass.
 for s in skills/*/scripts/*.py tests/*.py; do
   [ -f "$s" ] || continue
   python3 -B -c 'import sys; compile(open(sys.argv[1], encoding="utf-8").read(), sys.argv[1], "exec")' "$s" 2>/dev/null \
     || bad "$s: does not compile"
 done
 if [ -f tests/test_scripts.py ]; then
-  test_out="$(python3 -B tests/test_scripts.py 2>&1)" || bad "tests/test_scripts.py: $(printf '%s\n' "$test_out" | tail -1)"
+  test_out="$(python3 -B tests/test_scripts.py 2>&1)" || bad "tests/test_scripts.py: $(printf '%s
+' "$test_out" | tail -1)"
 fi
 
 if [ "$fail" -eq 0 ]; then

@@ -127,7 +127,7 @@ instead after five rounds, a repeated finding, or a blown budget; the
 dashboard shows the one question that unblocks it.
 
 The mechanical parts of the loop are scripts in `skills/pipeline/scripts/`
-(Python 3, standard library only), so they cost no model time and give the
+(Python 3 with the standard library only, or bash and `jq`), so they cost no model time and give the
 same answer every run:
 
 | Script | Does |
@@ -137,6 +137,8 @@ same answer every run:
 | `report.py` | plans a round (full or delta), merges persona reports, lints, triages, writes the verdict, the ledger and the lane |
 | `mutate.py` | mechanical mutants on the lines a change added, in scratch worktrees |
 | `costs.py` | `costs.json` rows, the round checkpoint, time by stage and role |
+| `valve.sh` | whether a round that did not come back CLEAN escalates: rounds, repeats, decisions, budgets |
+| `check-status.sh` | `status.json` fields, types and enums, after every stage write |
 
 ## State and config
 
@@ -214,10 +216,22 @@ zola --root site build    # writes site/public/ (ignored by git)
 ## Lints and the toy repo
 
 ```bash
-tests/lint.sh          # name/dir match, SKILL.md length, home paths, secrets, vendor words, role headers, scripts and their tests
-python3 tests/test_scripts.py   # the script tests on their own
+tests/lint.sh          # name/dir match, SKILL.md length, home paths, secrets, vendor words, role headers, parse, scripts and their tests
+tests/scripts.sh       # runs every skills/*/scripts/*.sh against its fixture cases
+python3 tests/test_scripts.py   # the Python script tests on their own
 tests/toy-repo.sh      # creates $HOME/tmp/pipeline-toy (a sum CLI with two tests); --reset to recreate
 ```
+
+Shell checks live in `skills/<name>/scripts/*.sh`, one script per
+name across all skills. Their fixtures live in
+`tests/fixtures/<script name without .sh>/`: the base data files plus one
+`cases` file. Each case names its args, expected exit code and expected
+stdout, and may carry a unified diff that `tests/scripts.sh` applies to a
+fresh copy of the base files before running the script there. The header of
+`tests/fixtures/valve/cases` documents the format. Add a case, not a
+directory or a copy of the base files. A script without cases fails
+`tests/scripts.sh`, which `tests/lint.sh` runs too. A script must be
+executable: run `chmod +x` on it before `git add`.
 
 The toy repo has one deliberate gap: `sum.py` does not handle non-numeric
 input. Run `/intake-oss "add a sum command that adds its integer arguments"`

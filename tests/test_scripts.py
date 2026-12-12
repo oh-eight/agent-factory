@@ -1239,6 +1239,17 @@ class CostsTest(Base):
         self.assertEqual(code, 1)
         self.assertIn("over: inner", out)
 
+    def test_checkpoint_reads_a_per_run_raise_capped_at_twice_the_config(self):
+        write(os.path.join(self.tmp, "home", "config.json"), json.dumps({"budget": {"max_inner_passes": 2}}))
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({"key": "TOY-1", "budget": {"max_inner_passes": 3}}))
+        code, out, _ = run_script("costs.py", "checkpoint", "--run", self.run_dir, "--round", "1", "--inner", "3")
+        self.assertIn("inner=3/3", out)
+        self.assertEqual(code, 0, out)
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({"key": "TOY-1", "budget": {"max_inner_passes": 9}}))
+        code, out, _ = run_script("costs.py", "checkpoint", "--run", self.run_dir, "--round", "1", "--inner", "5")
+        self.assertIn("inner=5/4", out)
+        self.assertEqual(code, 1)
+
     def test_checkpoint_counts_fix_passes_and_reports_a_slow_round(self):
         import contextlib
         import io

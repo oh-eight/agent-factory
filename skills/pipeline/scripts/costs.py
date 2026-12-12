@@ -154,6 +154,11 @@ def cmd_checkpoint(a):
     budget.update(load(os.path.join(os.path.dirname(os.path.abspath(a.run)), "config.json"), {}).get("budget", {}))
     spath = os.path.join(a.run, "status.json")
     status = load(spath, {})
+    # A per-run raise a human typed (status.json.budget), capped at twice the
+    # config value as valve.sh caps it, so both report the same limits.
+    for key, value in (status.get("budget") or {}).items():
+        if key in budget and isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            budget[key] = min(value, 2 * budget[key])
     spawns = int(status.get("costs", {}).get("spawns") or
                  sum(1 for r in rows if r.get("isolation") != "same-session"))
     wall = wall_minutes(a.run, rows)
