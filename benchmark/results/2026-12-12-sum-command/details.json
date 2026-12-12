@@ -1,0 +1,103 @@
+{
+ "ticket": "add a sum command that adds its integer arguments",
+ "versions": {
+  "before": {
+   "ref": "b213fbe",
+   "stage": "pr",
+   "history": [
+    "created from /intake-oss",
+    "transition in_progress (file tracker, skipped: offline)",
+    "prepare done: size M, stage spec",
+    "spec round 1 complete: 14/14 claims built, inner 1/3",
+    "verify round 1 FINDINGS fail=0 unverifiable=0 deferred=0",
+    "valve ok; round 2, stage prepare",
+    "prepare round 2: delta with 4 findings (all spec-gap); stage spec",
+    "spec round 2 complete: C11, C15 built, inner 0/3",
+    "verify round 2 FINDINGS fail=1 unverifiable=0 deferred=0",
+    "valve ok; round 3, stage prepare",
+    "prepare round 3: delta with 5 findings; stage spec",
+    "spec round 3 complete: C11, C12, C16 built, inner 0/3",
+    "verify round 3 FINDINGS fail=2 unverifiable=0 deferred=2",
+    "valve ok; round 4, stage prepare",
+    "prepare round 4: delta with 3 loop findings; stage spec",
+    "spec round 4 complete: C11, C12, C16 built, F-4-sec-1 fixed, inner 1/3",
+    "verify round 4 CLEAN fail=0 unverifiable=0 deferred=0",
+    "pr stage stopped before pr.create: offline and no origin remote; pr.md drafted; lock released"
+   ],
+   "claims_by_type": {
+    "functional": 7,
+    "negative": 4,
+    "security": 3,
+    "compat": 1
+   },
+   "spawns_by_stage": {
+    "prepare": 2,
+    "spec": 37,
+    "verify": 12
+   },
+   "models": {
+    "claude-opus-5-5": {
+     "cost": 50.0194024,
+     "in": 1590,
+     "out": 846939,
+     "cache_read": 64475232,
+     "cache_write": 3857738
+    },
+    "claude-sonnet-5-5": {
+     "cost": 0.125266,
+     "in": 10,
+     "out": 2017,
+     "cache_read": 168285,
+     "cache_write": 35299
+    }
+   },
+   "session_ok": true,
+   "bootstrap": {
+    "cost_usd": 0.65,
+    "wall_min": 0.8
+   }
+  },
+  "after": {
+   "ref": "81c71d7",
+   "stage": "pr",
+   "history": [
+    "created from /intake-oss",
+    "transition in_progress (offline: file ticket status only, comment skipped)",
+    "light off: size M",
+    "verify round 1 CLEAN scope=full fail=0 unverifiable=0 loop=0 deferred=1 notes=1 lane=null",
+    "pr stopped: required capability pr unavailable (repository has no git remote); add a remote, then /intake-oss LOCAL-1 go"
+   ],
+   "claims_by_type": {
+    "functional": 3,
+    "negative": 1,
+    "security": 1
+   },
+   "spawns_by_stage": {
+    "prepare": 2,
+    "spec": 10,
+    "verify": 2
+   },
+   "models": {
+    "claude-opus-5-5": {
+     "cost": 10.264535799999999,
+     "in": 348,
+     "out": 142449,
+     "cache_read": 12717384,
+     "cache_write": 872351
+    },
+    "claude-sonnet-5-5": {
+     "cost": 0.1404346,
+     "in": 8,
+     "out": 1829,
+     "cache_read": 116761,
+     "cache_write": 44181
+    }
+   },
+   "session_ok": true,
+   "bootstrap": {
+    "cost_usd": 0.64,
+    "wall_min": 0.8
+   }
+  }
+ }
+}

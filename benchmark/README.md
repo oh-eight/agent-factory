@@ -1,0 +1,46 @@
+# Benchmark
+
+Runs one ticket through two versions of the factory on the toy repo and
+records speed, claims and cost for each, so a change to the skills can be
+judged by what it does to a real run.
+
+```bash
+benchmark/compare.sh <before ref> <after ref> ["ticket text"] [name]
+# e.g. benchmark/compare.sh v0.1.0 main
+```
+
+Each version gets its own git worktree, a fresh toy repo (`tests/toy-repo.sh`)
+with that version's skills linked in as project skills, and an empty
+`FACTORY_HOME`, all under `$BENCH_WORK` (default `$TMPDIR/factory-bench`).
+Both sides run at the same time as headless `claude -p` sessions that load
+only the project's skills and settings, so user plugins and preferences stay
+out. Each side first runs `/intake-oss config offline true` (not counted),
+then the ticket.
+
+Sessions run with `--dangerously-skip-permissions` inside the scratch toy
+repos and are capped by `BENCH_BOOT_BUDGET` (default 15) and
+`BENCH_RUN_BUDGET` (default 100) US dollars each. A full comparison can take
+hours and spend up to about $230.
+
+When both sides finish, `collect.py` writes the results to
+`results/<date>-<name>/`:
+
+| File | Holds |
+|---|---|
+| `summary.json` | One row per version: cost, wall and model minutes, turns, spawns, claims, rounds, attempts, findings, tokens, size, light, final verdict |
+| `rounds.json` | One row per verify round: verdict, claims, failures, attempts, findings, verifiers |
+| `spawns.json` | Agent spawns per role |
+| `details.json` | Run history, claims by type, spawns by stage, tokens by model, bootstrap cost |
+
+The run directories stay in `$BENCH_WORK` for a closer look; the worktrees are
+removed. To rerun the numbers from an existing work dir:
+
+```bash
+python3 benchmark/collect.py "$BENCH_WORK" --out <dir> --ref before=<sha> --ref after=<sha> --ticket "<text>"
+```
+
+The scripts on their own: `setup.sh <label> <ref>` builds one side,
+`run.sh <label> <budget> <prompt> <out>` runs one session in it.
+
+One pair of runs is one sample. Agent runs vary, so treat a single result as
+a direction, and run a pair again before reading much into a small gap.

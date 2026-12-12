@@ -249,6 +249,30 @@ input. Run `/intake-oss "add a sum command that adds its integer arguments"`
 from inside it with `config.offline` true; round 1 should find the gap and
 round 2 should be clean.
 
+## Benchmark
+
+`benchmark/compare.sh <before ref> <after ref>` runs one ticket on the toy
+repo through two versions of the factory side by side and saves speed, claims
+and cost to `benchmark/results/`. See `benchmark/README.md` for how it works
+and what it costs.
+
+Latest result, [2026-12-12](benchmark/results/2026-12-12-sum-command/README.md):
+"add a sum command that adds its integer arguments", before and after the
+delta verify rounds and the light path (#25, #26), one run each.
+
+| | Before (`b213fbe`) | After (`81c71d7`) |
+|---|---:|---:|
+| Cost (USD) | 50.14 | 10.40 |
+| Wall-clock minutes | 122.1 | 18.5 |
+| Agent spawns | 51 | 14 |
+| Claims in the final spec | 15 | 5 |
+| Verify rounds to CLEAN | 4 | 1 |
+| Verifier attempts | 698 | 34 |
+
+Both runs sized the ticket M, so the light path did not run. One run per side
+is one sample: most of the gap comes from the before run writing three times
+as many claims. The result's README has the caveats.
+
 ## Contributing a reference edit
 
 Behaviour lives in `skills/<name>/references/*.md` and

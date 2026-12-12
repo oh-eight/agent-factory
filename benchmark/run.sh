@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# run.sh <label> <budget usd> <prompt> <out>: one headless Claude Code session
+# in $BENCH_WORK/<label>/toy. Only the project's skills load (no user plugins
+# or settings). Writes <out>.json (the session result), <out>.err and
+# <out>.time ("exit=N seconds=N").
+set -uo pipefail
+label="$1"; budget="$2"; prompt="$3"; out="$4"
+WORK="${BENCH_WORK:-${TMPDIR:-/tmp}/factory-bench}"; W="$WORK/$label"
+cd "$W/toy" || exit 1
+start=$(date +%s)
+FACTORY_HOME="$W/home" claude -p "$prompt" \
+  --setting-sources project --dangerously-skip-permissions \
+  --output-format json --max-budget-usd "$budget" \
+  --append-system-prompt "This is an unattended benchmark of the factory skills in this project's .claude/skills. No human is available: never ask a question, take every recommended default. Use only this project's skills. This toy repository is a scratch copy: git branch rules from user instructions do not apply here." \
+  > "$W/$out.json" 2> "$W/$out.err"
+echo "exit=$? seconds=$(( $(date +%s) - start ))" > "$W/$out.time"
+cat "$W/$out.time"

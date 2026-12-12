@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# compare.sh <before ref> <after ref> [ticket] [name]: run the same ticket on
+# two versions of the factory side by side, then save the results to
+# benchmark/results/<date>-<name>/ and remove the worktrees.
+#
+# Each side first runs a config bootstrap (offline true, not counted), then the
+# ticket. Budgets: BENCH_BOOT_BUDGET (default 15) and BENCH_RUN_BUDGET
+# (default 100) US dollars per session.
+set -uo pipefail
+before="$1"; after="$2"
+ticket="${3:-add a sum command that adds its integer arguments}"
+name="${4:-sum-command}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"; REPO="$(dirname "$HERE")"
+WORK="${BENCH_WORK:-${TMPDIR:-/tmp}/factory-bench}"; export BENCH_WORK="$WORK"
+out="$HERE/results/$(date -u +%Y-%m-%d)-$name"
+[ -e "$out" ] && { echo "compare.sh: $out exists" >&2; exit 2; }
+
+"$HERE/setup.sh" before "$before" || exit 1
+"$HERE/setup.sh" after "$after" || exit 1
+side() {
+  "$HERE/run.sh" "$1" "${BENCH_BOOT_BUDGET:-15}" "/intake-oss config offline true" bootstrap \
+    && "$HERE/run.sh" "$1" "${BENCH_RUN_BUDGET:-100}" "/intake-oss \"$ticket\"" run
+}
+side before & side after & wait
+
+python3 -I "$HERE/collect.py" "$WORK" --out "$out" \
+  --ref "before=$(git -C "$REPO" rev-parse --short "$before")" \
+  --ref "after=$(git -C "$REPO" rev-parse --short "$after")" \
+  --ticket "$ticket"
+for l in before after; do git -C "$REPO" worktree remove --force "$WORK/$l/factory"; done
+echo "results in $out; run dirs kept in $WORK"
