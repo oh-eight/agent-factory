@@ -5,8 +5,10 @@ Shapes and rules: adversarial-review/references/report-template.md and triage.md
 Every command takes --run <state dir of the ticket> and --round N.
 """
 import argparse
+import contextlib
 import datetime
 import hashlib
+import io
 import json
 import os
 import re
@@ -1102,7 +1104,22 @@ def main(argv=None):
     p.add_argument("--invalid", help="record INVALID with this lint line")
     cmd("loop-findings", cmd_loop_findings, "print every finding block with triage: loop")
     a = ap.parse_args(argv)
-    return a.fn(Run(a), a)
+    # An input that cannot be read is not a lint failure: exit 2 with nothing
+    # on stdout, so a caller never re-prompts a persona or records INVALID for
+    # it. Output is held back until the command has run.
+    held = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(held):
+            code = a.fn(Run(a), a)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+        where = getattr(e, "filename", None)
+        if where:
+            where = os.path.relpath(where, os.path.abspath(a.run))
+        print("report.py: cannot read %s: %s" % (where or "an input", getattr(e, "strerror", None) or e),
+              file=sys.stderr)
+        return 2
+    sys.stdout.write(held.getvalue())
+    return code
 
 
 if __name__ == "__main__":

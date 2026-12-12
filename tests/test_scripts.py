@@ -362,6 +362,91 @@ class RoundTest(Base):
         self.assertEqual(code, 1)
         self.assertIn("R4 no finding: C7", out)
 
+    # Cases ported from the fixtures of the bash lint-report.sh this lint replaced.
+
+    def lint_after(self, edit):
+        """Lint round 1 after `edit` rewrites the merged report."""
+        self.round_one()
+        path = os.path.join(self.v, "round-1.md")
+        write(path, edit(read(path)))
+        return self.report("lint", 1)
+
+    def test_lint_wants_exactly_one_verdict_line(self):
+        code, out, _ = self.lint_after(lambda t: t.replace("verdict: FINDINGS\n", ""))
+        self.assertEqual((code, out), (1, "R1 verdict\n"))
+        code, out, _ = self.lint_after(lambda t: t.replace("verdict: FINDINGS\n", "verdict: FINDINGS\nverdict: CLEAN\n"))
+        self.assertEqual((code, out), (1, "R1 verdict\n"))
+        code, out, _ = self.lint_after(lambda t: t.replace("verdict: FINDINGS", "verdict: DONE"))
+        self.assertEqual((code, out), (1, "R1 verdict\n"))
+
+    def test_lint_names_a_missing_and_an_unknown_claim(self):
+        def edit(t):
+            c6 = t.index("### C6 — PASS")
+            t = t[:c6] + t[t.index("## Findings"):]
+            return t.replace("## Findings", "### C9 — PASS\n- baseline: ran verify → as expected\n\n## Findings", 1)
+        code, out, _ = self.lint_after(edit)
+        self.assertEqual(code, 1)
+        self.assertIn("R2 missing C6", out)
+        self.assertIn("R2 unknown C9", out)
+
+    def test_lint_needs_one_attempt_on_a_ux_claim(self):
+        code, out, _ = self.lint_after(lambda t: t)
+        self.assertEqual((code, out), (0, ""), "C3 is ux: one attempt per persona is enough")
+        c3 = "### C3 — PASS\n- baseline: ran verify → as expected\n- attempts (fuzzer):\n  1. input 1 → fine → held\n"
+        code, out, _ = self.lint_after(lambda t: t.replace(
+            c3 + "- attempts (attacker):\n  1. input 1 → fine → held\n", c3))
+        self.assertEqual(code, 1)
+        self.assertIn("R3 C3 attacker 0", out)
+        self.assertNotIn("R3 C3 fuzzer", out)
+
+    def test_lint_wants_a_finding_with_a_repro_behind_every_fail(self):
+        code, out, _ = self.lint_after(lambda t: t.replace("### C2 — FAIL → F-1-1", "### C2 — FAIL"))
+        self.assertEqual(code, 1)
+        self.assertIn("R4 no finding: C2", out)
+        code, out, _ = self.lint_after(lambda t: t.replace("- repro: python3 calc.py a\n", ""))
+        self.assertEqual(code, 1)
+        self.assertIn("R4 no repro: C2 F-1-1", out)
+
+    def test_lint_leaves_the_verifiers_own_files_and_entry_points_alone(self):
+        own = "calc.py\n/tmp/payload.py\n$HOME/scratch/probe.py\n~/probe.go\n"
+        code, out, _ = self.lint_after(lambda t: t.replace("## Files opened\ncalc.py\n", "## Files opened\n" + own))
+        self.assertEqual((code, out), (0, ""), "absolute and home paths are the verifier's own; calc.py is an entry point")
+        code, out, _ = self.lint_after(lambda t: t.replace("## Files opened\ncalc.py\n", "## Files opened\nlib/util.py\n"))
+        self.assertEqual(code, 1)
+        self.assertIn("R5 lib/util.py", out)
+
+    def test_lint_counts_deferred_findings_in_the_coverage_line(self):
+        self.round_one()
+        self.json("triage", 1, "--offline")
+        path = os.path.join(self.v, "round-1.md")
+        text = read(path)
+        self.assertIn("- triage: deferred", text)
+        write(path, re.sub(r"deferred: \d+", "deferred: 0", text))
+        code, out, _ = self.report("lint", 1)
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r"R7 want \[claims: 5 .* deferred: [1-9]\d*\] have \[.*deferred: 0\]")
+
+    def test_a_spec_level_finding_that_loops_keeps_the_round_from_clean(self):
+        triage, done = self.passing_round_one(lambda t: t.replace(
+            "- category: spec-gap\n- severity: low", "- category: spec-gap\n- severity: high"))
+        self.assertEqual((triage["loop"], done["verdict"]), (["F-1-2"], "FINDINGS"))
+
+    def test_an_input_that_cannot_be_read_exits_2_with_nothing_on_stdout(self):
+        self.assertEqual(self.report("lint", 1)[:2], (2, ""), "no merged report yet")
+        _, _, err = self.report("lint", 1)
+        self.assertIn("verification/round-1.md", err)
+        self.round_one()
+        path = os.path.join(self.v, "round-1.md")
+        with open(path, "ab") as fh:
+            fh.write(b"\xff\xfe")
+        self.assertEqual(self.report("lint", 1)[:2], (2, ""), "not UTF-8")
+        write(path, "verdict: CLEAN\n")
+        write(os.path.join(self.v, "plan-round-1.json"), "{not json")
+        self.assertEqual(self.report("lint", 1)[:2], (2, ""), "broken plan")
+        os.remove(os.path.join(self.run_dir, "spec.md"))
+        self.assertEqual(self.report("lint", 1)[:2], (2, ""), "no spec")
+        self.assertEqual(self.report("lint", 1, "--no-such-option")[0], 2, "bad usage")
+
     def test_a_missing_persona_report_blocks_its_claims(self):
         write(os.path.join(self.v, "round-1-fuzzer.md"), FUZZER_1)
         out = self.json("merge", 1, "--personas", "fuzzer,stranger")

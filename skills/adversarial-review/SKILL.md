@@ -264,7 +264,10 @@ $RP lint
 
 Each verifier ran the same rules on its own file before it returned
 (`selfcheck`), so a line here is the exception. No output and exit 0 →
-continue. Otherwise one line per problem:
+continue. Exit 2 (or any exit but 0 and 1) means an input could not be
+read; stdout is empty and stderr names the file: stop the round and report
+stderr, never re-prompt a persona and never record INVALID for it. Exit 1
+prints one line per problem:
 
 | Line | Meaning |
 |---|---|

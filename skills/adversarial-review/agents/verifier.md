@@ -186,6 +186,9 @@ checks `git status` after you return and treats a dirty tree as INVALID.
    (a source file outside Entry points under `## Files opened`) cannot be
    undone: leave the line in the report and say so in your return. Never
    make a line go away by editing the report without doing the work.
+   Exit 2 with no output means the command could not read an input (its
+   stderr names the file): it says nothing about your report, so return
+   with that stderr line instead of rewriting anything.
 9. **Relint mode** (`relint` and `draft` present): do the missing work the
    rules name (extra attempts, a missing repro, a claim you skipped,
    a path you must justify), rewrite `output` whole, keep every verdict
