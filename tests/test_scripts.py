@@ -1371,5 +1371,99 @@ class CostsTest(Base):
         self.assertEqual(checkpoint("2026-01-01T01:50:00Z", "--inner", "4")[0], 1, "--inner still overrides")
 
 
+
+class LightTest(Base):
+    def status(self, **fields):
+        st = {"key": "TOY-1", "mode": "code", "stage": "prepare", "round": 1, "ticket": {"size": "S"}, "history": []}
+        st.update(fields)
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(st))
+
+    def decide(self, *args):
+        code, out, err = run_script("light.py", "decide", "--run", self.run_dir, *args)
+        self.assertEqual(code, 0, out + err)
+        return out.strip()
+
+    def recorded(self):
+        st = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        return st.get("light"), [h["event"] for h in st.get("history", [])]
+
+    def merged(self, n, verdict):
+        write(os.path.join(self.v, "round-%d.md" % n), "# Verification round %d\nverdict: %s\n" % (n, verdict))
+
+    def test_a_small_code_ticket_is_light_and_says_so_once(self):
+        self.status()
+        self.assertEqual(self.decide(), "light")
+        self.assertEqual(self.decide(), "light")
+        self.assertEqual(self.recorded(), (True, ["light on"]))
+
+    def test_anything_but_a_small_code_ticket_is_full(self):
+        self.status(ticket={"size": "M"})
+        self.assertEqual(self.decide(), "full: size M")
+        self.status(light=None, ticket={})
+        self.assertEqual(self.decide(), "full: size unknown")
+        self.status(mode="research")
+        self.assertEqual(self.decide(), "full: mode research")
+        self.status()
+        self.configure({"light": {"mode": "off"}})
+        self.assertEqual(self.decide(), "full: config light.mode=off")
+
+    def test_a_security_claim_turns_a_light_run_full_for_good(self):
+        self.status()
+        self.assertEqual(self.decide(), "light")
+        spec = os.path.join(self.run_dir, "spec.md")
+        write(spec, read(spec).replace("### C2: rejects words\n- type: negative", "### C2: rejects words\n- type: security"))
+        self.assertEqual(self.decide(), "full: security claim C2")
+        write(spec, SPEC)
+        self.assertEqual(self.decide(), "full", "a run that turned full stays full")
+        self.assertEqual(self.recorded(), (False, ["light on", "light off: security claim C2"]))
+
+    def test_a_removed_security_claim_does_not_count(self):
+        self.status()
+        spec = os.path.join(self.run_dir, "spec.md")
+        write(spec, read(spec).replace("### C4: dropped idea\n- type: functional", "### C4: dropped idea\n- type: security"))
+        self.assertEqual(self.decide(), "light")
+
+    def test_a_large_diff_turns_it_full(self):
+        self.status()
+        self.assertEqual(self.decide("--changed-lines", "150"), "light")
+        self.assertEqual(self.decide("--changed-lines", "151"), "full: diff 151 lines > 150")
+        self.status()
+        self.configure({"light": {"max_changed_lines": 400}})
+        self.assertEqual(self.decide("--changed-lines", "151"), "light")
+
+    def test_two_rounds_that_were_not_clean_turn_it_full(self):
+        self.status()
+        self.merged(1, "FINDINGS")
+        self.merged(2, "INVALID")
+        self.assertEqual(self.decide(), "light", "an INVALID round says nothing about the code")
+        self.merged(3, "BLOCKED")
+        self.assertEqual(self.decide(), "full: 2 rounds not clean")
+
+    def test_spending_past_the_light_limits_turns_it_full(self):
+        self.status(costs={"spawns": 25, "wall_minutes": 90})
+        self.assertEqual(self.decide(), "light")
+        self.status(costs={"spawns": 26})
+        self.assertEqual(self.decide(), "full: spawns 26 > 25")
+        self.status(costs={"wall_minutes": 90.5})
+        self.assertEqual(self.decide(), "full: wall 90.5 min > 90")
+
+    def test_an_unreadable_status_exits_2_with_nothing_on_stdout(self):
+        code, out, _ = run_script("light.py", "decide", "--run", self.run_dir)
+        self.assertEqual((code, out), (2, ""))
+        write(os.path.join(self.run_dir, "status.json"), "{")
+        code, out, _ = run_script("light.py", "decide", "--run", self.run_dir)
+        self.assertEqual((code, out), (2, ""))
+
+    def test_a_light_plan_sends_ux_claims_to_the_fuzzer_and_spawns_no_stranger(self):
+        self.configure({})
+        self.status(light=False)
+        full = self.json("plan", 1)["personas"]
+        self.assertEqual(full.get("stranger"), ["C3"])
+        self.status(light=True)
+        light = self.json("plan", 1)["personas"]
+        self.assertNotIn("stranger", light)
+        self.assertIn("C3", light["fuzzer"])
+        self.assertEqual(light.get("attacker"), ["C2"], "negative claims still get the attacker")
+
 if __name__ == "__main__":
     unittest.main()

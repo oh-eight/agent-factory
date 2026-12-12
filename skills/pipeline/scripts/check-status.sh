@@ -125,6 +125,8 @@ out="$(jq -R -s -r --arg end "$end" --arg utf8 "$utf8" --arg strict "$strict" '
       if type == "null" then empty
       elif type != "string" then want(k; "string or null"; false; type)
       else enum(k; ["fix", "spec", "verify"]) end
+    elif k == "light" then
+      want(k; "boolean or null"; type == "boolean" or type == "null"; type)
     elif k == "round" then
       want(k; "integer >= 1"; type == "number" and . == floor and . >= 1; num_or_type)
     elif k == "profile" or k == "harness" then str(k)
@@ -132,7 +134,7 @@ out="$(jq -R -s -r --arg end "$end" --arg utf8 "$utf8" --arg strict "$strict" '
     elif k == "children" or k == "gates" or k == "instructions" or k == "gaps" or k == "history" then arr(k)
     else obj(k) end;
   def required: ["key", "mode", "stage", "round"];
-  def order: ["key", "profile", "mode", "epic", "stage", "round", "lane", "harness", "repo",
+  def order: ["key", "profile", "mode", "epic", "stage", "round", "lane", "light", "harness", "repo",
     "branch", "ticket", "children", "pr", "nurse", "review", "sanity", "sentinel",
     "gates", "pending_gate", "overrides", "budget", "instructions", "gaps", "lock", "costs",
     "history"];
