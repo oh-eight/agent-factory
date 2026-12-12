@@ -70,15 +70,27 @@ for s in install.sh tests/*.sh skills/*/scripts/*.sh; do
   bash -n "$s" 2>/dev/null || bad "$s: does not parse"
 done
 
-# 7. Every skill script passes its fixture cases. Relay each FAIL line of
-#    tests/scripts.sh; its "scripts ok" is not printed.
+# 7. Every skill shell script passes its fixture cases. Relay each FAIL
+#    line of tests/scripts.sh; its "scripts ok" is not printed.
 if ! scripts_out="$(bash tests/scripts.sh)"; then
-  scripts_fails="$(printf '%s\n' "$scripts_out" | sed -n 's/^FAIL: //p')"
+  scripts_fails="$(printf '%s
+' "$scripts_out" | sed -n 's/^FAIL: //p')"
   if [ -n "$scripts_fails" ]; then
     report_lines "tests/scripts.sh" "$scripts_fails"
   else
     bad "tests/scripts.sh: failed without a FAIL line"
   fi
+fi
+
+# 8. Engine Python scripts compile and their tests pass.
+for s in skills/*/scripts/*.py tests/*.py; do
+  [ -f "$s" ] || continue
+  python3 -B -c 'import sys; compile(open(sys.argv[1], encoding="utf-8").read(), sys.argv[1], "exec")' "$s" 2>/dev/null \
+    || bad "$s: does not compile"
+done
+if [ -f tests/test_scripts.py ]; then
+  test_out="$(python3 -B tests/test_scripts.py 2>&1)" || bad "tests/test_scripts.py: $(printf '%s
+' "$test_out" | tail -1)"
 fi
 
 if [ "$fail" -eq 0 ]; then

@@ -110,6 +110,10 @@ Rules for picking:
   output is localised
 - broke: off-by-one-day, parse failures on separators, casing bugs, sort
   order changes, a date that does not round-trip
+- skip: when the diff touches no executable file (the change-set claim
+  shows only documents changed), run the gate once as written. Locale and
+  time zone variants of the gate then test the base branch, not the
+  change; skip them and say so in Environment.
 
 ### Filesystem and paths
 - applies: functional, negative; CLI, batch
@@ -276,6 +280,15 @@ later rounds try them first. Each entry, newest last:
 - YYYY-MM-DD | <persona> | claim type <type>, interface <kind> | <move in
   one line>: <what it found>
 ```
+
+- 2026-10-27 | attacker, stranger | claim type security, interface design
+  document | model the document's merge rule in a small script written only
+  from the design text and feed it reordered, repeated and relabelled
+  inputs: found secret values moving between flags
+- 2026-10-27 | fuzzer | claim type negative, interface env file | compare
+  the design's parse rule with the real parser (`systemd-run --user` over a
+  crafted EnvironmentFile): found whitespace, quoting, PATH and override
+  cases the rule missed
 
 Leave this list in place when regenerating the catalogue; it is the only
 part the learner writes.

@@ -1178,3 +1178,63 @@ patch:
    "mode": "code",
    "epic": null,
    "stage": "prepare",
+
+=== lane-null
+args: status.json
+exit: 0
+stdout:
+
+patch:
+--- status.json
++++ status.json
+@@ -5,4 +5,5 @@
+   "stage": "prepare",
+   "round": 1,
++  "lane": null,
+   "harness": "claude-code",
+   "repo": {"path": "$HOME/work/repo", "remote": "owner/repo", "base": "main", "base_sha": null},
+
+=== lane-fix
+args: status.json
+exit: 0
+stdout:
+
+patch:
+--- status.json
++++ status.json
+@@ -5,4 +5,5 @@
+   "stage": "prepare",
+   "round": 1,
++  "lane": "fix",
+   "harness": "claude-code",
+   "repo": {"path": "$HOME/work/repo", "remote": "owner/repo", "base": "main", "base_sha": null},
+
+=== lane-unknown
+args: status.json
+exit: 1
+stdout:
+lane: unknown value "rebuild"
+patch:
+--- status.json
++++ status.json
+@@ -5,4 +5,5 @@
+   "stage": "prepare",
+   "round": 1,
++  "lane": "rebuild",
+   "harness": "claude-code",
+   "repo": {"path": "$HOME/work/repo", "remote": "owner/repo", "base": "main", "base_sha": null},
+
+=== lane-number
+args: status.json
+exit: 1
+stdout:
+lane: want string or null, got number
+patch:
+--- status.json
++++ status.json
+@@ -5,4 +5,5 @@
+   "stage": "prepare",
+   "round": 1,
++  "lane": 2,
+   "harness": "claude-code",
+   "repo": {"path": "$HOME/work/repo", "remote": "owner/repo", "base": "main", "base_sha": null},

@@ -22,7 +22,7 @@ Rules for skill authors:
 | `sources` | `fetch(url) → markdown` dispatched by host | yes | `WebFetch` for any URL; unreadable sources are listed as gaps in `intake.md` |
 | `chat` | `dm(text)`, `reply(thread, text)`, `read(channel, since)`, `whoami()` | no | Terminal output only; `chat-intake` disabled |
 | `code` | `search(query, repo?)`, `references(symbol)`, `definition(symbol)` | no | Local `rg` in the checkout; cross-repo questions become gaps |
-| `pr` | `create(base, head, title, body, draft)`, `view(n)`, `diff(n)`, `files(n)`, `checks(n)`, `comments(n, since)`, `reviews(n, since)`, `reply(thread, text)`, `comment(n, text)`, `edit(n, title?, body?)`, `merge(n, strategy)`, `connect(n)`, `search(query)` | yes | None; the run stops before stage `pr` |
+| `pr` | `create(base, head, title, body, draft)`, `view(n)`, `diff(n)`, `files(n)`, `checks(n)`, `comments(n, since)`, `reviews(n, since)`, `reply(thread, text)`, `comment(n, text)`, `edit(n, title?, body?)`, `ready(n)`, `merge(n, strategy)`, `connect(n)`, `search(query)` | yes | None; the run stops before stage `pr` |
 | `ci` | `status(pr)`, `failed_jobs(pr)`, `logs(job)`, `retry(job)`, `root_cause(build)` | no | `build-nurse` records "no CI" once and marks itself done; `pr.checks` is still read when it exists |
 | `obs` | `metrics_range(query, from, to, step)`, `logs_count(query, from, to)`, `alerts_firing(service)`, `explore_link(query)` | no | `deploy-sentinel` skipped and reported; `measure` mode comments what it would measure and gates |
 | `deploy` | `live_status(pr) → {live, at, version}` | no | Sentinel window starts at merge time |
@@ -51,6 +51,10 @@ Rules for skill authors:
   `in_review`, `done`; the profile maps them to vendor transition names.
   Unknown mapping → comment instead of transition, and a gap.
 - `pr.checks(n)` returns `[{name, state: pending|success|failure, url, job}]`.
+  A finished check that neither passed nor failed (neutral, skipped) maps
+  to `success`.
+- `pr.view(n)` includes `draft`. `pr.ready(n)` takes a draft PR out of
+  draft; review bots usually start their checks at that moment.
 - `ci.root_cause(build)` returns structured failures when the profile has a
   structured tool, else the tail of the failing log.
 - `dispatch.spawn` must give the spawned run its own working copy of the

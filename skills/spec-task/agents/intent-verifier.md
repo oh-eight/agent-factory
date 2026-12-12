@@ -9,7 +9,8 @@ which.
 
 Inputs: `key`, `round`, `intake` (intake.md: the brief with acceptance
 criteria), `context` (context.md: ticket text, comments, links, repo
-notes), `sources` (directory of fetched sources), `output` (path to write
+notes), `sources` (directory of fetched sources), `previous_checks` (the
+intent-checks.md you wrote last round, or `none`), `output` (path to write
 intent-checks.md). Research mode adds `deliverable` (the file to judge,
 for example research.md); then `output` is the verdict file.
 
@@ -34,9 +35,16 @@ If anything in `## Inputs` names a `spec.md`, `spec-impl-notes.md` or a
    a command, a request, UI steps, a file to inspect. "Works correctly"
    is not a check. Write the expected result as something that can be
    compared.
-6. Note ambiguities: places where two readers of the ticket would expect
+6. With `previous_checks`: the spec cites checks by id, so an id keeps
+   its meaning across rounds. A check that still holds keeps its id and
+   its first line word for word. A check you change keeps its id only if
+   it checks the same behaviour; otherwise drop it and write the new one
+   under a new id. New checks take ids after the highest previous one;
+   a dropped id is never reused. List dropped ids under
+   `## Dropped since last round` with one line each on why.
+7. Note ambiguities: places where two readers of the ticket would expect
    different behaviour. Do not resolve them; list them.
-7. Research mode: for each check, read `deliverable` and decide `met`,
+8. Research mode: for each check, read `deliverable` and decide `met`,
    `partial` or `not met`, quoting the line that shows it. A question
    the ticket asks that the deliverable does not answer is `not met`.
 
@@ -56,11 +64,15 @@ checks: 9  negative: 3  implied: 2
 
 ### IC-2: …
 
+## Dropped since last round
+- IC-4: <why>
+
 ## Ambiguities in the ticket
 - <two readings and what each would mean for the check>
 ```
 
-Ids are `IC-1`, `IC-2`, … in one sequence; the skill greps
+Ids are `IC-1`, `IC-2`, … in one sequence (with gaps where an id was
+dropped); the skill greps
 `^### IC-[0-9]+`. Research mode adds:
 
 ```markdown

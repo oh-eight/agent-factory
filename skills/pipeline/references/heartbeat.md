@@ -25,7 +25,16 @@ Record `loop: started` and never start a second one; check
    `done | escalated | stopped`, using the profile stamped on that run:
    - `nurse` → run `build-nurse` and `review-nurse` passes if their
      interval elapsed; run `pr-sanity-check` once if `sanity.verdict` is
-     null.
+     null. Then, if `status.json` re-read after those passes still says
+     `stage: nurse` (a finding sends the run back to `prepare` and ends
+     this bullet), apply the `nurse` exits from `SKILL.md`: a green draft (`nurse.done`, `sanity.verdict == MATCH`,
+     `review.open_items == 0`, `pr.draft`) gets `pr.ready(n)`,
+     `pr.draft = false`, `pr.ready_at` and `nurse.done = false`, and stays
+     in `nurse`. A run moves from `nurse` to `merge` only when the PR is
+     out of draft and `nurse/log.md` has a `green` line for the current
+     head written by a build-nurse pass after `pr.ready_at`; review bots
+     start on ready-for-review, so a green from the draft phase does not
+     count. Otherwise wait for the next pass.
    - `sentinel` → run a `deploy-sentinel` pass.
    - `learn` → run `learner`.
    - `gated` or `escalated` with a new instruction since the gate → resume

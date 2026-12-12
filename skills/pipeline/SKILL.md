@@ -47,9 +47,11 @@ pipeline dashboard    render and print the dashboard (references/dashboard.md)
 
 ```
 prepare ─► spec ─► verify ─┬─ CLEAN ─► pr ─► nurse ─► merge ─► sentinel ─► learn ─► done
-    ▲                        └─ FINDINGS / BLOCKED / INVALID ─► valve ─┬─ ok ─► round+1 ─► prepare
+    ▲        ▲               └─ FINDINGS / BLOCKED / INVALID ─► valve ─┬─ ok ─► round+1 ─┬─ lane fix ─► spec
+    │        └── lane fix: code bugs only, the spec stands             │                 ├─ lane verify ─► verify
+    │                                                                  │                 └─ lane spec ─► prepare
     │                                                                  └─ tripped ─► escalated
-    └── ci-findings / review-findings / sanity "fix code"
+    └── lane spec / ci-findings / review-findings / sanity "fix code"
 ```
 
 ### `prepare`
@@ -60,6 +62,13 @@ itself. On return expect `stage: verify`. If `train.json` appeared, run
 each child as its own `pipeline <child>` in order, each with `repo.base`
 set to the previous child's branch; this run waits and reports.
 
+### `spec`
+
+Reached directly only on the fix lane (below) or on resume. Invoke
+`spec-task KEY`. On return expect `stage: verify`. `stage: prepare` with
+`lane: spec` means the builder disputed a finding: continue at `prepare`
+with the same round.
+
 ### `verify`
 
 Rebase prelude in the repo: `git fetch origin && git rebase origin/<base>`.
@@ -68,10 +77,17 @@ conflict list as a fix pass (counts toward `max_inner_passes`); run the
 quick test command from cartography once; record `repo.base_sha`.
 
 Invoke `adversarial-review KEY`. Read the merged verdict from
-`verification/round-<round>.md`.
+`verification/round-<round>.md` and `lane` from `status.json`.
 
 - CLEAN → `stage: pr`.
 - FINDINGS, BLOCKED or INVALID → Valve below.
+
+Rounds after the first are delta rounds when an earlier round was valid
+and only INVALID rounds came after it (`adversarial-review` step 2): only
+failed and changed claims are attacked, every finding sent back is rerun,
+and the rest are carried on their scripted checks. Deferred
+findings and notes never loop; they are in
+`verification/deferred-findings.md`.
 
 ### Valve
 
@@ -81,7 +97,19 @@ conditions, budgets and their order documented in
 `references/governor.md` ("Valve") from the run's files and prints one
 line. Act on its exit code; never judge the conditions yourself.
 
-- 0, `ok` → `round += 1`, `stage: prepare`, hygiene comment, continue.
+- 0, `ok` → `round += 1`, hygiene comment, then by `lane`:
+  - `fix` (every finding that loops is an in-bound code bug on a claim) →
+    `stage: spec`. `spec-task` hands the findings straight to the builder;
+    the spec, the intent check, the critique and the mutation audit are
+    not repeated, and the next verification is a delta round on the claims
+    that failed.
+  - `verify` (the round was INVALID: the round went wrong, not the code
+    or the spec) → copy `spec.md` to `history/spec-round-<new round>.md`
+    in the run directory, set `lane: null`, keep `stage: verify` and run
+    this stage again. Nothing is prepared, specified or built again; the
+    new round builds on the last valid one and attacks again whatever the
+    invalid round had found.
+  - `spec` or missing → `stage: prepare`, as for any other finding.
 - 3, `tripped: <reason>` → write `escalation.md` (why, quoting the
   `tripped:` line; the open findings with repro; what each round tried;
   the one question that unblocks), `stage: escalated`, hygiene comment,
@@ -117,7 +145,8 @@ pointers: `intake.md` → Problem; latest `build/round-N/summary.md` →
 Solution; `qa.md`, `mutation.md`, `burn-in.md` and the merged report's
 `## Coverage` → Testing; the ticket key → Context; `train.json` → Stack.
 State in the request that the front door is the user's instruction to
-open a PR. `pr.create` as draft unless `config.pr_ready`; `pr.connect` with
+open a PR. `pr.create` as draft unless `config.pr_ready` (then set
+`pr.draft = false` and `pr.ready_at`); `pr.connect` with
 `status.json.overrides.connect` when set, else the profile's `connect:`,
 skipping `none`. Write `pr.md`. `tracker.transition(in_review)`,
 hygiene comment. `stage: nurse`. Make sure the heartbeat is running
@@ -128,14 +157,23 @@ hygiene comment. `stage: nurse`. Make sure the heartbeat is running
 Owned by the heartbeat: `build-nurse` and `review-nurse` passes on their
 intervals, `pr-sanity-check` once. Findings they write
 (`nurse/ci-findings.md`, `nurse/review-findings.md`, a sanity "fix code")
-set `stage: prepare` and `round += 1`; the valve applies. A sanity "fix
+set `stage: prepare` and `round += 1` (`prepare` resets `lane`); the
+valve applies. A sanity "fix
 description" sets `stage: pr` with an instruction; the `pr` stage then
 runs its body step in update mode (`pr.edit`, since `pr.number` is set),
 clears `sanity.verdict` so the heartbeat re-checks, and returns to
 `nurse`.
 
-When `nurse.done`, `sanity.verdict == MATCH`, `review.open_items == 0` and
-`pr.view` shows the approvals the repository requires → `stage: merge`.
+When `nurse.done`, `sanity.verdict == MATCH` and `review.open_items == 0`
+while `pr.draft` is true → `pr.ready(n)`, set `pr.draft = false`,
+`pr.ready_at` (from `date -u`) and `nurse.done = false`, log `ready`, and
+stay in `nurse`; the next passes nurse the checks and reviews that
+ready-for-review starts.
+
+When `nurse.done`, `sanity.verdict == MATCH`, `review.open_items == 0`,
+`pr.draft` is false and `pr.view` shows the approvals the repository
+requires → `stage: merge`, subject to the gate in
+`references/heartbeat.md`.
 
 ### `merge`
 
@@ -170,12 +208,15 @@ file parses as a JSON object, set only `stage: escalated` and release
 untouched; never advance to the next stage.
 
 After every stage change: one tracker comment per `references/hygiene.md`,
-one `run.log` line, and a `governor.md` checkpoint after every round.
+one `run.log` line, and a `governor.md` checkpoint after every round
+(`python3 scripts/costs.py checkpoint`; `scripts/costs.py summary` shows
+where the time went).
 
 ## Final report (printed, under one screen)
 
-Key, mode, rounds, claims and attempts from the last merged report,
-findings deferred to follow-ups, PR url and merge sha, sentinel verdict,
+Key, mode, rounds (with scope and lane of each), claims and attempts from
+the last merged report, findings deferred to follow-ups, notes left in
+`verification/deferred-findings.md`, PR url and merge sha, sentinel verdict,
 lessons written, last checkpoint, and the path of the state directory.
 
 ## `pipeline tick` and `pipeline dashboard`

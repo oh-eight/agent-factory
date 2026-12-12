@@ -56,6 +56,14 @@ of blocking findings to address; address only those).
    (the `repro:` line), fix only that, re-run the test or repro, commit
    `<key>: fix <finding id> <what>`. Findings you believe are wrong go
    under `## Disputed` with the evidence; do not silently skip them.
+   A `## Premise checks` section in `findings` lists claims that were
+   sent back two rounds running: the last fix rested on something that
+   is not true. For each, before changing code, find that fix
+   (`git log --grep '<the earlier finding id>'`), name what it assumed,
+   run one command that tests the assumption, and record all three under
+   `## Premise`. Fix from what the command showed, not from the earlier
+   patch. When the false assumption is the spec's, the finding goes
+   under `## Disputed`.
 
 ## Output (`builder.md`)
 
@@ -88,6 +96,8 @@ suite: <command> → before <pass/fail> · after <pass/fail>
 
 ## Fixes            # fix mode
 | finding | commit | evidence |
+## Premise          # fix mode, when findings has "Premise checks"
+| claim | the last fix assumed | command | output |
 ## Disputed         # fix mode, optional
 ```
 

@@ -30,6 +30,15 @@ receive an `## Inputs` block after this text. If any input is missing, stop
 and say which." Every role returns under 30 lines; detail goes to the
 output file named in its inputs.
 
+A run that can spawn the verifier personas can spawn spec-task's roles.
+Never replace a spec-task round with an inline edit of the deliverable,
+including delta rounds on docs-only tickets. Before setting
+`stage: verify`, check that `build/round-N/` holds `intent-gaps.md`,
+`spec-critique.md`, `builder.md` and `summary.md` (round 1 also
+`intent-checks.md`). A missing file means the round is not built: run the
+missing role, or write the file with `skipped: <reason>` and append the
+reason to run.log.
+
 ## Isolation in sequential mode
 
 When roles run in the same session, the verifier's isolation is weaker: the

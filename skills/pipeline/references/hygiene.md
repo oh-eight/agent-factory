@@ -13,12 +13,18 @@ narration:
 |---|---|
 | → `prepare` (round 1) | Branch name, repository, link to the brief's sources if they were not already on the ticket |
 | → `verify` | Round N: X claims built, tests added, link to the PR branch |
-| verify FINDINGS | Round N: Y findings (Z deferred to follow-ups KEY-…), back to prepare |
+| verify FINDINGS | Round N: Y findings to fix (Z deferred to follow-ups KEY-…), back to the builder (lane `fix`) or to prepare (lane `spec`) |
 | → `pr` | PR link, draft or ready |
 | → `gated` | What is waiting and for whom |
 | → `escalated` | One paragraph from `escalation.md`: the reason and the one question |
 | → `merge` | Merged sha |
 | → `done` | Sentinel verdict and the learner's lesson count |
+
+A comment that fails is not dropped. Retry it once through the profile's
+fallback tool for that op when the profile names one. If it still fails,
+append it to `status.json.pending_comments` with its text, and post every
+pending comment before the run's next comment. The `done` comment lists
+any that never posted.
 
 Non-code modes comment their deliverable (`research.md`, `measurement.md`,
 `recommendation.md`) in full, since the comment is the deliverable.

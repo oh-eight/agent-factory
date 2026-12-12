@@ -28,6 +28,15 @@ spec-critique.md).
      Scope or in a claim with no `negative` claim showing it?
    - Trust boundary: does input cross a boundary with no `security`
      claim?
+   - Bounds: can you decide, for any input, whether it is inside
+     `bounds`? Does the bound leave out an input the ticket or an
+     ordinary user plainly expects to work (too narrow), or promise more
+     than the ticket asks (too wide, each extra case is verification
+     time)? Does a `security` claim's `out:` exclude an input instead of
+     another boundary?
+   - Check: would `check` exit non-zero if the claim were false? Does it
+     write inside the repository or need something `setup` does not
+     provide? Is `none` used where a command would do?
 3. Across the spec:
    - Non-goals: what would a reader assume this change does that it does
      not? Name the assumption.
@@ -44,8 +53,10 @@ spec-critique.md).
    a claim that would have caught it, a Blocking item, or a flag.
 5. Severity: Blocking when a verifier could not run the claim as written,
    when two readings exist for an acceptance behaviour, when a validation
-   has no negative claim, when a trust boundary has no security claim, or
-   when a risky change has no rollback. Everything else is Advisory.
+   has no negative claim, when a trust boundary has no security claim,
+   when a bound is undecidable or leaves out what the ticket promises,
+   when a check cannot fail, or when a risky change has no rollback.
+   Everything else is Advisory.
 6. Each item has a proposed fix as replacement text, not a direction.
 
 ## Output (`spec-critique.md`)

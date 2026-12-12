@@ -36,7 +36,8 @@ matching one of the colon-separated substrings in `FACTORY_FOREIGN_MARKERS`)
 is skipped with a message. A real directory that collides with a skill name
 is moved to `<name>.pre-factory`.
 
-Requirements: `git`, `rg`, `jq`, and whatever your tools are (the engine finds
+Requirements: `git`, `rg`, `jq`, `python3` (3.8 or newer; `install.sh`
+checks it and links nothing without it), and whatever your tools are (the engine finds
 them). A GitHub or GitLab CLI that is logged in gets you PRs and CI; without
 one the run stops before the PR stage and says so.
 
@@ -98,8 +99,8 @@ splitting), `spec-task` (a verifier-safe spec written, checked by an
 independent intent verifier and a critic, then built, tested, security- and
 UX-reviewed, mutation-audited and burned in), `adversarial-review` (three
 personas attack the running system from the spec alone: a fuzzer, an
-attacker and a stranger), back to `prepare` while they find anything, then
-`pr`, the nurses (`build-nurse` for CI, `review-nurse` for comments,
+attacker and a stranger), back to the builder while they find code bugs
+or to `prepare` when the spec has to change, then `pr`, the nurses (`build-nurse` for CI, `review-nurse` for comments,
 `pr-sanity-check` once), `merge` behind a gate, `deploy-sentinel` for a
 watch window, and `learner`, which writes a lesson and tunes the config.
 Epics go through `epic-intake`, which plans or enriches children and hands
@@ -114,9 +115,30 @@ input ─► classify ─► ticket(s) ─► prepare ─► spec-task ─► ad
                      learner ◄─ deploy-sentinel ◄─ merge ◄─ nurses ◄─ PR ◄──────┘
 ```
 
-The loop stops on its own only when the verifiers pass everything. A valve
-escalates instead after five rounds, a repeated finding, or a blown budget;
-the dashboard shows the one question that unblocks it.
+The loop stops on its own when no finding blocks: a bug a user would hit
+inside a claim's stated bounds, a security problem, or a claim nobody
+could check. Smaller findings and breaks outside the bounds become
+follow-up tickets or notes instead of another round
+(`skills/adversarial-review/references/triage.md`). After the first round
+only the claims that failed or changed are attacked again and every
+finding that was sent back is rerun; the rest are carried on the scripted
+`check:` each claim carries. A valve escalates
+instead after five rounds, a repeated finding, or a blown budget; the
+dashboard shows the one question that unblocks it.
+
+The mechanical parts of the loop are scripts in `skills/pipeline/scripts/`
+(Python 3 with the standard library only, or bash and `jq`), so they cost no model time and give the
+same answer every run:
+
+| Script | Does |
+|---|---|
+| `spec.py` | spec lint, intent-check diff, claim statuses |
+| `baseline.py` | runs every claim's `check:` at a head |
+| `report.py` | plans a round (full or delta), merges persona reports, lints, triages, writes the verdict, the ledger and the lane |
+| `mutate.py` | mechanical mutants on the lines a change added, in scratch worktrees |
+| `costs.py` | `costs.json` rows, the round checkpoint, time by stage and role |
+| `valve.sh` | whether a round that did not come back CLEAN escalates: rounds, repeats, decisions, budgets |
+| `check-status.sh` | `status.json` fields, types and enums, after every stage write |
 
 ## State and config
 
@@ -194,18 +216,19 @@ zola --root site build    # writes site/public/ (ignored by git)
 ## Lints and the toy repo
 
 ```bash
-tests/lint.sh          # name/dir match, SKILL.md length, home paths, secrets, vendor words, role headers, parse, scripts
+tests/lint.sh          # name/dir match, SKILL.md length, home paths, secrets, vendor words, role headers, parse, scripts and their tests
 tests/scripts.sh       # runs every skills/*/scripts/*.sh against its fixture cases
+python3 tests/test_scripts.py   # the Python script tests on their own
 tests/toy-repo.sh      # creates $HOME/tmp/pipeline-toy (a sum CLI with two tests); --reset to recreate
 ```
 
-Executable checks live in `skills/<name>/scripts/*.sh`, one script per
+Shell checks live in `skills/<name>/scripts/*.sh`, one script per
 name across all skills. Their fixtures live in
 `tests/fixtures/<script name without .sh>/`: the base data files plus one
 `cases` file. Each case names its args, expected exit code and expected
 stdout, and may carry a unified diff that `tests/scripts.sh` applies to a
 fresh copy of the base files before running the script there. The header of
-`tests/fixtures/lint-report/cases` documents the format. Add a case, not a
+`tests/fixtures/valve/cases` documents the format. Add a case, not a
 directory or a copy of the base files. A script without cases fails
 `tests/scripts.sh`, which `tests/lint.sh` runs too. A script must be
 executable: run `chmod +x` on it before `git add`.

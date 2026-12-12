@@ -45,7 +45,9 @@ initialise this run: stop and say so. `N = status.round`. Read
 `instructions[]` and note any that name a repository path, a branch, an
 answer to an escalation, or a size override; apply them in the steps below
 and append `applied: <text>` to `history[]`. Append
-`<iso> prepare start round=N` to `run.log`.
+`<iso> prepare start round=N` to `run.log`. Set `status.lane` to `spec`:
+a round that comes through here re-opens the spec, whatever the last
+verification suggested.
 
 Every write to `status.json`, `context.md` and `train.json` goes to a
 `.tmp` file first, then `mv`.
@@ -171,7 +173,10 @@ Round N > 1: do not rewrite the file. Read, in this order, whichever exist:
 - `instructions[]` entries added since the last round (answers to an
   escalation count as findings of category `spec-gap`).
 
-Classify every finding and route it:
+From the merged report take only the findings with `- triage: loop` and
+the UNVERIFIABLE claims. Deferred findings have a follow-up ticket and
+notes (`- triage: note`) are not routed; the spec-writer reads the notes
+itself. Classify every finding and route it:
 
 | Category | Meaning | Route | What prepare does now |
 |---|---|---|---|
@@ -182,6 +187,13 @@ Classify every finding and route it:
 A fingerprint that already appears in `verification/ledger.json` with
 `status: open` for round N-1 is marked `repeat` in the table; the valve in
 `pipeline` decides what that means, prepare only records it.
+
+A claim that rounds N-2 and N-1 both sent back (`repeat_claims` in the
+output of `report.py finish`, the `## Premise checks` section of
+`report.py loop-findings --round N-1`) gets one more line under the
+delta: `premise: C<n> — <what the last change assumed>; test: <one
+command that shows whether it holds>`. The spec-writer and the builder
+start from that line instead of from the last patch.
 
 Append a `## Round N delta` section in the shape given in the template:
 the classification table, then one short paragraph per `spec-gap` with

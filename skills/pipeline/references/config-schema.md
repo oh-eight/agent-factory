@@ -16,15 +16,25 @@ every change on the dashboard.
 | `auto_merge` | false | | merge without the `merge` gate (ignored unless `gates` lacks `merge`) |
 | `pr_ready` | false | | open PRs ready for review instead of draft |
 | `parallel` | 2 | | dispatcher slots |
-| `personas` | `["fuzzer","attacker","stranger"]` | | verifier personas per round |
-| `mutation` | true | | run the mutation auditor |
+| `personas` | `["fuzzer","attacker","stranger"]` | | verifier personas a full round may spawn; `verify.partition` decides which claims each one gets |
+| `verify.delta` | true | | after a valid round, attack only failed and changed claims and carry the rest on their scripted checks; `false` makes every round full |
+| `verify.partition` | true | | in a full round give each claim to the personas that fit its type: `security` and `negative` → attacker and fuzzer; `functional`, `perf`, `compat` → fuzzer; `ux` → stranger. An object replaces rows (`{"functional": ["fuzzer","attacker"]}`); `false` sends every claim to every persona |
+| `verify.min_attempts` | 3 | | fewest attempts per persona on a PASS, for claim types `verify.attempts` does not name (`security`, `negative`) |
+| `verify.max_attempts` | 6 | | most attempts per persona on one claim, for the same types |
+| `verify.attempts` | `{"functional":[2,4],"perf":[2,4],"compat":[2,4],"ux":[1,2]}` | | `[fewest, most]` attempts per persona by claim type; an entry replaces the range for that type |
+| `verify.check_timeout` | 120 | | seconds one claim's `check:` command may run |
+| `verify.scripted` | true | | a claim marked `cover: exhaustive` whose check passes at the head and failed at the base commit is verified by that check, with no persona; `false` sends every claim to the personas |
+| `mutation` | true | | run mutants against QA's tests (scripted first, the auditor on survivors) |
 | `burn_in_runs` | 5 | yes | times each new test is run for flakiness |
 | `budget.max_rounds` | 5 | | see `governor.md` |
 | `budget.max_inner_passes` | 3 | | |
 | `budget.max_agent_spawns` | 60 | | |
 | `budget.max_wall_minutes` | 240 | | |
+| `budget.max_round_minutes` | 60 | yes | a target per round; the checkpoint reports a round over it, the valve ignores it |
+| `verify.shard_claims` | 12 | yes | a persona the plan gives more claims than this is split into parallel shards (`fuzzer`, `fuzzer-2`, …) of at most this many |
+| `verify.max_shards` | 3 | | most shards per persona; past it the shards grow instead |
 | `models` | `{}` | | role → model overrides |
-| `triage.defer_below` | `"medium"` | | findings strictly below this severity become follow-up tickets (`security` never) |
+| `triage.defer_below` | `"medium"` | | in-bound findings strictly below this severity become follow-up tickets (`security` never); the full blocking rule is in `adversarial-review/references/triage.md` |
 | `heartbeat` | `{nurse:15, sentinel:15, factory:30, chat:30}` | | minutes between passes |
 | `chat_channels` | `[]` | | channels `chat-intake` watches |
 | `learner.apply_config` | true | | let the learner change learnable keys |

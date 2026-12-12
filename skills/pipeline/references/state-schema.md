@@ -24,7 +24,7 @@ $FACTORY_HOME/
   <KEY>/                      # one directory per run; KEY is the tracker key
     status.json
     run.log                   # append-only, one line per event: <iso> <stage> <event>
-    costs.json                # [{stage, role, model, started, ended}]
+    costs.json                # [{stage, role, model, isolation, started, ended}], written by scripts/costs.py
     intake.md                 # the brief as understood, with acceptance criteria
     refine.md                 # ticket-refiner transcript and rewrite, when it ran
     refine/gaps.md            # gap-analyst output; refine/transcript.md during the interview
@@ -33,13 +33,20 @@ $FACTORY_HOME/
     train.json                # decomposer output when the ticket was split
     spec.md                   # verifier-safe spec (spec-format.md)
     spec-impl-notes.md        # builder-only implementation notes
-    history/spec-round-N.md   # spec snapshot per round
+    history/spec-round-N.md   # spec as built in round N; the next round's delta plan diffs against it
+    intent/checks-round-N.md  # copy of round N's intent checks, the next intent-verifier's previous_checks (it may not open build/)
     build/round-N/
       intent-checks.md  intent-gaps.md  spec-critique.md
       builder.md  qa.md  security.md  ux.md  mutation.md  burn-in.md
+      checks.json  mutants/mutate.json  fix-pass-K.md  fix-lane/
       summary.md  deferred.md  shots/
     verification/
-      round-N-<persona>.md  round-N.md  ledger.json  deferred-findings.md
+      round-N-<persona>.md  round-N.md  ledger.json    # <persona> may be a shard: fuzzer-2, retest-2
+      deferred-findings.md    # deferred findings (with their tickets) and notes, by round
+      baseline-round-N.json   # scripts/baseline.py: the setup command and every claim's check at the verified head
+      plan-round-N.json       # scripts/report.py plan: scope, head, targets, carried and scripted claims, findings to recheck, personas and their claims, attempt ranges, preflight when setup failed
+      red.json                # scripts/baseline.py --red-at: each claim's check as run at the base commit; "red": true means it was seen failing
+      clusters-round-N.json   # fingerprints judged to be the same break (optional)
       scratch-round-N-<persona>/
     escalation.md
     pr.md                     # number, url, draft, body as published
@@ -59,12 +66,13 @@ $FACTORY_HOME/
   "epic": null,
   "stage": "prepare",
   "round": 1,
+  "lane": null,
   "harness": "claude-code",
   "repo": {"path": "$HOME/work/repo", "remote": "owner/repo", "base": "main", "base_sha": null},
   "branch": {"name": "prefix-abc-123-slug", "pushed_sha": null},
   "ticket": {"url": "https://…", "summary": "…", "size": "M"},
   "children": [],
-  "pr": {"number": null, "url": null, "draft": true, "merged_sha": null},
+  "pr": {"number": null, "url": null, "draft": true, "ready_at": null, "merged_sha": null},
   "nurse": {"done": false, "passes": 0, "last_head": null, "retries": {}, "blocked": null},
   "review": {"last_seen": null, "open_items": 0},
   "sanity": {"verdict": null, "head": null, "body_hash": null, "checked_at": null},
@@ -96,6 +104,12 @@ line per problem and exit 1, and never repairs the file):
   checked only for being objects.
 - `stage` ∈ `intake | prepare | spec | verify | pr | nurse | gated | merge |
   sentinel | incident | learn | done | escalated | stopped`.
+- `lane` ∈ `null | fix | spec | verify`: how the next round starts. Written by
+  `adversarial-review` from `report.py finish` (`fix` when every finding
+  that loops is an in-bound code bug on a claim, `verify` when the round
+  was INVALID and only verification is run again), read by `pipeline` after
+  the valve and by `spec-task`, reset to `spec` by `prepare` and to `null`
+  when `spec-task` closes a round.
 - `mode` ∈ `code | research | measure | decision | rollout | closeout`.
   A container record under `_epics/<KEY>/status.json` uses `mode: epic`
   with stages `intake | gated | planned | dispatching | done | stopped`.
@@ -110,6 +124,9 @@ line per problem and exit 1, and never repairs the file):
   seeds a child run from a parent (the decomposer's split, `factory
   --stack`) copies the parent's `overrides` verbatim; a child never
   re-detects.
+- `pr.ready_at` is when the PR left draft: set by the `pr` stage when it
+  opens the PR ready (`config.pr_ready`), else by the `nurse` stage when it
+  calls `pr.ready`. The merge gate only counts green lines after it.
 - `budget{}` is the per-run budget override: keys as in
   `config.json.budget` (`max_rounds`, `max_inner_passes`,
   `max_agent_spawns`, `max_wall_minutes`), each a positive integer. The
@@ -129,6 +146,18 @@ line per problem and exit 1, and never repairs the file):
   something other than this change, so the DM fires once per head and job.
 - `sanity.head` and `sanity.body_hash` record what was checked; a new head
   or an edited body re-triggers the sanity check and resets `verdict`.
+- Every `history[]` entry and run.log line takes its timestamp from
+  `date -u +%Y-%m-%dT%H:%M:%SZ` at the moment it is written, never from an
+  estimate or a planned time. Entries are appended in clock order; before
+  appending, skip an entry whose event text equals the previous entry's.
+- `prepare` creates `costs.json` as `[]` when it creates the run
+  directory. Every stage appends a `costs.json` row when it starts and
+  fills `ended` when it finishes, verify, pr, nurse and merge included,
+  and roles run same-session record their real start and end. On reaching
+  `learn`, `costs.wall_minutes` is set by `costs.py checkpoint` (active minutes,
+  waits for a person left out, `governor.md`); a run that reaches `learn` without `costs.json`, or with
+  `costs.wall_minutes` still 0, records `costs: missing` in `gaps[]`
+  before the learner runs.
 - Paths are stored with a literal `$HOME` and expanded on read, so the file
   stays valid when the home directory moves.
 - If `repo.path` no longer exists on resume, recreate it: `git clone` or

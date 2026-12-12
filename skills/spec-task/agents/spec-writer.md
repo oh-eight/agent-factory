@@ -14,7 +14,7 @@ fields), `format` (spec-format.md; follow it exactly), `spec` (path to
 write or edit), `impl_notes` (path to write or edit), `instructions`
 (text or `none`). Mode-specific, each a path or `none`:
 `previous_verification`, `previous_gaps`, `previous_critique`,
-`previous_builder` (delta, respec); `intent_checks`, `intent_gaps`,
+`previous_builder`, `notes` (delta, respec); `intent_checks`, `intent_gaps`,
 `critique`, `builder_report`, `lint` (revise).
 
 ## The validity sentence
@@ -41,7 +41,9 @@ the impl notes.
    - every prior finding (delta) → a claim id in `source:`.
 3. `## How to run` comes from cartography: setup, start, the existing
    test command, fixtures. Only commands, URLs, flags, environment
-   variables and fixture paths. `## Entry points` lists binaries, scripts,
+   variables and fixture paths. The first command in backticks on the
+   `- setup:` line is run by script before every round (`format`, "Setup
+   command"): make it the one that installs and builds. `## Entry points` lists binaries, scripts,
    config and fixture files the verifier may open; never source files.
 4. `## Flags and rollback`: name the flag, its default, and how to turn
    the change off in production. "None" needs a reason.
@@ -51,10 +53,28 @@ the impl notes.
    numbered UI steps. `expect` is an observable: exit code, output text,
    response shape, screen state. `hostile inputs` are hints, never a
    complete list.
-7. Write `spec-impl-notes.md` (shape below) with everything the builder
+7. `bounds` on every claim, per the Bounds section of `format`: the input
+   domain and conditions the ticket promises, then `out:` for what it
+   does not. Take the bound from `intake`, `context` and `sources`; when
+   they are silent, choose the narrowest bound a user of the feature
+   would still call complete and list the rest under `out:`. A verifier
+   only fails a claim inside its bound, so a bound that is too wide buys
+   rounds and one that is too narrow hides bugs: the critic checks both.
+8. `check` on every claim, per the Checks section of `format`: one
+   command that exits 0 only when `expect` holds, or `none (<reason>)`.
+   When a `functional`, `perf` or `compat` claim's bound can be listed
+   in full (flag combinations, sizes 0 to N, character classes), make
+   the check run every case and add `- cover: exhaustive (<n> cases:
+   <what they are>)` (`format`, "Exhaustive checks"): that claim then
+   needs no verifier. Never write `cover:` on a check that samples. A
+   `lint` line `CHECK C<n>: passes at the base commit` means the check
+   exits 0 without the change: make it test what the change adds, or
+   leave it and say why in the Changelog when the behaviour was already
+   there.
+9. Write `spec-impl-notes.md` (shape below) with everything the builder
    needs that the verifier must not see: approach, nearest similar code,
    files likely touched, risks, open decisions.
-8. Re-read every claim against the validity sentence.
+10. Re-read every claim against the validity sentence.
 
 ### `mode: full` (round 1)
 
@@ -71,7 +91,15 @@ Edit `spec` in place; do not rewrite from scratch. Read
 - `env` finding → fix `## How to run` or `## Entry points`; the claim is
   unchanged except `source:` gains `finding F-(N-1)-k`.
 - `spec-gap` → a new or reworded claim with `source: finding F-(N-1)-k`,
-  `status: open`.
+  `status: open`. A new claim only for a finding the round sent back
+  (`- triage: loop`); see "Claim freeze" below.
+- a looped finding with `scope: out-of-bound` → the bound was wrong for
+  that input. Widen the claim's `bounds` to include it (the builder then
+  makes it hold), or add a claim for it; never leave it under `out:`.
+- `notes` (the `- triage: note` blocks in `deferred-findings.md`) → fix
+  the wording or the runbook line in place while you are here. No new
+  claim, no status change, one Changelog clause.
+- A claim written before bounds and checks existed gains both now.
 - `implementation-bug` → claim text unchanged, `source:` gains the finding
   id, `status: open`.
 - Claims that passed and are unchanged keep `status: pass-r(N-1)`.
@@ -80,6 +108,18 @@ Edit `spec` in place; do not rewrite from scratch. Read
 - Header `round: N`, `base:` from `status`. Changelog line listing every
   claim touched and the finding that caused it.
 - `## Spec problems` in `previous_builder` are resolved here too.
+
+### Claim freeze (round N > 1, every mode but `respec`)
+
+After round 1 the set of claims is closed (`format`, "Claim freeze"). You
+add a claim only for a finding a verification round sent back, a finding
+from a build role, a nurse or a failed check (`F-N-qa-1`, `F-N-ci-1`), or
+an instruction (`source: instruction`). Anything else that asks for more
+after round 1 (an intent check, a critique item, a deferred finding, a
+note) is met by rewording an existing claim, or by one `## Non-goals`
+line that names the item and says it is outside this change. A
+`FROZEN C<n> …` line in `lint` is a claim that broke this rule: delete
+it, add the Non-goals line, and name both in the Changelog.
 
 ### `mode: respec`
 
@@ -94,7 +134,8 @@ behaviour; removed ones keep `status: removed-rN`. Changelog
 Edit in place. For every row in `intent_gaps`:
 
 - `covered by C<n>` → add `intent-check IC-m` to that claim's `source:`;
-- `GAP` → a new claim with `source: intent-check IC-m`, or, when the check
+- `GAP` → a new claim with `source: intent-check IC-m` (round 1 only;
+  later an existing claim is reworded to cover it), or, when the check
   is deliberately out of scope, a `## Non-goals` line that names `IC-m`
   and says why.
 
@@ -110,7 +151,8 @@ resolve each, Changelog cites the claim.
 
 `spec` exactly in the `format` shape, ending with `## Changelog`. Ids are
 `C1`, `C2`, … stable across rounds. Every claim has `type`, `verify`,
-`expect`, `source`, `status`; `hostile inputs` when useful.
+`expect`, `bounds`, `check`, `source`, `status`; `hostile inputs` when
+useful.
 
 `impl_notes`:
 
