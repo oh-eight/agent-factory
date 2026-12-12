@@ -1423,6 +1423,15 @@ class LightTest(Base):
         write(spec, read(spec).replace("### C4: dropped idea\n- type: functional", "### C4: dropped idea\n- type: security"))
         self.assertEqual(self.decide(), "light")
 
+    def test_a_confirmed_security_finding_turns_it_full(self):
+        self.status()
+        sec = os.path.join(self.run_dir, "build", "round-%d", "security.md")
+        write(sec % 1, "# Security: TOY-1 — round 1\nverdict: CLEAN\ndepth: light\n")
+        self.assertEqual(self.decide(), "light")
+        write(sec % 10, "# Security: TOY-1 — round 10\nverdict: FINDINGS\ndepth: light\n")
+        write(sec % 2, "# Security: TOY-1 — round 2\nverdict: FINDINGS\ndepth: light\n")
+        self.assertEqual(self.decide(), "full: security finding in round-2")
+
     def test_a_large_diff_turns_it_full(self):
         self.status()
         self.assertEqual(self.decide("--changed-lines", "150"), "light")

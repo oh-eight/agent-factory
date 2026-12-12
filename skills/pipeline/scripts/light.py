@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Light path: decide whether a run is light or full, and record it.
 
-A light run is a size-S code ticket. It skips the spec critic, the security
-and ux reviewers when no claim has their type, the mutation auditor unless
+A light run is a size-S code ticket. It runs the security review at light
+depth (the diff and one call around it, on a faster model) and leaves out the
+spec critic, the ux reviewer without a ux claim, the mutation auditor unless
 the mutation run is incomplete, most burn-in runs and the stranger persona
-(spec-task and adversarial-review say how). It turns full
-for good the first time it looks bigger than it was sized: a security claim,
-a large diff, two rounds that did not come back CLEAN, or more spawns or wall
-minutes than the light limits. Switching to full never escalates; the valve
-and its budgets are unchanged.
+(spec-task and adversarial-review say how). It turns full for good the first
+time it looks bigger than it was sized: a security claim or a confirmed
+security finding, a large diff, two rounds that did not come back CLEAN, or
+more spawns or wall minutes than the light limits. Switching to full never
+escalates; the valve and its budgets are unchanged.
 
     light.py decide --run <run dir> [--changed-lines N]
 
@@ -28,7 +29,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import spec as speclib  # noqa: E402
 
 LIMITS = {"mode": "auto", "max_changed_lines": 150, "max_unclean_rounds": 2,
-          "max_agent_spawns": 25, "max_wall_minutes": 90, "burn_in_runs": 2}
+          "max_agent_spawns": 25, "max_wall_minutes": 90, "burn_in_runs": 2,
+          "security_model": "sonnet"}
 VERDICT_RE = re.compile(r"^verdict: (\w+)", re.M)
 
 
@@ -64,6 +66,20 @@ def unclean_rounds(run):
     return n
 
 
+def security_finding(run):
+    """The first build round whose security review confirmed a finding, or None."""
+    b = os.path.join(run, "build")
+    rounds = sorted(int(m.group(1)) for m in (re.match(r"^round-(\d+)$", n) for n in
+                                               (os.listdir(b) if os.path.isdir(b) else [])) if m)
+    for n in rounds:
+        path = os.path.join(b, "round-%d" % n, "security.md")
+        if os.path.exists(path):
+            m = VERDICT_RE.search(speclib.read(path))
+            if m and m.group(1) == "FINDINGS":
+                return "round-%d" % n
+    return None
+
+
 def why_full(run, status, lim, changed_lines):
     """The first reason this run cannot be (or stay) light, or None."""
     if str(lim.get("mode")) == "off":
@@ -78,6 +94,9 @@ def why_full(run, status, lim, changed_lines):
         for c in speclib.parse_claims(speclib.read(spec_path)):
             if c["live"] and c["fields"].get("type", "").strip() == "security":
                 return "security claim %s" % c["id"]
+    found = security_finding(run)
+    if found:
+        return "security finding in %s" % found
     if changed_lines is not None and changed_lines > int(lim["max_changed_lines"]):
         return "diff %d lines > %d" % (changed_lines, int(lim["max_changed_lines"]))
     unclean = unclean_rounds(run)

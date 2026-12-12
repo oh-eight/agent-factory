@@ -127,12 +127,13 @@ instead after five rounds, a repeated finding, or a blown budget; the
 dashboard shows the one question that unblocks it.
 
 Small tickets take a light path. When `prepare` sizes a code ticket S,
-the run leaves out the spec critic, the security reviewer, the ux reviewer
-without a ux claim, the mutation auditor's judging and most burn-in runs,
-and verification spawns no stranger. It turns full for good the first time
-it looks bigger than it was sized: a security claim, a diff over 150
-lines, two rounds that were not clean, or more than 25 spawns or 90
-minutes. Turning full never escalates a run. `light.mode: off` in
+the security review runs at light depth (the diff and one call around it,
+on a faster model), and the run leaves out the spec critic, the ux
+reviewer without a ux claim, the mutation auditor's judging and most
+burn-in runs; verification spawns no stranger. It turns full for good the
+first time it looks bigger than it was sized: a security claim or a
+confirmed security finding, a diff over 150 lines, two rounds that were
+not clean, or more than 25 spawns or 90 minutes. Turning full never escalates a run. `light.mode: off` in
 `config.json` makes every run full.
 
 The mechanical parts of the loop are scripts in `skills/pipeline/scripts/`

@@ -11,6 +11,10 @@ calling session.
 | builder, qa, security, mutation-auditor, decomposer, researcher, measurer, retrospector | opus |
 | cartographer, child-enricher, ux, sanity-reviewer, build-nurse, review-nurse, deploy-sentinel, factory, chat-intake, tick, discovery | sonnet |
 
+On a light run (`status.json.light`) the security reviewer runs at light
+depth on `config.light.security_model` (default `sonnet`); `models.security`
+wins when set.
+
 ## Budgets
 
 `config.json.budget` defaults:

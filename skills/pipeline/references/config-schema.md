@@ -39,6 +39,7 @@ every change on the dashboard.
 | `light.max_unclean_rounds` | 2 | | a light run turns full after this many FINDINGS or BLOCKED rounds |
 | `light.max_agent_spawns` | 25 | yes | a light run turns full past this many spawns (the valve's own budget still applies) |
 | `light.max_wall_minutes` | 90 | yes | a light run turns full past this many active minutes |
+| `light.security_model` | `"sonnet"` | | model of the light-depth security review on a light run; `models.security` wins when set |
 | `light.burn_in_runs` | 2 | yes | burn-in runs per new test on a light run, in place of `burn_in_runs` |
 | `triage.defer_below` | `"medium"` | | in-bound findings strictly below this severity become follow-up tickets (`security` never); the full blocking rule is in `adversarial-review/references/triage.md` |
 | `heartbeat` | `{nurse:15, sentinel:15, factory:30, chat:30}` | | minutes between passes |
