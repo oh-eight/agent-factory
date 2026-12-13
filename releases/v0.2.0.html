@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent-factory v0.2.0: shorter loops</title>
+<meta name="description" content="A short film of agent-factory 0.2.0: delta verify rounds, lanes, scripts for the bookkeeping, a light path for small tickets, versioned releases, and a benchmark against 0.1.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 fill=%22%230A0A0A%22/><circle cx=%2250%22 cy=%2250%22 r=%2230%22 fill=%22none%22 stroke=%22%2300C9A7%22 stroke-width=%228%22/><circle cx=%2250%22 cy=%2220%22 r=%229%22 fill=%22%23fff%22/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Hanken+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/site.css">
+<link rel="stylesheet" href="../assets/film.css">
+<style>
+:root { --accent: #00C9A7; --film-a: #0F3A36; --film-b: #10142A; }
+.claims { display: grid; grid-template-columns: repeat(5, 54px); gap: 10px; }
+.claims i { width: 54px; height: 54px; border-radius: 6px; border: 1px solid var(--line); background: rgba(255,255,255,.04); display: grid; place-items: center; font: 400 12px/1 var(--font-mono); font-style: normal; color: var(--ink-faint); }
+@media (max-width: 600px) { .claims { grid-template-columns: repeat(5, 40px); } .claims i { width: 40px; height: 40px; } }
+.rlabel { font: 500 15px/1 var(--font-mono); margin-bottom: 16px; color: var(--ink-strong); }
+.lanes { display: grid; gap: 12px; width: 100%; }
+.lane { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 16px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 16px 48px 16px 18px; background: rgba(10,10,10,.55); position: relative; overflow: hidden; }
+.lane b { font: 400 34px/1 var(--font-display); letter-spacing: .03em; color: var(--accent); }
+.lane p { margin: 0; color: var(--ink-soft); font-size: 15.5px; }
+.lane .dot { position: absolute; right: 18px; top: 50%; width: 14px; height: 14px; margin-top: -7px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 18px var(--accent); opacity: 0; }
+.switch { font: 400 clamp(64px, 11vw, 150px)/.85 var(--font-display); position: relative; }
+.switch .full { position: absolute; left: 0; top: 0; color: var(--gold); opacity: 0; }
+.trip span { transition: none; }
+.bench-wrap { width: 100%; }
+.scene .legend { margin: 0 0 22px; }
+</style>
+</head>
+<body class="film-page">
+<header class="top"><div class="wrap">
+  <a class="mark" href="../"><b aria-hidden="true"></b>agent-factory</a>
+  <nav aria-label="Site"><a href="../">Explainer</a><a href="../changelog/" aria-current="page">Releases</a><a href="https://github.com/oh-eight/agent-factory/releases/tag/v0.2.0">GitHub release</a></nav>
+</div></header>
+
+<main class="film">
+  <canvas class="film-bg" id="bg" aria-hidden="true"></canvas>
+
+  <section class="scene" data-title="v0.2.0">
+    <span class="tag">agent-factory release, 13 December 2026</span>
+    <h1 class="big">v0.2.0</h1>
+    <p class="sub">Shorter loops. The same verifiers, the same clean bar, a lot less going round.</p>
+  </section>
+
+  <section class="scene" data-title="The cost of a round">
+    <div class="cols">
+      <div>
+        <h2 class="mid">Every round checked everything</h2>
+        <p class="sub">In 0.1, a round sent every verifier at every claim, including the ones that had already passed. On the sum ticket that came to four rounds and <b><span class="n-att">698</span> attempts</b> to fix a handful of edge cases.</p>
+      </div>
+      <div>
+        <p class="rlabel">0.1, round <span class="n-round">1</span> of 4</p>
+        <div class="claims c01"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="scene" data-title="Delta rounds">
+    <div class="cols">
+      <div>
+        <h2 class="mid">Delta rounds</h2>
+        <p class="sub">The first round is full. After that, one retest verifier goes after only the claims that failed or changed. Everything else carries its pass forward.</p>
+      </div>
+      <div>
+        <p class="rlabel r1">round 1: full</p>
+        <div class="claims c02"></div>
+        <p class="rlabel r2" style="margin-top:22px">round 2: delta, <span class="n-d">0</span> of 15 claims</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="scene" data-title="Lanes">
+    <div class="cols">
+      <div>
+        <h2 class="mid">Each round picks a lane</h2>
+        <p class="sub">When a round isn't clean and the valve says go on, the round's findings decide how far back the ticket goes. It goes back only as far as it needs to.</p>
+      </div>
+      <div class="lanes">
+        <div class="lane"><b>fix</b><p>Every finding is a bug in the code and the spec stands. The builder fixes it; prepare is skipped.</p><span class="dot"></span></div>
+        <div class="lane"><b>verify</b><p>The round was invalid and taught nothing. Verify again, change nothing.</p><span class="dot"></span></div>
+        <div class="lane"><b>spec</b><p>Anything else. Back through prepare and the spec writer with the findings attached.</p><span class="dot"></span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="scene" data-title="Scripts, not prose">
+    <div class="cols">
+      <div>
+        <h2 class="mid">The bookkeeping is code now</h2>
+        <p class="sub">Planning a round, merging reports, linting them, the escalation valve and the status check used to be instructions an agent followed. Now they're scripts with their own tests, and the agents call them.</p>
+        <div class="chips"><span>report.py</span><span>valve.sh</span><span>check-status.sh</span><span>costs.py</span><span>mutate.py</span><span>spec.py</span><span>baseline.py</span></div>
+      </div>
+      <div class="term"><div class="bar">~/.factory/LOCAL-1</div><pre class="sh"></pre></div>
+    </div>
+  </section>
+
+  <section class="scene" data-title="The light path">
+    <div class="cols">
+      <div>
+        <h2 class="mid">A light path for small tickets</h2>
+        <p class="sub">A ticket sized S runs light: the security review stays but reads only the diff and one call around it, on a faster model. No spec critic, no stranger, fewer burn-in runs. The first sign it's bigger than it looked turns it full, for good.</p>
+        <div class="chips trip"><span>a security claim</span><span>a security finding</span><span>a diff over 150 lines</span><span>2 rounds not clean</span><span>over 25 agents</span><span>over 90 minutes</span></div>
+      </div>
+      <div class="switch" aria-live="polite"><span class="lite">light</span><span class="full">full</span></div>
+    </div>
+  </section>
+
+  <section class="scene" data-title="Benchmark">
+    <div class="bench-wrap">
+      <h2 class="mid">Same ticket, before and after</h2>
+      <p class="legend"><span class="b">0.1, b213fbe</span><span class="a">0.2, 81c71d7</span></p>
+      <div id="bench"></div>
+      <p class="sub" style="font-size:16px">One run each on the toy repo; both ended clean. The ticket sized M, so the light path didn't run. Most of the gap is the older run writing 15 claims to the newer one's 5.</p>
+    </div>
+  </section>
+
+  <section class="scene" data-title="Versions">
+    <div class="cols">
+      <div>
+        <h2 class="mid">Releases, and runs that know theirs</h2>
+        <p class="sub">The factory has a version now. Tags publish a GitHub release with a tarball. Each run records the version it started on and stops, with one question, if it's resumed on one that could break it.</p>
+      </div>
+      <div class="term"><div class="bar">zsh</div><pre class="sh2"></pre></div>
+    </div>
+  </section>
+
+  <section class="scene center" data-title="Get it">
+    <span class="tag">v0.2.0</span>
+    <h2 class="big">Go round less</h2>
+    <div class="term" style="max-width:560px;margin-top:30px;text-align:left"><div class="bar">zsh</div><pre>git checkout v0.2.0 && ./install.sh</pre></div>
+    <p class="credits">Next: <a href="v0.2.1.html">v0.2.1</a> · <a href="../changelog/">Changelog</a> · <a href="https://github.com/oh-eight/agent-factory/releases/tag/v0.2.0">GitHub release</a></p>
+  </section>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script src="../assets/film.js"></script>
+<script type="module">
+import { mountLoop } from '../assets/loop3d.js';
+import { renderBench } from '../assets/bench.js';
+mountLoop(document.getElementById('bg'), { token: false, accent: '#00C9A7', second: '#A24BF5', distance: 12, tilt: 1.2 });
+const bench = renderBench(document.getElementById('bench'));
+
+// 15 claim tiles for the two round scenes.
+for (const sel of ['.c01', '.c02']) {
+  document.querySelector(sel).innerHTML = Array.from({ length: 15 }, (_, i) => `<i>C${i + 1}</i>`).join('');
+}
+const PINK = '#E8256E', HIT = 'rgba(0,201,167,.35)', PASS = 'rgba(0,201,167,.12)';
+
+const sh = `$ report.py plan --run . --round 2
+{
+ "round": 2,
+ "scope": "delta",
+ "targets": ["C4", "C9", "C11"],
+ ...
+}
+$ valve.sh .
+ok
+$ check-status.sh status.json
+$ `;
+const sh2 = `$ ./install.sh --version
+0.2.0
+$ git push origin v0.2.0
+  release.yml: tag matches VERSION
+  release.yml: lints and tests pass
+  release.yml: published agent-factory-0.2.0.tar.gz
+$ benchmark/compare.sh v0.1.0 v0.2.0`;
+
+Film.run([
+  { hold: 1.6, build(tl, q, el, H) {
+    tl.from(q('.tag'), { y: 20, opacity: 0, duration: .6 })
+      .from(q('.big'), { y: 80, opacity: 0, duration: 1, ease: 'power3.out' }, '<.1')
+      .from(q('.sub'), { opacity: 0, y: 16, duration: .7 }, '-=.4');
+  } },
+  { hold: 2, build(tl, q, el, H) {
+    const tiles = q('.claims i'), r = q('.n-round')[0], att = q('.n-att')[0];
+    tl.from(q('.mid'), { x: -40, opacity: 0, duration: .7 }).from(q('.sub'), { opacity: 0, duration: .6 }, '<.2');
+    H.count(tl, att, 0, 698, (v) => Math.round(v), 4.8, '<');
+    for (let round = 1; round <= 4; round++) {
+      tl.call(() => { r.textContent = round; });
+      tl.to(tiles, { backgroundColor: HIT, borderColor: '#00C9A7', duration: .25, stagger: .03 });
+      tl.to(tiles, { backgroundColor: 'rgba(255,255,255,.04)', borderColor: 'rgba(255,255,255,.12)', duration: .3, stagger: .02 }, '+=.15');
+    }
+  } },
+  { hold: 2.2, build(tl, q, el, H) {
+    const tiles = [...q('.claims i')], d = q('.n-d')[0];
+    const fail = [3, 8, 10], changed = [];
+    tl.from(q('.mid'), { x: -40, opacity: 0, duration: .7 }).from(q('.sub'), { opacity: 0, duration: .6 }, '<.2')
+      .from(q('.r2'), { opacity: 0, duration: .01 });
+    tl.to(tiles, { backgroundColor: HIT, borderColor: '#00C9A7', duration: .2, stagger: .03 });
+    tl.to(tiles, { backgroundColor: PASS, duration: .3 });
+    tl.to(fail.map((i) => tiles[i]), { backgroundColor: 'rgba(232,37,110,.35)', borderColor: PINK, duration: .3 });
+    tl.to(q('.r2'), { opacity: 1, duration: .3 }, '+=.4');
+    tl.to(tiles.filter((_, i) => !fail.includes(i)), { opacity: .28, duration: .5 }, '<');
+    H.count(tl, d, 0, 3, (v) => Math.round(v), .6, '<');
+    tl.to(fail.map((i) => tiles[i]), { backgroundColor: HIT, borderColor: '#00C9A7', duration: .3, stagger: .2, yoyo: true, repeat: 1 });
+    tl.to(fail.map((i) => tiles[i]), { backgroundColor: PASS, duration: .3 });
+  } },
+  { hold: 1.8, build(tl, q) {
+    const lanes = q('.lane'), dots = q('.lane .dot');
+    tl.from(q('.mid'), { x: -40, opacity: 0, duration: .7 }).from(q('.sub'), { opacity: 0, duration: .6 }, '<.2');
+    tl.from(lanes, { x: 60, opacity: 0, duration: .6, stagger: .15 }, '<.2');
+    lanes.forEach((l, i) => {
+      tl.fromTo(dots[i], { x: -420, opacity: 0 }, { x: 0, opacity: 1, duration: .8, ease: 'power2.out' }, '+=.2')
+        .to(l, { borderColor: '#00C9A7', duration: .2 }, '<.6');
+    });
+  } },
+  { hold: 2, build(tl, q, el, H) {
+    tl.from(q('.mid'), { x: -40, opacity: 0, duration: .7 }).from(q('.sub'), { opacity: 0, duration: .6 }, '<.2')
+      .from(q('.chips span'), { y: 14, opacity: 0, stagger: .06, duration: .4 }, '<.3');
+    H.type(tl, q('.sh')[0], sh, 60);
+  } },
+  { hold: 2, build(tl, q) {
+    const chips = q('.chips span');
+    tl.from(q('.mid'), { x: -40, opacity: 0, duration: .7 }).from(q('.sub'), { opacity: 0, duration: .6 }, '<.2')
+      .from(q('.switch'), { scale: .8, opacity: 0, duration: .6 }, '<.2')
+      .from(chips, { y: 14, opacity: 0, stagger: .08, duration: .4 });
+    tl.to(chips[2], { borderColor: '#F5D060', color: '#F5D060', duration: .3 }, '+=.6')
+      .to(q('.lite'), { opacity: 0, y: -30, duration: .4 }, '<.2')
+      .to(q('.full'), { opacity: 1, duration: .4 }, '<');
+  } },
+  { hold: 3.2, build(tl, q) {
+    tl.from(q('.mid'), { y: 30, opacity: 0, duration: .6 }).from(q('.legend'), { opacity: 0, duration: .4 })
+      .call(() => bench.grow())
+      .from(q('.sub'), { opacity: 0, duration: .5 }, '+=1.4');
+  } },
+  { hold: 2, build(tl, q, el, H) {
+    tl.from(q('.mid'), { x: -40, opacity: 0, duration: .7 }).from(q('.sub'), { opacity: 0, duration: .6 }, '<.2');
+    H.type(tl, q('.sh2')[0], sh2, 60);
+  } },
+  { hold: 2, build(tl, q) {
+    tl.from(q('.tag'), { opacity: 0, duration: .4 }).from(q('.big'), { y: 60, opacity: 0, duration: .8, ease: 'power3.out' })
+      .from(q('.term'), { opacity: 0, y: 20, duration: .5 }).from(q('.credits'), { opacity: 0, duration: .5 });
+  } },
+]);
+</script>
+</body>
+</html>

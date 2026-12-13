@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent-factory: one sentence in, a verified change out</title>
+<meta name="description" content="agent-factory is a set of skills for Claude Code, Cursor and Codex that turns a one-line brief into a verified, merged and watched change, through a build-and-break loop that only stops when independent verifiers find nothing left to break.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 fill=%22%230A0A0A%22/><circle cx=%2250%22 cy=%2250%22 r=%2230%22 fill=%22none%22 stroke=%22%23A24BF5%22 stroke-width=%228%22/><circle cx=%2250%22 cy=%2220%22 r=%229%22 fill=%22%23fff%22/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Hanken+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="assets/site.css">
+<style>
+.hero { background: var(--hero-grad); position: relative; overflow: hidden; min-height: min(92vh, 900px); display: grid; align-items: center; padding: 48px 0 72px; }
+.hero canvas, .hero .labels { position: absolute; inset: 0; width: 100%; height: 100%; }
+.labels { pointer-events: none; }
+.node-label { position: absolute; left: 0; top: 0; margin: 14px 0 0 14px; font: 400 12px/1 var(--font-mono); color: var(--ink-faint); transition: color .3s; white-space: nowrap; }
+.node-label.on { color: var(--ink); }
+@media (max-width: 860px) { .labels { display: none; } }
+.hero .wrap { position: relative; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: 40px; align-items: center; }
+.hero .copy { padding-top: 24px; }
+.hero .display { font-size: clamp(48px, 7.2vw, 112px); }
+.hero .lede { margin: 28px 0 32px; }
+.hero .lede code { color: var(--ink); }
+.hero .cta { display: flex; gap: 12px; flex-wrap: wrap; }
+.readout { align-self: end; justify-self: end; width: min(100%, 360px); margin-bottom: 24px; }
+.readout pre { min-height: 0; }
+.readout .now { color: var(--ink); }
+@media (max-width: 860px) {
+  .hero .wrap { grid-template-columns: 1fr; }
+  .hero canvas { opacity: .55; }
+  .readout { justify-self: start; }
+}
+
+.stages { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
+.stages li { padding: 28px 26px 30px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); position: relative; }
+.stages .n { font: 400 44px/1 var(--font-display); color: var(--purple); display: block; margin-bottom: 14px; }
+.stages li.loop .n { color: var(--pink); }
+.stages p { margin: 0; color: var(--ink-soft); font-size: 15.5px; }
+.loopnote { margin-top: 26px; color: var(--ink-soft); }
+.loopnote b { color: var(--pink); font-weight: 600; }
+
+.personas { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 0; border: 1px solid var(--line); }
+.persona { padding: 32px 28px; border-right: 1px solid var(--line); }
+.persona:last-child { border-right: 0; }
+@media (max-width: 960px) { .persona { border-right: 0; border-bottom: 1px solid var(--line); } .persona:last-child { border-bottom: 0; } }
+.persona .op { font: 500 13px/1 var(--font-mono); color: var(--lilac); display: block; margin-bottom: 18px; }
+.persona h3 { font: 400 40px/1 var(--font-display); letter-spacing: .02em; text-transform: uppercase; margin-bottom: 12px; }
+.persona p { color: var(--ink-soft); margin: 0; }
+
+.valve { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 56px; align-items: start; }
+@media (max-width: 860px) { .valve { grid-template-columns: 1fr; } }
+.trips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); }
+.trips div { background: var(--bg); padding: 26px 24px; }
+.trips strong { display: block; font: 400 56px/1 var(--font-display); color: var(--gold); margin-bottom: 10px; }
+.trips p { margin: 0; color: var(--ink-soft); font-size: 15.5px; }
+
+.release { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px; align-items: center; }
+@media (max-width: 860px) { .release { grid-template-columns: 1fr; } }
+.poster { display: block; aspect-ratio: 16 / 9; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; position: relative; text-decoration: none; background: radial-gradient(90% 120% at 80% 0%, #2A1656 0%, #0A0A0A 70%); }
+.poster .v { position: absolute; left: 28px; bottom: 22px; font: 400 clamp(72px, 12vw, 150px)/.8 var(--font-display); }
+.poster .t { position: absolute; left: 30px; top: 26px; color: var(--ink-soft); font-size: 15px; }
+.poster .play { position: absolute; right: 26px; bottom: 26px; width: 64px; height: 64px; border-radius: 50%; border: 1px solid rgba(255,255,255,.85); display: grid; place-items: center; }
+.poster .play::before { content: ''; border-left: 16px solid #fff; border-top: 10px solid transparent; border-bottom: 10px solid transparent; margin-left: 5px; }
+.poster:hover .play { background: var(--purple); border-color: var(--purple); }
+.release ul { padding-left: 1.1em; color: var(--ink-soft); }
+.release li { margin: 6px 0; }
+
+.caveat { margin-top: 34px; color: var(--ink-faint); font-size: 15px; max-width: 80ch; }
+
+.install { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 48px; align-items: center; }
+@media (max-width: 860px) { .install { grid-template-columns: 1fr; } }
+.caps { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+.caps span { font: 400 13px/1 var(--font-mono); padding: 8px 11px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink-soft); }
+</style>
+</head>
+<body>
+<a class="sr" href="#loop">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="mark" href="./"><b aria-hidden="true"></b>agent-factory</a>
+  <nav aria-label="Site">
+    <a href="#loop">The loop</a>
+    <a href="#valve">The valve</a>
+    <a href="#benchmark">Benchmark</a>
+    <a href="changelog/">Releases</a>
+    <a href="https://github.com/oh-eight/agent-factory">GitHub</a>
+  </nav>
+</div></header>
+
+<main>
+<section class="hero">
+  <canvas id="loop3d" aria-hidden="true"></canvas>
+  <div class="labels" id="labels" aria-hidden="true"></div>
+  <div class="wrap">
+    <div class="copy">
+      <h1 class="display">One sentence in.<br><span class="dim">A verified change</span><br>comes out.</h1>
+      <p class="lede">Type <code>/intake-oss</code> and a brief. The factory writes the ticket, builds it, and lets verifiers who never saw the code try to break it. It goes round again until they can't. Then it opens the PR, keeps it green, merges when you say so and watches the deploy.</p>
+      <div class="cta">
+        <a class="btn solid" href="#install">Install it</a>
+        <a class="btn" href="releases/v0.2.1.html">Watch the latest release</a>
+      </div>
+    </div>
+    <div class="term readout" aria-live="polite">
+      <div class="bar">~/.factory/LOCAL-1/status.json</div>
+<pre><span class="c">// the token on the ring</span>
+stage   <span class="now" id="ro-stage">prepare</span>
+round   <span class="now" id="ro-round">1</span>
+verdict <span id="ro-verdict">—</span></pre>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="loop">
+  <div class="wrap">
+    <header>
+      <div>
+        <h2>Build, break, repeat until nothing breaks.</h2>
+        <p class="lede">Every ticket goes round the same eight stages. Only a clean verdict moves it past verify; anything the verifiers find sends it back to prepare with the finding attached.</p>
+      </div>
+      <span class="hex" aria-hidden="true">0x08</span>
+    </header>
+    <ol class="stages">
+      <li><span class="n">1</span><h3>Prepare</h3><p>Maps the repository, gathers the ticket and its sources, sizes the work and splits it when it is too big for one spec.</p></li>
+      <li><span class="n">2</span><h3>Spec and build</h3><p>Writes claims a stranger could check, has them critiqued, then builds, tests, security-reviews and mutation-audits the change. The builder never grades its own work.</p></li>
+      <li class="loop"><span class="n">3</span><h3>Verify</h3><p>Verifiers attack the running change from the spec alone. FINDINGS goes back to prepare; CLEAN goes on.</p></li>
+      <li><span class="n">4</span><h3>Pull request</h3><p>Pushes the branch and writes the PR from the run's own files: the brief becomes the problem, the build summary the solution.</p></li>
+      <li><span class="n">5</span><h3>Nurse</h3><p>Reads CI, retries known flakes, answers review comments or fixes them, and checks once that the diff matches the description.</p></li>
+      <li><span class="n">6</span><h3>Merge</h3><p>Behind a gate you pass with one line, or that you turn off once in the config.</p></li>
+      <li><span class="n">7</span><h3>Sentinel</h3><p>Watches the deploy: error counts, the metrics the ticket named, open incidents. A regression reopens the loop.</p></li>
+      <li><span class="n">8</span><h3>Learn</h3><p>Writes a lesson from the run. When a lesson repeats, it opens a draft PR against the factory's own instructions.</p></li>
+    </ol>
+    <p class="loopnote">Since 0.2, a round after the first is a <b>delta round</b>: it rechecks only the claims that failed or changed, not the whole spec.</p>
+  </div>
+</section>
+
+<section class="band alt" id="verifiers">
+  <div class="wrap">
+    <header>
+      <div>
+        <h2>The people breaking it never saw the code.</h2>
+        <p class="lede">Each verifier gets the spec and the running system. No source, no diff, no build log. A claim passes only when the verifier tried to break it and couldn't.</p>
+      </div>
+    </header>
+    <div class="personas">
+      <article class="persona"><span class="op">call fuzz</span><h3>Fuzzer</h3><p>Throws odd input at every functional claim: empty, huge, negative, the wrong encoding, a thousand digits.</p></article>
+      <article class="persona"><span class="op">call attack</span><h3>Attacker</h3><p>Goes after the negative and security claims: injection, escapes, input that should be refused but isn't.</p></article>
+      <article class="persona"><span class="op">call read</span><h3>Stranger</h3><p>Has never seen the ticket. Reads the docs and the errors as a new user would and reports what doesn't make sense.</p></article>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="valve">
+  <div class="wrap valve">
+    <div>
+      <h2>A loop that can't stop is a bill. This one escalates.</h2>
+      <p class="lede">The run ends on its own only when the verifiers pass everything. Anything else trips the valve and hands you one question.</p>
+      <div class="term" style="margin-top:30px">
+        <div class="bar">escalation.md</div>
+<pre><span class="c">why:</span> <span class="warn">same finding twice</span> (F-3-attacker-2)
+<span class="c">rounds:</span> 3 of 5
+<span class="c">question:</span>
+  Should <span class="k">sum</span> accept <span class="k">+3</span> as an integer?
+<span class="c">answer, then:</span> /intake-oss LOCAL-1 go</pre>
+      </div>
+    </div>
+    <div class="trips">
+      <div><strong>5 rounds</strong><p>The default budget. Round six never starts; the run writes an escalation instead.</p></div>
+      <div><strong>×2</strong><p>A finding that survives a fix in two rounds in a row means the spec is wrong, not the code.</p></div>
+      <div><strong>$</strong><p>Agent spawns, minutes and inner passes each have a ceiling. Passing one trips the valve.</p></div>
+      <div><strong>?</strong><p>The escalation ends with the one question that unblocks the run. Answer it, type go, and the next round reads your answer.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="benchmark">
+  <div class="wrap">
+    <header>
+      <div>
+        <h2>Same ticket, two versions, one run each.</h2>
+        <p class="lede">The sum ticket on the toy repo, run through 0.1 and through 0.2 side by side. Both ended clean. 0.2 got there in one round.</p>
+      </div>
+    </header>
+    <p class="legend"><span class="b">Before, b213fbe</span><span class="a">After, 81c71d7</span></p>
+    <div id="bench"></div>
+    <p class="caveat">One run per version is one sample, and most of the gap comes from one choice: the older run wrote 15 claims about encodings and huge numbers, the newer one kept 5. Both runs sized the ticket M, so the light path didn't run. <code>benchmark/compare.sh</code> reruns it on any two refs.</p>
+  </div>
+</section>
+
+<section class="band" id="latest">
+  <div class="wrap release">
+    <a class="poster" href="releases/v0.2.1.html" aria-label="Watch the v0.2.1 release film">
+      <span class="t">Latest release, 13 Dec 2026</span>
+      <span class="v">v0.2.1</span>
+      <span class="play" aria-hidden="true"></span>
+    </a>
+    <div>
+      <h2>Every release gets a short film.</h2>
+      <p class="lede">Each one walks through what changed, in under two minutes.</p>
+      <ul>
+        <li><a href="releases/v0.2.1.html">v0.2.1</a>: what to do when a release fails</li>
+        <li><a href="releases/v0.2.0.html">v0.2.0</a>: delta rounds, the light path, versioned runs</li>
+        <li><a href="releases/v0.1.0.html">v0.1.0</a>: the first public loop</li>
+      </ul>
+      <p><a class="btn" href="changelog/">Read the changelog</a></p>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="install">
+  <div class="wrap install">
+    <div>
+      <h2>Install it, then type one line.</h2>
+      <p class="lede">Markdown skills for Claude Code, Cursor and Codex, plus a few scripts. The installer links them into every harness it finds. Needs git, rg, jq and python3 3.8 or newer.</p>
+      <p class="muted">On first run the factory looks at what this machine has and maps each capability to it. A missing tool is named, never silently skipped.</p>
+      <div class="caps" aria-label="Capabilities the factory looks for">
+        <span>tracker</span><span>pr</span><span>ci</span><span>chat</span><span>obs</span><span>deploy</span><span>incidents</span><span>code</span><span>dispatch</span><span>knowledge</span><span>design</span>
+      </div>
+    </div>
+    <div class="term">
+      <div class="bar">zsh</div>
+<pre>git clone https://github.com/oh-eight/agent-factory.git
+cd agent-factory
+git checkout v0.2.1
+./install.sh
+<span class="c"># then, in your repository</span>
+<span class="hl">/intake-oss "add a sum command that adds its integer arguments"</span></pre>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="foot"><div class="wrap">
+  <span>agent-factory is open source. <a href="https://github.com/oh-eight/agent-factory">github.com/oh-eight/agent-factory</a></span>
+  <span>Built by <a href="https://0xe8.com">0xE8</a></span>
+</div></footer>
+
+<script type="module">
+import { mountLoop } from './assets/loop3d.js';
+import { renderBench } from './assets/bench.js';
+const $ = (id) => document.getElementById(id);
+mountLoop($('loop3d'), {
+  offset: 3.6, distance: 15, labels: $('labels'),
+  onStage(stage, round, verdict) {
+    $('ro-stage').textContent = stage;
+    $('ro-round').textContent = round;
+    const v = $('ro-verdict');
+    v.textContent = verdict;
+    v.className = verdict === 'CLEAN' ? 'ok' : verdict === 'FINDINGS' ? 'bad' : '';
+  },
+});
+const bench = renderBench($('bench'));
+new IntersectionObserver(([e], o) => { if (e.isIntersecting) { bench.grow(); o.disconnect(); } }, { threshold: .3 }).observe($('bench'));
+</script>
+</body>
+</html>

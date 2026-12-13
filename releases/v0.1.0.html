@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent-factory v0.1.0: the first loop</title>
+<meta name="description" content="A short film of agent-factory 0.1.0: the front door, the build-and-break loop, black-box verifiers, the escalation valve and capability profiles.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 fill=%22%230A0A0A%22/><circle cx=%2250%22 cy=%2250%22 r=%2230%22 fill=%22none%22 stroke=%22%23A24BF5%22 stroke-width=%228%22/><circle cx=%2250%22 cy=%2220%22 r=%229%22 fill=%22%23fff%22/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Hanken+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/site.css">
+<link rel="stylesheet" href="../assets/film.css">
+<style>
+:root { --accent: #C49BFF; --film-a: #2A1656; --film-b: #160B30; }
+.stagelist { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; width: 100%; }
+@media (max-width: 700px) { .stagelist { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.stagelist span { border: 1px solid var(--line); border-radius: 8px; padding: 14px; font: 400 14px/1.2 var(--font-mono); color: var(--ink-faint); background: rgba(10,10,10,.5); }
+.stagelist span b { display: block; font: 400 30px/1 var(--font-display); color: var(--ink-soft); margin-bottom: 6px; }
+.stagelist span.back { border-color: #E8256E; }
+.trips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); width: 100%; }
+.trips div { background: rgba(10,10,10,.85); padding: 22px; }
+.trips strong { display: block; font: 400 52px/1 var(--font-display); color: var(--gold); margin-bottom: 8px; }
+.trips p { margin: 0; color: var(--ink-soft); font-size: 15px; }
+.map { width: 100%; font: 400 15px/2 var(--font-mono); }
+.map div { display: grid; grid-template-columns: 9ch 3ch minmax(0, 1fr); border-bottom: 1px solid var(--line); }
+.map .cap { color: var(--accent); } .map .arrow { color: var(--ink-faint); } .map .have { color: var(--ink-strong); } .map .gap { color: var(--gold); }
+</style>
+</head>
+<body class="film-page">
+<header class="top"><div class="wrap">
+  <a class="mark" href="../"><b aria-hidden="true"></b>agent-factory</a>
+  <nav aria-label="Site"><a href="../">Explainer</a><a href="../changelog/" aria-current="page">Releases</a><a href="https://github.com/oh-eight/agent-factory/releases/tag/v0.1.0">GitHub release</a></nav>
+</div></header>
+
+<main class="film">
+  <canvas class="film-bg" id="bg" aria-hidden="true"></canvas>
+
+  <section class="scene" data-title="v0.1.0">
+    <span class="tag">agent-factory release, 28 October 2026</span>
+    <h1 class="big">v0.1.0</h1>
+    <p class="sub">The first public loop: one line in, a verified change out.</p>
+  </section>
+
+  <section class="scene" data-title="One line in">
+    <div class="cols">
+      <div>
+        <h2 class="mid">Everything starts with one command</h2>
+        <p class="sub">A sentence, a ticket key, a chat link, a PR or a CI build. Before it writes anything, the front door prints a three-line reading: what it saw, the intent it chose, and what it will do next.</p>
+      </div>
+      <div class="term"><div class="bar">claude · ~/code/sum-cli</div><pre class="sh"></pre></div>
+    </div>
+  </section>
+
+  <section class="scene" data-title="The loop">
+    <div style="width:100%">
+      <h2 class="mid">Build, break, repeat</h2>
+      <p class="sub" style="margin-bottom:28px">Eight stages. Verify is the only gate that sends a ticket back. It goes forward on a clean verdict and nothing else.</p>
+      <div class="stagelist">
+        <span><b>prepare</b>map, gather, size</span><span><b>spec</b>claims, build, test</span><span class="v"><b>verify</b>try to break it</span><span><b>pr</b>open, describe</span>
+        <span><b>nurse</b>keep CI green</span><span><b>merge</b>behind a gate</span><span><b>sentinel</b>watch the deploy</span><span><b>learn</b>write the lesson</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="scene" data-title="Verifiers">
+    <div style="width:100%">
+      <h2 class="mid">They never see the code</h2>
+      <p class="sub" style="margin-bottom:28px">Each verifier gets the spec and the running change, nothing else. A claim passes when someone tried to break it and couldn't.</p>
+      <div class="row">
+        <div class="card"><span class="op">call fuzz</span><h3>Fuzzer</h3><p>Odd input at every functional claim.</p></div>
+        <div class="card"><span class="op">call attack</span><h3>Attacker</h3><p>Injection, escapes, what should be refused.</p></div>
+        <div class="card"><span class="op">call read</span><h3>Stranger</h3><p>Never saw the ticket. Reads it like a new user.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="scene" data-title="The valve">
+    <div class="cols">
+      <div>
+        <h2 class="mid">A loop that can't stop is a bill</h2>
+        <p class="sub">So it escalates. Anything other than a clean pass trips the valve, and the run hands you one question.</p>
+      </div>
+      <div class="trips">
+        <div><strong>5</strong><p>rounds by default. The sixth never starts.</p></div>
+        <div><strong>×2</strong><p>the same finding twice in a row: the spec is wrong.</p></div>
+        <div><strong>$</strong><p>agents, minutes and passes each have a ceiling.</p></div>
+        <div><strong>?</strong><p>one question, then <code>go</code>.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="scene" data-title="Profiles">
+    <div class="cols">
+      <div>
+        <h2 class="mid">Capabilities, not vendors</h2>
+        <p class="sub">The factory asks for capabilities. On first run it maps each one to what this machine has, and names the gaps instead of failing quietly.</p>
+      </div>
+      <div class="map" aria-label="Example profile">
+        <div><span class="cap">tracker</span><span class="arrow">→</span><span class="have">file tracker under ~/.factory</span></div>
+        <div><span class="cap">pr</span><span class="arrow">→</span><span class="have">gh, signed in</span></div>
+        <div><span class="cap">ci</span><span class="arrow">→</span><span class="have">checks on the PR</span></div>
+        <div><span class="cap">obs</span><span class="arrow">→</span><span class="gap">none: sentinel skipped</span></div>
+        <div><span class="cap">deploy</span><span class="arrow">→</span><span class="gap">none: clock starts at merge</span></div>
+        <div><span class="cap">code</span><span class="arrow">→</span><span class="have">rg, local</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="scene center" data-title="Get it">
+    <span class="tag">v0.1.0</span>
+    <h2 class="big">First light</h2>
+    <div class="term" style="max-width:560px;margin-top:30px;text-align:left"><div class="bar">zsh</div><pre>git checkout v0.1.0 && ./install.sh</pre></div>
+    <p class="credits">Next: <a href="v0.2.0.html">v0.2.0</a> · <a href="../changelog/">Changelog</a> · <a href="https://github.com/oh-eight/agent-factory/releases/tag/v0.1.0">GitHub release</a></p>
+  </section>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script src="../assets/film.js"></script>
+<script type="module">
+import { mountLoop } from '../assets/loop3d.js';
+mountLoop(document.getElementById('bg'), { accent: '#A24BF5', distance: 12, tilt: 1.15 });
+
+const sh = `› /intake-oss "add a sum command that adds its integer arguments"
+
+reading: 1 input: free text
+intent:  new
+action:  draft ticket LOCAL-1, then pipeline LOCAL-1`;
+
+const enter = (tl, q) => tl.from(q('.mid'), { x: -40, opacity: 0, duration: .7 }).from(q('.sub'), { opacity: 0, duration: .6 }, '<.2');
+
+Film.run([
+  { hold: 1.6, build(tl, q) {
+    tl.from(q('.tag'), { y: 20, opacity: 0, duration: .6 })
+      .from(q('.big'), { y: 80, opacity: 0, duration: 1, ease: 'power3.out' }, '<.1')
+      .from(q('.sub'), { opacity: 0, y: 16, duration: .7 }, '-=.4');
+  } },
+  { hold: 2.4, build(tl, q, el, H) { enter(tl, q); H.type(tl, q('.sh')[0], sh, 45); } },
+  { hold: 2, build(tl, q) {
+    const s = [...q('.stagelist span')];
+    enter(tl, q);
+    tl.from(s, { y: 20, opacity: 0, stagger: .08, duration: .4 });
+    const lit = (els) => tl.to(els, { borderColor: '#C49BFF', color: '#fff', duration: .25, stagger: .35 });
+    lit(s.slice(0, 3));
+    tl.to(s[2], { borderColor: '#E8256E', duration: .2 }).to(s.slice(0, 3), { borderColor: 'rgba(255,255,255,.12)', color: 'rgba(255,255,255,.42)', duration: .3 }, '+=.3');
+    lit(s);
+  } },
+  { hold: 2, build(tl, q) { enter(tl, q); tl.from(q('.card'), { y: 40, opacity: 0, stagger: .2, duration: .6 }); } },
+  { hold: 2, build(tl, q) { enter(tl, q); tl.from(q('.trips div'), { scale: .9, opacity: 0, stagger: .2, duration: .5 }); } },
+  { hold: 2, build(tl, q) { enter(tl, q); tl.from(q('.map div'), { x: 30, opacity: 0, stagger: .2, duration: .45 }); } },
+  { hold: 2, build(tl, q) {
+    tl.from(q('.tag'), { opacity: 0, duration: .4 }).from(q('.big'), { y: 60, opacity: 0, duration: .8, ease: 'power3.out' })
+      .from(q('.term'), { opacity: 0, y: 20, duration: .5 }).from(q('.credits'), { opacity: 0, duration: .5 });
+  } },
+]);
+</script>
+</body>
+</html>

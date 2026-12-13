@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent-factory releases and changelog</title>
+<meta name="description" content="Every agent-factory release, newest first, with a short film of what changed and the full changelog.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 fill=%22%230A0A0A%22/><circle cx=%2250%22 cy=%2250%22 r=%2230%22 fill=%22none%22 stroke=%22%23A24BF5%22 stroke-width=%228%22/><circle cx=%2250%22 cy=%2220%22 r=%229%22 fill=%22%23fff%22/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Hanken+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/site.css">
+<style>
+.head { background: var(--hero-grad); padding: clamp(80px, 12vw, 150px) 0 clamp(56px, 8vw, 96px); }
+.head .lede { margin-top: 24px; }
+.rel { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: clamp(28px, 5vw, 72px); padding: clamp(56px, 8vw, 96px) 0; border-top: 1px solid var(--line); }
+@media (max-width: 820px) { .rel { grid-template-columns: 1fr; } }
+.rel .side { position: sticky; top: 90px; align-self: start; }
+@media (max-width: 820px) { .rel .side { position: static; } }
+.rel .ver { font: 400 clamp(84px, 10vw, 132px)/.82 var(--font-display); display: block; }
+.rel time { display: block; color: var(--ink-soft); margin: 14px 0 22px; }
+.poster { display: block; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; position: relative; text-decoration: none; border: 1px solid var(--line); background: radial-gradient(100% 130% at 85% 0%, var(--pa) 0%, #0A0A0A 72%); }
+.poster .t { position: absolute; left: 18px; top: 16px; font-size: 14px; color: var(--ink-strong); max-width: 70%; }
+.poster .play { position: absolute; right: 16px; bottom: 16px; width: 52px; height: 52px; border-radius: 50%; border: 1px solid rgba(255,255,255,.85); display: grid; place-items: center; }
+.poster .play::before { content: ''; border-left: 13px solid #fff; border-top: 8px solid transparent; border-bottom: 8px solid transparent; margin-left: 4px; }
+.poster:hover .play { background: var(--ink); } .poster:hover .play::before { border-left-color: var(--bg); }
+.poster .ring { position: absolute; left: 18px; bottom: 18px; width: 64px; height: 64px; border-radius: 50%; border: 2px solid var(--pc); opacity: .8; }
+.poster .ring::after { content: ''; position: absolute; width: 10px; height: 10px; border-radius: 50%; background: #fff; top: -6px; left: 50%; margin-left: -5px; box-shadow: 0 0 12px var(--pc); }
+.rel h2 { font-size: clamp(28px, 3.4vw, 38px); }
+.rel h3 { font: 600 15px/1.2 var(--font-body); color: var(--ink-faint); margin: 30px 0 10px; }
+.rel ul { margin: 0; padding-left: 1.1em; }
+.rel li { margin: 8px 0; color: var(--ink-strong); max-width: 72ch; }
+.rel .links { margin-top: 28px; display: flex; gap: 12px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="mark" href="../"><b aria-hidden="true"></b>agent-factory</a>
+  <nav aria-label="Site"><a href="../">Explainer</a><a href="./" aria-current="page">Releases</a><a href="https://github.com/oh-eight/agent-factory">GitHub</a></nav>
+</div></header>
+
+<main>
+<section class="head"><div class="wrap">
+  <h1 class="display">Releases</h1>
+  <p class="lede">Every version of the factory, newest first. Each comes with a short film of what changed; the full notes are below it. To pin one, check out its tag and run <code>./install.sh</code>.</p>
+</div></section>
+
+<div class="wrap">
+  <article class="rel" id="v0.2.1">
+    <div class="side">
+      <span class="ver">v0.2.1</span>
+      <time datetime="2026-12-13">13 December 2026</time>
+      <a class="poster" href="../releases/v0.2.1.html" style="--pa:#3A2A0A;--pc:#F5D060"><span class="t">Watch: when a release fails</span><span class="ring"></span><span class="play" aria-hidden="true"></span></a>
+    </div>
+    <div>
+      <h2>When a release fails</h2>
+      <p class="muted">A patch release. Nothing in the engine changed.</p>
+      <h3>Added</h3>
+      <ul><li>README: how to recover a release whose workflow failed before, during or after publishing.</li></ul>
+      <div class="links"><a class="btn" href="../releases/v0.2.1.html">Watch the film</a><a class="btn" href="https://github.com/oh-eight/agent-factory/releases/tag/v0.2.1">GitHub release</a></div>
+    </div>
+  </article>
+
+  <article class="rel" id="v0.2.0">
+    <div class="side">
+      <span class="ver">v0.2.0</span>
+      <time datetime="2026-12-13">13 December 2026</time>
+      <a class="poster" href="../releases/v0.2.0.html" style="--pa:#0F3A36;--pc:#00C9A7"><span class="t">Watch: shorter loops</span><span class="ring"></span><span class="play" aria-hidden="true"></span></a>
+    </div>
+    <div>
+      <h2>Shorter loops</h2>
+      <p class="muted">On the toy repo's sum ticket, one run each, 0.2 reached a clean verdict in 1 round instead of 4, for $10.40 instead of $50.14. The light path didn't run on that ticket.</p>
+      <h3>Added</h3>
+      <ul>
+        <li>Light path for size-S code tickets (<code>scripts/light.py</code>): security review at light depth on a faster model, no spec critic, no stranger persona, fewer burn-in runs. A run turns full for good on a security claim or finding, a diff over 150 lines, two unclean rounds, or more than 25 spawns or 90 minutes. <code>light.mode: off</code> turns it off.</li>
+        <li>Delta verify rounds with fix, verify and spec lanes, so a round after the first rechecks only what changed and what looped.</li>
+        <li>Engine scripts for the verify loop: <code>spec.py</code>, <code>baseline.py</code>, <code>report.py</code> (plan, merge, lint, triage, finish), <code>mutate.py</code>, <code>costs.py</code>, and shell checks <code>valve.sh</code> and <code>check-status.sh</code>, with fixture and Python tests.</li>
+        <li>Claims are partitioned across verifier personas; rounds that cannot succeed stop early.</li>
+        <li><code>benchmark/compare.sh</code>: run one ticket through two versions on the toy repo and save speed, claims and cost.</li>
+        <li><code>VERSION</code>, a changelog, <code>install.sh --version</code>, and <code>scripts/version.py</code>, which stamps each run with the factory version and stops a run whose version changed in a way that may break it.</li>
+        <li>Release workflow: a pushed <code>v*</code> tag that matches <code>VERSION</code> is linted, tested and published as a GitHub release with a tarball.</li>
+      </ul>
+      <h3>Changed</h3>
+      <ul>
+        <li>The verification report lint moved from <code>lint-report.sh</code> to <code>report.py lint</code>; it exits 2 when an input cannot be read.</li>
+        <li>Escalation checks (the valve) and <code>status.json</code> validation are scripts instead of prose; a per-run budget raise is capped at twice the config.</li>
+        <li><code>install.sh</code> requires python3 3.8 or newer and links nothing without it.</li>
+      </ul>
+      <h3>Fixed</h3>
+      <ul>
+        <li>The nurse exits, including <code>pr.ready</code>, run from the heartbeat pass, and only while the run is still in nurse; green draft PRs leave draft before the merge gate.</li>
+        <li>Mutation runs with unapplied mutants count as incomplete; very large repositories use one worktree.</li>
+        <li>A failed verify setup reports the files it left and closes nothing in the ledger; invalid rounds are re-verified.</li>
+      </ul>
+      <div class="links"><a class="btn" href="../releases/v0.2.0.html">Watch the film</a><a class="btn" href="https://github.com/oh-eight/agent-factory/releases/tag/v0.2.0">GitHub release</a></div>
+    </div>
+  </article>
+
+  <article class="rel" id="v0.1.0">
+    <div class="side">
+      <span class="ver">v0.1.0</span>
+      <time datetime="2026-10-28">28 October 2026</time>
+      <a class="poster" href="../releases/v0.1.0.html" style="--pa:#2A1656;--pc:#C49BFF"><span class="t">Watch: the first loop</span><span class="ring"></span><span class="play" aria-hidden="true"></span></a>
+    </div>
+    <div>
+      <h2>The first loop</h2>
+      <p class="muted">First public version: the factory skills (the <code>intake-oss</code> front door, pipeline, prepare, spec-task, adversarial-review, nurses, sentinel, learner), the installer, the toy repo, the lints, and the explainer site.</p>
+      <div class="links"><a class="btn" href="../releases/v0.1.0.html">Watch the film</a><a class="btn" href="https://github.com/oh-eight/agent-factory/releases/tag/v0.1.0">GitHub release</a></div>
+    </div>
+  </article>
+</div>
+</main>
+
+<footer class="foot"><div class="wrap">
+  <span>agent-factory is open source. <a href="https://github.com/oh-eight/agent-factory">github.com/oh-eight/agent-factory</a></span>
+  <span>Built by <a href="https://0xe8.com">0xE8</a></span>
+</div></footer>
+</body>
+</html>
