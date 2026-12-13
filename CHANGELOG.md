@@ -8,6 +8,13 @@ version (see "Releases" in the README); a patch release never does.
 The top section is the next release's notes: `.github/workflows/release.yml`
 publishes the section whose heading matches the pushed tag.
 
+## [0.2.1] - 2026-12-13
+
+### Added
+
+- README: how to recover a release whose workflow failed before, during or
+  after publishing.
+
 ## [0.2.0] - 2026-12-13
 
 ### Added
@@ -56,5 +63,6 @@ First public version: the factory skills (intake-oss front door, pipeline,
 prepare, spec-task, adversarial-review, nurses, sentinel, learner), the
 installer, the toy repo, the lints, and the explainer site.
 
+[0.2.1]: https://github.com/oh-eight/agent-factory/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/oh-eight/agent-factory/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/oh-eight/agent-factory/releases/tag/v0.1.0
