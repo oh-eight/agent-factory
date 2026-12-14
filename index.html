@@ -65,6 +65,12 @@
 .release ul { padding-left: 1.1em; color: var(--ink-soft); }
 .release li { margin: 6px 0; }
 
+.doors { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); }
+.doors article { background: var(--bg-alt); padding: 30px 26px; }
+.doors .op { font: 500 13px/1 var(--font-mono); color: var(--teal); display: block; margin-bottom: 18px; }
+.doors h3 { font: 400 34px/1 var(--font-display); letter-spacing: .02em; text-transform: uppercase; margin-bottom: 12px; }
+.doors p { color: var(--ink-soft); margin: 0; font-size: 15.5px; }
+
 .caveat { margin-top: 34px; color: var(--ink-faint); font-size: 15px; max-width: 80ch; }
 
 .install { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 48px; align-items: center; }
@@ -80,6 +86,7 @@
   <nav aria-label="Site">
     <a href="#loop">The loop</a>
     <a href="#valve">The valve</a>
+    <a href="#front-door">Front door</a>
     <a href="#benchmark">Benchmark</a>
     <a href="changelog/">Releases</a>
     <a href="https://github.com/oh-eight/agent-factory">GitHub</a>
@@ -171,7 +178,24 @@ verdict <span id="ro-verdict">—</span></pre>
   </div>
 </section>
 
-<section class="band alt" id="benchmark">
+<section class="band alt" id="front-door">
+  <div class="wrap">
+    <header>
+      <div>
+        <h2>Everything starts with one command.</h2>
+        <p class="lede">One front door for any kind of input, one heartbeat for everything already running, and a factory that says what it can't do instead of quietly doing less.</p>
+      </div>
+    </header>
+    <div class="doors">
+      <article><span class="op">intake</span><h3>Anything in</h3><p>A sentence, a tracker key, a chat permalink, a doc link, a PR, a CI build, or several on one line. Before it writes anything it prints a three-line reading: what it saw, the intent it chose, the next action. If that's wrong, say so. Nothing has happened yet.</p></article>
+      <article><span class="op">profile.md</span><h3>Profiles, not vendors</h3><p>The factory asks for capabilities. On first run it looks at the tools in the session, the CLIs on your PATH and the repository's own signals, writes a profile mapping each capability to what this machine has, and asks one question about any gap that changes what it does.</p></article>
+      <article><span class="op">pipeline tick</span><h3>A heartbeat every fifteen minutes</h3><p>One tick runs whatever is due for every active run: nurse passes, deploy watch windows, factory shifts that fill free slots with the next ready tickets. Epics are planned into a dependency graph and their ready set runs in parallel.</p></article>
+      <article><span class="op">gaps</span><h3>Missing tools, named</h3><p>No tracker? It keeps tickets as files under the factory home. No observability? The sentinel is skipped and the dashboard says so. No way to open a PR? The run stops before that stage and names what it needs. Nothing fails silently.</p></article>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="benchmark">
   <div class="wrap">
     <header>
       <div>
@@ -185,7 +209,7 @@ verdict <span id="ro-verdict">—</span></pre>
   </div>
 </section>
 
-<section class="band" id="latest">
+<section class="band alt" id="latest">
   <div class="wrap release">
     <a class="poster" href="releases/v0.2.1.html" aria-label="Watch the v0.2.1 release film">
       <span class="t">Latest release, 13 Dec 2026</span>
@@ -205,7 +229,7 @@ verdict <span id="ro-verdict">—</span></pre>
   </div>
 </section>
 
-<section class="band alt" id="install">
+<section class="band" id="install">
   <div class="wrap install">
     <div>
       <h2>Install it, then type one line.</h2>
