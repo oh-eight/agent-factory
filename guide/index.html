@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How to use agent-factory</title>
+<meta name="description" content="Install agent-factory, run your first ticket, answer its gates and escalations, and run epics, batches and chat channels through it.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 fill=%22%230A0A0A%22/><circle cx=%2250%22 cy=%2250%22 r=%2230%22 fill=%22none%22 stroke=%22%23A24BF5%22 stroke-width=%228%22/><circle cx=%2250%22 cy=%2220%22 r=%229%22 fill=%22%23fff%22/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Hanken+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/site.css">
+<style>
+.head { background: var(--hero-grad); padding: clamp(80px, 12vw, 150px) 0 clamp(56px, 8vw, 96px); }
+.head .lede { margin-top: 24px; }
+.guide { display: grid; grid-template-columns: minmax(0, 250px) minmax(0, 1fr); gap: clamp(28px, 5vw, 80px); padding-bottom: 40px; }
+@media (max-width: 900px) { .guide { grid-template-columns: 1fr; } }
+.toc { position: sticky; top: 90px; align-self: start; padding-top: clamp(56px, 8vw, 96px); }
+@media (max-width: 900px) { .toc { position: static; padding-top: 40px; } }
+.toc ol { list-style: none; margin: 0; padding: 0; counter-reset: step; }
+.toc li { counter-increment: step; }
+.toc a { display: grid; grid-template-columns: 2.2ch 1fr; gap: 10px; padding: 7px 0; color: var(--ink-soft); text-decoration: none; font-size: 15px; line-height: 1.35; }
+.toc a::before { content: counter(step); font: 400 20px/1 var(--font-display); color: var(--ink-faint); padding-top: 1px; }
+.toc a:hover, .toc a.on { color: var(--ink); }
+.toc a.on::before { color: var(--lilac); }
+.step { padding: clamp(56px, 8vw, 96px) 0; border-top: 1px solid var(--line); }
+.step:first-child { border-top: 0; }
+.step .n { font: 400 clamp(56px, 7vw, 88px)/.8 var(--font-display); color: rgba(255,255,255,.08); display: block; margin-bottom: 10px; }
+.step h3 { margin-top: 40px; }
+.step .term { margin: 22px 0 26px; max-width: 760px; }
+.step ul, .step ol.plain { padding-left: 1.15em; max-width: 68ch; }
+.step li { margin: 8px 0; color: var(--ink-strong); }
+.tbl { width: 100%; max-width: 820px; border-collapse: collapse; margin: 22px 0 26px; font-size: 15.5px; }
+.tbl th { text-align: left; font-weight: 600; color: var(--ink-faint); font-size: 14px; padding: 0 16px 10px 0; border-bottom: 1px solid var(--line); }
+.tbl td { padding: 12px 16px 12px 0; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--ink-strong); }
+.tbl td:first-child { white-space: nowrap; }
+@media (max-width: 640px) { .tbl td:first-child { white-space: normal; } .tbl, .tbl tbody, .tbl tr, .tbl td { display: block; } .tbl thead { display: none; } .tbl td { border: 0; padding: 2px 0; } .tbl tr { padding: 12px 0; border-bottom: 1px solid var(--line); } .tbl td:nth-child(2):not(:last-child) { color: var(--ink-soft); font-size: 14px; } .tbl td:nth-child(2):not(:last-child)::before { content: "Default: "; } }
+.note { border-left: 3px solid var(--gold); padding: 4px 0 4px 18px; color: var(--ink-strong); max-width: 68ch; margin: 24px 0; }
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="mark" href="../"><b aria-hidden="true"></b>agent-factory</a>
+  <nav aria-label="Site"><a href="../">Explainer</a><a href="./" aria-current="page">Guide</a><a href="../changelog/">Releases</a><a href="https://github.com/oh-eight/agent-factory">GitHub</a></nav>
+</div></header>
+
+<main>
+<section class="head"><div class="wrap">
+  <h1 class="display">How to use it</h1>
+  <p class="lede">You talk to the factory through one command, <code>/intake-oss</code>, in Claude Code, Cursor or Codex. This guide goes from installing it to running whole epics, in the order you'll need each part.</p>
+</div></section>
+
+<div class="wrap guide">
+  <aside class="toc" aria-label="Steps">
+    <ol>
+      <li><a href="#install">Install it</a></li>
+      <li><a href="#first-run">Let it find your tools</a></li>
+      <li><a href="#ticket">Run your first ticket</a></li>
+      <li><a href="#watch">Follow a run</a></li>
+      <li><a href="#answer">Answer when it asks</a></li>
+      <li><a href="#bigger">Run more than one ticket</a></li>
+      <li><a href="#config">Change how it behaves</a></li>
+      <li><a href="#skills">Know the skills</a></li>
+      <li><a href="#trouble">When something goes wrong</a></li>
+    </ol>
+  </aside>
+
+  <div>
+    <section class="step" id="install">
+      <span class="n" aria-hidden="true">1</span>
+      <h2>Install it</h2>
+      <p>The factory is a folder of skills. The installer links them into every harness it finds on your machine, so the checked-out commit is the version you run.</p>
+      <div class="term"><div class="bar">terminal</div><pre>git clone https://github.com/oh-eight/agent-factory ~/projects/agent-factory
+cd ~/projects/agent-factory
+git checkout v0.2.1      <span class="c"># optional: pin a release</span>
+./install.sh             <span class="c"># links skills into ~/.claude, ~/.cursor and ~/.agents</span>
+./install.sh --check     <span class="c"># shows the version and what is linked where</span></pre></div>
+      <p>You need <code>git</code>, <code>rg</code>, <code>jq</code> and Python 3.8 or newer. To get pull requests and CI, log in to the GitHub or GitLab CLI. Without one, runs stop before the PR stage and say so.</p>
+      <p>Pass <code>--target claude</code>, <code>cursor</code> or <code>codex</code> to install into one harness only. <code>./install.sh --uninstall</code> removes the links.</p>
+    </section>
+
+    <section class="step" id="first-run">
+      <span class="n" aria-hidden="true">2</span>
+      <h2>Let it find your tools</h2>
+      <p>Open your harness and type the command with nothing after it:</p>
+      <div class="term"><div class="bar">claude code</div><pre><span class="hl">/intake-oss</span></pre></div>
+      <p>The first time, it looks for what this machine can do: the MCP tools in your session, the command-line tools on your <code>PATH</code> and whether they're logged in, and the CI and host of the repository you're in. Then it asks at most one question, covering only what it couldn't decide:</p>
+      <ul>
+        <li>which tracker to use, when it found two or none;</li>
+        <li>whether to send you chat messages, when it found a chat tool;</li>
+        <li>whether it may merge without asking you.</li>
+      </ul>
+      <p>It saves the answers in <code>~/.factory/config.json</code> and <code>~/.factory/profile.md</code>, then prints one line per capability and a list of gaps, each with what it will do instead.</p>
+      <p>The factory never asks for a particular vendor. Each stage asks for a capability (a tracker, PRs, CI, chat, observability) and the profile names the tool that provides it here. If you have no tracker, tickets are markdown files under <code>~/.factory/tickets/</code> with keys like <code>LOCAL-1</code>.</p>
+      <div class="term"><div class="bar">later, if your tools change</div><pre>/intake-oss config rediscover        <span class="c"># look again, ask only about new gaps</span>
+/intake-oss config ignore &lt;name&gt;     <span class="c"># skip a tool family or MCP server</span></pre></div>
+    </section>
+
+    <section class="step" id="ticket">
+      <span class="n" aria-hidden="true">3</span>
+      <h2>Run your first ticket</h2>
+      <p>From inside the repository you want changed, type the command and the work. The input can be any of these, or several on one line:</p>
+      <table class="tbl">
+        <thead><tr><th>You give it</th><th>For example</th></tr></thead>
+        <tbody>
+          <tr><td>a sentence</td><td><code>/intake-oss add a sum command that adds its integer arguments</code></td></tr>
+          <tr><td>a ticket</td><td><code>/intake-oss ABC-12</code>, <code>#41</code>, <code>owner/repo#41</code> or the ticket's URL</td></tr>
+          <tr><td>a chat thread or doc</td><td>a permalink or link; it becomes the source for a new ticket</td></tr>
+          <tr><td>your own PR or a CI build</td><td>picks the PR up at the nursing stage and keeps it green</td></tr>
+        </tbody>
+      </table>
+      <p>Before it writes anything, it prints a reading of what it understood:</p>
+      <div class="term"><div class="bar">the reading</div><pre><span class="k">reading:</span> 2 inputs: tracker item ABC-12, chat thread (3 messages)
+<span class="k">intent:</span>  new (ABC-12 is open with no run; the thread adds the brief)
+<span class="k">action:</span>  draft ticket in project ABC, then pipeline</pre></div>
+      <p>If the reading is wrong, say so. Nothing has happened yet.</p>
+      <h3>Thin briefs get questions first</h3>
+      <p>A brief like "make uploads faster" or an empty ticket doesn't go straight to the build. The factory asks up to five questions about what's missing (the outcome, how to tell it's done, the scope, an open decision), each with concrete options and its best guess first. Your answers become the ticket.</p>
+      <div class="term"><div class="bar">ask for the interview yourself</div><pre>/intake-oss refine make uploads faster   <span class="c"># before a ticket exists</span>
+/intake-oss ABC-12 refine                <span class="c"># on a run that already exists</span></pre></div>
+      <h3>What happens next</h3>
+      <p>Then the ticket goes round the loop on its own:</p>
+      <ol class="plain">
+        <li>It writes a spec of claims a stranger could check.</li>
+        <li>It builds the change and tests it.</li>
+        <li>Verifiers who never see the code try to break it, and it goes round again until they can't.</li>
+        <li>It opens a draft PR, keeps CI green and answers review comments.</li>
+        <li>It merges when you say so, watches the deploy, and writes down what it learned.</li>
+      </ol>
+      <p>Small tickets take a lighter path with fewer reviewers. They switch to the full path as soon as they turn out bigger than they looked.</p>
+    </section>
+
+    <section class="step" id="watch">
+      <span class="n" aria-hidden="true">4</span>
+      <h2>Follow a run</h2>
+      <p>Type the command with nothing after it at any time to see the dashboard. It also picks up any run that stalled.</p>
+      <div class="term"><div class="bar">/intake-oss</div><pre><span class="k">## Needs you</span>
+| ABC-12 | gate merge | PR #41 green, sanity MATCH, 1 approval. Merge? | <span class="ok">/intake-oss ABC-12 go</span> |
+
+<span class="k">## Running</span>
+| ABC-14 | code | verify | round 2 | 3 findings sent back | spec-task |</pre></div>
+      <p>"Needs you" always comes first, and every row in it ends with the exact command to type.</p>
+      <p>Once a run has a PR, a heartbeat takes over: every 15 minutes it reads CI, review comments and deploys and moves each run along. The factory starts the heartbeat itself the first time it's needed, and stops it after a day with nothing to do. To run one pass by hand, type <code>/intake-oss tick</code>.</p>
+      <p>Everything a run produces stays in <code>~/.factory/&lt;KEY&gt;/</code>, never in your repository: the spec, the build summary, each verification round, the PR body and a log. <code>status.json</code> there says which stage the run is in.</p>
+    </section>
+
+    <section class="step" id="answer">
+      <span class="n" aria-hidden="true">5</span>
+      <h2>Answer when it asks</h2>
+      <p>The factory stops for you in two cases. A <strong>gate</strong> is a stop you chose in advance. An <strong>escalation</strong> is the factory asking for help because it couldn't finish on its own.</p>
+      <h3>Gates</h3>
+      <p>By default the only gate is before merging. You can add more:</p>
+      <table class="tbl">
+        <thead><tr><th>Gate</th><th>It stops</th></tr></thead>
+        <tbody>
+          <tr><td><code>ticket</code></td><td>before it creates tickets in your tracker</td></tr>
+          <tr><td><code>spec</code></td><td>after the spec is written, before anything is built</td></tr>
+          <tr><td><code>pr</code></td><td>before it opens the pull request</td></tr>
+          <tr><td><code>merge</code></td><td>before it merges (on unless you chose unattended merge)</td></tr>
+        </tbody>
+      </table>
+      <p>Change the gates for every run with <code>/intake-oss config gates spec,merge</code>, or for one run with <code>/intake-oss ABC-12 gates spec,merge</code>.</p>
+      <h3>Escalations</h3>
+      <p>Each verification round either comes back clean or sends what it found back to the builder. The loop stops and asks you one question when:</p>
+      <ul>
+        <li>it has gone five rounds;</li>
+        <li>the same finding comes back twice;</li>
+        <li>it ran out of budget;</li>
+        <li>it needs a decision only you can make.</li>
+      </ul>
+      <div class="term"><div class="bar">replying to a run</div><pre>/intake-oss ABC-12 go                  <span class="c"># pass the gate, or reopen a stopped run</span>
+/intake-oss ABC-12 stop                <span class="c"># park it; the heartbeat leaves it alone</span>
+/intake-oss ABC-12 answer: +3 is an integer
+/intake-oss ABC-12 base release-2.4     <span class="c"># any instruction; the next stage reads it</span></pre></div>
+      <p>Instructions are free text. A few have a fixed meaning: <code>gates …</code>, <code>repo &lt;path&gt;</code>, <code>base &lt;branch&gt;</code>, <code>skip &lt;role&gt;</code> and <code>answer: …</code>. You can't skip the verifiers.</p>
+    </section>
+
+    <section class="step" id="bigger">
+      <span class="n" aria-hidden="true">6</span>
+      <h2>Run more than one ticket</h2>
+      <h3>An epic</h3>
+      <p>Give it an epic, milestone or project key, or a brief too big for one ticket. If the epic is empty, the factory plans its tickets and shows you the plan behind the <code>ticket</code> gate. If it already has tickets, it checks each one has a type, a size and a definition of done, and leaves one comment per ticket. It then works out which tickets block which and runs the ones that are ready.</p>
+      <div class="term"><div class="bar">an epic</div><pre>/intake-oss ABC-100</pre></div>
+      <h3>A batch</h3>
+      <p>Several unrelated asks on one line become several tickets. If your setup can start sessions in parallel, each ticket gets its own, up to the <code>parallel</code> limit (2 by default). Otherwise they run one after another.</p>
+      <h3>Tickets someone labelled</h3>
+      <p>The dispatcher can also work through every ticket that carries the <code>factory-auto</code> label in your tracker. It marks each one with <code>factory-running</code>, <code>factory-gated</code> or <code>factory-blocked</code>, so your team can see what it's doing.</p>
+      <div class="term"><div class="bar">a labelled queue</div><pre>factory --label factory-auto --parallel 3</pre></div>
+      <h3>A chat channel</h3>
+      <p>List channels in the config and the heartbeat reads them. Each new message becomes a ticket, and it replies in the thread with the ticket key, or with one question when the ask is unclear. Turn on <code>chat_auto_dispatch</code> to have those tickets start right away.</p>
+      <div class="term"><div class="bar">a channel</div><pre>/intake-oss config watch the #build-requests channel</pre></div>
+    </section>
+
+    <section class="step" id="config">
+      <span class="n" aria-hidden="true">7</span>
+      <h2>Change how it behaves</h2>
+      <p>Change a setting by describing it in a sentence. The factory shows the change before it saves it. <code>/intake-oss config</code> on its own prints every setting and where its value came from.</p>
+      <div class="term"><div class="bar">config by sentence</div><pre>/intake-oss config default project ABC
+/intake-oss config parallel 3
+/intake-oss config turn mutation off</pre></div>
+      <table class="tbl">
+        <thead><tr><th>Setting</th><th>Default</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td><code>gates</code></td><td>merge</td><td>where it stops for you</td></tr>
+          <tr><td><code>auto_merge</code></td><td>off</td><td>merge with no gate (only when <code>merge</code> isn't in the gates)</td></tr>
+          <tr><td><code>pr_ready</code></td><td>off</td><td>open PRs ready for review instead of as drafts</td></tr>
+          <tr><td><code>parallel</code></td><td>2</td><td>tickets running at once</td></tr>
+          <tr><td><code>budget.max_rounds</code></td><td>5</td><td>verify rounds before it escalates; there are also limits on spawns and minutes</td></tr>
+          <tr><td><code>light.mode</code></td><td>auto</td><td><code>off</code> sends every ticket down the full path</td></tr>
+          <tr><td><code>refine.mode</code></td><td>auto</td><td><code>always</code> interviews you on every brief, <code>off</code> never does</td></tr>
+          <tr><td><code>offline</code></td><td>off</td><td>a dry run: files are written, nothing reaches your tracker, chat or PRs</td></tr>
+          <tr><td><code>learner.apply_config</code></td><td>on</td><td>let it tune a few marked settings from what it learned</td></tr>
+        </tbody>
+      </table>
+      <p>When the learner changes a setting, the dashboard lists the change. When the same lesson comes up twice, it opens a draft PR against the factory's own instructions instead of changing anything on its own.</p>
+    </section>
+
+    <section class="step" id="skills">
+      <span class="n" aria-hidden="true">8</span>
+      <h2>Know the skills</h2>
+      <p>You only type <code>/intake-oss</code>, which calls the other skills for you. You call one by name only to debug a single pass.</p>
+      <table class="tbl">
+        <thead><tr><th>Skill</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td><code>intake-oss</code></td><td>The front door: reads your input, finds your tools, writes or loads tickets</td></tr>
+          <tr><td><code>ticket-refiner</code></td><td>Interviews you about a thin brief</td></tr>
+          <tr><td><code>pipeline</code></td><td>Moves one ticket through its stages, and runs the heartbeat and the dashboard</td></tr>
+          <tr><td><code>prepare</code></td><td>Maps the repository, gathers context, sizes the ticket and splits it when it is too big</td></tr>
+          <tr><td><code>spec-task</code></td><td>Writes and checks the spec, then builds, tests, reviews and stress-tests the change</td></tr>
+          <tr><td><code>adversarial-review</code></td><td>One round of black-box verification by a fuzzer, an attacker and a stranger</td></tr>
+          <tr><td><code>build-nurse</code></td><td>Reads CI, retries known flakes, sends real failures back to the loop</td></tr>
+          <tr><td><code>review-nurse</code></td><td>Answers review comments, fixes small ones, sends behaviour changes back to the loop</td></tr>
+          <tr><td><code>pr-sanity-check</code></td><td>Checks once that the PR description matches the diff</td></tr>
+          <tr><td><code>deploy-sentinel</code></td><td>Watches errors, latency, alerts and incidents after the deploy</td></tr>
+          <tr><td><code>learner</code></td><td>Writes a lesson from the run and tunes settings</td></tr>
+          <tr><td><code>epic-intake</code></td><td>Plans an epic's tickets or fills them in, and works out which block which</td></tr>
+          <tr><td><code>factory</code></td><td>Runs ready or labelled tickets in parallel sessions</td></tr>
+          <tr><td><code>chat-intake</code></td><td>Turns messages in a watched channel into tickets</td></tr>
+        </tbody>
+      </table>
+      <div class="term"><div class="bar">debugging one pass</div><pre>pipeline ABC-12          <span class="c"># resume one run</span>
+build-nurse #41          <span class="c"># one CI pass on a PR</span>
+deploy-sentinel ABC-12   <span class="c"># one watch pass</span>
+chat-intake #build-requests --dry-run</pre></div>
+    </section>
+
+    <section class="step" id="trouble">
+      <span class="n" aria-hidden="true">9</span>
+      <h2>When something goes wrong</h2>
+      <table class="tbl">
+        <thead><tr><th>You see</th><th>Do this</th></tr></thead>
+        <tbody>
+          <tr><td>A run hasn't moved</td><td>Type <code>/intake-oss</code>. It resumes any run whose lock is more than two hours old.</td></tr>
+          <tr><td>The dashboard lists a gap</td><td>Log in to the missing tool or add it, then run <code>/intake-oss config rediscover</code>.</td></tr>
+          <tr><td>The run stopped before the PR</td><td>No logged-in GitHub or GitLab CLI. Log in, run <code>/intake-oss config rediscover</code>, then <code>/intake-oss ABC-12 go</code>.</td></tr>
+          <tr><td>It escalated after an upgrade</td><td>The run started on a version that doesn't match the one installed. Check that version out again, or carry on with <code>/intake-oss ABC-12 accept the new factory version</code>.</td></tr>
+          <tr><td>It read your input wrong</td><td>Say so at the reading. Nothing is written before it.</td></tr>
+        </tbody>
+      </table>
+      <p class="note">To see it work before pointing it at real code, run <code>tests/toy-repo.sh</code> in the factory checkout. It creates a small repository with one deliberate gap. Set <code>offline</code> to true, then from inside the toy repo run <code>/intake-oss add a sum command that adds its integer arguments</code>. The first round should find the gap and the second should come back clean.</p>
+    </section>
+  </div>
+</div>
+</main>
+
+<footer class="foot"><div class="wrap">
+  <span>agent-factory is open source. <a href="https://github.com/oh-eight/agent-factory">github.com/oh-eight/agent-factory</a></span>
+  <span>Built by <a href="https://0xe8.com">0xE8</a></span>
+</div></footer>
+<script>
+(() => {
+  const links = [...document.querySelectorAll('.toc a')];
+  const byId = new Map(links.map(a => [a.hash.slice(1), a]));
+  const io = new IntersectionObserver(entries => {
+    for (const e of entries) if (e.isIntersecting) {
+      links.forEach(a => a.classList.remove('on'));
+      byId.get(e.target.id)?.classList.add('on');
+    }
+  }, { rootMargin: '-30% 0px -60% 0px' });
+  document.querySelectorAll('.step').forEach(s => io.observe(s));
+})();
+</script>
+</body>
+</html>
