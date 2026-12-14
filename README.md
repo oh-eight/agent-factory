@@ -245,6 +245,8 @@ To cut a release:
    `git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`.
    `.github/workflows/release.yml` checks that the tag matches `VERSION`,
    runs `tests/lint.sh`, and publishes the release.
+4. Once the release is out, ask Claude Code for the release film (the
+   `release-film` skill) and push `gh-pages`.
 
 If the release workflow fails, find the failed step with
 `gh run list --workflow release.yml` and `gh run view <run id> --log-failed`,
@@ -272,16 +274,20 @@ then:
 
 ## Site
 
-An animated explainer of the loop lives in `site/` (a Zola site) and is
-published to GitHub Pages at <https://oh-eight.github.io/agent-factory/> by
-`.github/workflows/pages.yml` on every push to `main` that touches `site/`.
-Pages must be set to deploy from GitHub Actions once in the repository
-settings. Locally:
+The explainer, the changelog and a short film for every release live on the
+`gh-pages` branch, a static site with no build step, which GitHub Pages
+serves at <https://oh-eight.github.io/agent-factory/>. To work on it, check
+the branch out next to main and serve it:
 
 ```bash
-zola --root site serve    # http://127.0.0.1:1111
-zola --root site build    # writes site/public/ (ignored by git)
+git worktree add .pages gh-pages
+python3 -m http.server 8765 --directory .pages    # http://127.0.0.1:8765
 ```
+
+Pushing `gh-pages` publishes it. The `release-film` skill in
+`.claude/skills/` adds a release to the site: it scaffolds the film from the
+changelog, updates the changelog page and the explainer, and walks through
+writing and checking the scenes.
 
 ## Lints and the toy repo
 
