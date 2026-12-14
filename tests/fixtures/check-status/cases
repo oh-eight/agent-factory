@@ -48,7 +48,7 @@ patch:
 -  "gaps": [],
 -  "lock": {"owner": null, "since": null},
 -  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
--  "history": [{"ts": "…", "event": "created from /intake"}]
+-  "history": [{"ts": "…", "event": "created from /factory"}]
 -}
 +{"key": "T-1", "mode": "code", "stage": "prepare", "round": 1}
 
@@ -85,7 +85,7 @@ patch:
 -  "gaps": [],
 -  "lock": {"owner": null, "since": null},
 -  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
--  "history": [{"ts": "…", "event": "created from /intake"}]
+-  "history": [{"ts": "…", "event": "created from /factory"}]
 -}
 +{
 +	"key": "T-1",
@@ -127,7 +127,7 @@ patch:
 -  "gaps": [],
 -  "lock": {"owner": null, "since": null},
 -  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
--  "history": [{"ts": "…", "event": "created from /intake"}]
+-  "history": [{"ts": "…", "event": "created from /factory"}]
 -}
 +{"key": "K", "mode": "code", "stage": "gated", "round": 3, "epic": null, "pending_gate": "merge", "x_custom": {"a": [1]}, "lock": {"owner": null, "since": null}, "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 12.5}}
 
@@ -164,7 +164,7 @@ patch:
 -  "gaps": [],
 -  "lock": {"owner": null, "since": null},
 -  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
--  "history": [{"ts": "…", "event": "created from /intake"}]
+-  "history": [{"ts": "…", "event": "created from /factory"}]
 -}
 +{"key": "K", "mode": "epic", "stage": "planned", "round": 1}
 
@@ -386,7 +386,7 @@ patch:
 -  "gaps": [],
 -  "lock": {"owner": null, "since": null},
 -  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
--  "history": [{"ts": "…", "event": "created from /intake"}]
+-  "history": [{"ts": "…", "event": "created from /factory"}]
 -}
 +{"mode": "x", "stage": 7, "round": 0}
 
@@ -435,7 +435,7 @@ patch:
 -  "gaps": [],
 -  "lock": {"owner": null, "since": null},
 -  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
--  "history": [{"ts": "…", "event": "created from /intake"}]
+-  "history": [{"ts": "…", "event": "created from /factory"}]
 -}
 +{"key": "", "profile": 1, "mode": "code", "epic": false, "stage": "prepare", "round": 1.5, "harness": null, "repo": [], "children": {}, "pending_gate": 3, "costs": {"spawns": -1, "by_stage": [], "wall_minutes": "0"}, "history": "x"}
 
@@ -485,7 +485,7 @@ patch:
 -  "gaps": [],
 -  "lock": {"owner": null, "since": null},
 -  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
--  "history": [{"ts": "…", "event": "created from /intake"}]
+-  "history": [{"ts": "…", "event": "created from /factory"}]
 -}
 +{"key": "K", "mode": "code", "stage": "prepare", "round": 1, "branch": 1, "ticket": 1, "pr": 1, "nurse": 1, "review": 1, "sanity": 1, "sentinel": 1, "gates": 1, "overrides": 1, "budget": [], "instructions": 1, "gaps": 1, "lock": 1}
 
@@ -523,7 +523,7 @@ patch:
 -  "gaps": [],
 -  "lock": {"owner": null, "since": null},
 -  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
--  "history": [{"ts": "…", "event": "created from /intake"}]
+-  "history": [{"ts": "…", "event": "created from /factory"}]
 -}
 +{"key": "K", "mode": "code", "stage": "prepare", "round": 1, "costs": 5}
 
@@ -541,7 +541,7 @@ patch:
    "lock": {"owner": null, "since": null},
 -  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
 +  "costs": {"spawns": null, "by_stage": {}, "wall_minutes": 0},
-   "history": [{"ts": "…", "event": "created from /intake"}]
+   "history": [{"ts": "…", "event": "created from /factory"}]
  }
 
 === costs-wall-minutes-negative
@@ -558,7 +558,7 @@ patch:
    "lock": {"owner": null, "since": null},
 -  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
 +  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": -5},
-   "history": [{"ts": "…", "event": "created from /intake"}]
+   "history": [{"ts": "…", "event": "created from /factory"}]
  }
 
 === root-not-json
@@ -595,7 +595,7 @@ patch:
 -  "gaps": [],
 -  "lock": {"owner": null, "since": null},
 -  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
--  "history": [{"ts": "…", "event": "created from /intake"}]
+-  "history": [{"ts": "…", "event": "created from /factory"}]
 -}
 +{
 \ No newline at end of file
@@ -634,7 +634,7 @@ patch:
 -  "gaps": [],
 -  "lock": {"owner": null, "since": null},
 -  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
--  "history": [{"ts": "…", "event": "created from /intake"}]
+-  "history": [{"ts": "…", "event": "created from /factory"}]
 -}
 
 === root-two-values
@@ -671,7 +671,7 @@ patch:
 -  "gaps": [],
 -  "lock": {"owner": null, "since": null},
 -  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
--  "history": [{"ts": "…", "event": "created from /intake"}]
+-  "history": [{"ts": "…", "event": "created from /factory"}]
 -}
 +{}{}
 \ No newline at end of file
@@ -710,7 +710,7 @@ patch:
 -  "gaps": [],
 -  "lock": {"owner": null, "since": null},
 -  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
--  "history": [{"ts": "…", "event": "created from /intake"}]
+-  "history": [{"ts": "…", "event": "created from /factory"}]
 -}
 +[]
 
@@ -748,7 +748,7 @@ patch:
 -  "gaps": [],
 -  "lock": {"owner": null, "since": null},
 -  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
--  "history": [{"ts": "…", "event": "created from /intake"}]
+-  "history": [{"ts": "…", "event": "created from /factory"}]
 -}
 +null
 
@@ -827,7 +827,7 @@ patch:
    "lock": {"owner": null, "since": null},
 -  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
 +  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": NaN},
-   "history": [{"ts": "…", "event": "created from /intake"}]
+   "history": [{"ts": "…", "event": "created from /factory"}]
  }
 
 === root-plus-sign
@@ -862,7 +862,7 @@ patch:
    "lock": {"owner": null, "since": null},
 -  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
 +  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": .5},
-   "history": [{"ts": "…", "event": "created from /intake"}]
+   "history": [{"ts": "…", "event": "created from /factory"}]
  }
 
 === root-trailing-dot
@@ -879,7 +879,7 @@ patch:
    "lock": {"owner": null, "since": null},
 -  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
 +  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 1.},
-   "history": [{"ts": "…", "event": "created from /intake"}]
+   "history": [{"ts": "…", "event": "created from /factory"}]
  }
 
 === root-invalid-utf8
@@ -921,7 +921,7 @@ patch:
    "lock": {"owner": null, "since": null},
 -  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
 +  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 12.5e-1},
-   "history": [{"ts": "…", "event": "created from /intake"}]
+   "history": [{"ts": "…", "event": "created from /factory"}]
  }
 
 === root-nan-after-escaped-quote
@@ -939,7 +939,7 @@ patch:
 -  "lock": {"owner": null, "since": null},
 +  "lock": {"owner": null, "since": null}, "k\"": NaN,
    "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
-   "history": [{"ts": "…", "event": "created from /intake"}]
+   "history": [{"ts": "…", "event": "created from /factory"}]
  }
 
 === root-utf8-above-u10ffff

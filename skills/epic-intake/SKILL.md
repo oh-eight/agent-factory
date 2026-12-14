@@ -1,6 +1,6 @@
 ---
 name: epic-intake
-description: Turn a container of work items (epic, milestone, project, goal) into a dependency graph the factory can dispatch. Plans tickets when the container is empty, enriches existing children with one owned comment each when it is not, routes every child by work type, and reports on the container. Invoked by a front door (/intake or /intake-oss) when a tracker key is a container (tracker.hierarchy_level ≥ 1); run by name only to debug (`epic-intake KEY --dry-run`).
+description: Turn a container of work items (epic, milestone, project, goal) into a dependency graph the factory can dispatch. Plans tickets when the container is empty, enriches existing children with one owned comment each when it is not, routes every child by work type, and reports on the container. Invoked by a front door (/factory) when a tracker key is a container (tracker.hierarchy_level ≥ 1); run by name only to debug (`epic-intake KEY --dry-run`).
 argument-hint: "<KEY> [--run] [--stack] [--rewrite] [--dry-run] [--include-done]"
 metadata:
   tags: [factory, epics, planning, tracker, orchestrator]
@@ -11,7 +11,7 @@ metadata:
 A container is a tracker item whose children are the work. This skill reads
 the container, makes sure every child is something `pipeline` can run (a
 work type, a size, acceptance criteria, known blockers), writes the graph
-the `factory` dispatches from, and leaves one comment on each ticket so a
+the `dispatcher` runs from, and leaves one comment on each ticket so a
 human can see the same picture. It creates tickets only when the container
 has none, and only behind the `ticket` gate.
 
@@ -28,7 +28,7 @@ step 4b.
 
 ```
 epic-intake KEY                  plan or enrich, report, stop
-epic-intake KEY --run            then invoke `factory --epic KEY`
+epic-intake KEY --run            then invoke `dispatcher --epic KEY`
 epic-intake KEY --run --stack    factory runs each `blocks` chain in one repo as a PR train
 epic-intake KEY --rewrite        allow description rewrites on children (default: comment only)
 epic-intake KEY --dry-run        files only; no tracker, chat or label writes; print the table
@@ -242,7 +242,7 @@ container's owned comment titled "Factory plan" (**Owned comments**);
 `chat.dm` a four-line summary (ready, blocked, gated, questions) with the
 report path. `E/status.json` `stage: planned`.
 
-- `--run` → invoke `factory --epic KEY` (`--stack` passed through). The
+- `--run` → invoke `dispatcher --epic KEY` (`--stack` passed through). The
   factory dispatches only the ready set and refreshes this comment on each
   tick.
 - No `--run` → print the table and the command to start the factory.
@@ -277,7 +277,7 @@ at every step. The learner reads both.
 See `../pipeline/references/harness.md`. Without `Agent`, run the planner
 and each enricher inline, one at a time, writing each output file before
 the next; batches of five become sequential. Without `Skill`, read
-`factory/SKILL.md` and follow it inline when `--run` is given. Without
+`dispatcher/SKILL.md` and follow it inline when `--run` is given. Without
 `AskUserQuestion`, print the gate question and stop; the front door's
 `KEY go` resumes.
 

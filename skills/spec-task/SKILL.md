@@ -1,6 +1,6 @@
 ---
 name: spec-task
-description: Build phase of the engine behind /intake and /intake-oss. Turns a ticket's context into a verifier-safe spec, has that spec independently checked and critiqued, then builds, tests, security-reviews, UX-checks, mutation-audits and burn-in tests the change on a pushed branch, ready for adversarial review. Invoked by `/intake` or `/intake-oss` through `prepare` with a ticket key; run by name only to debug one round (`spec-task KEY`).
+description: Build phase of the engine behind /factory. Turns a ticket's context into a verifier-safe spec, has that spec independently checked and critiqued, then builds, tests, security-reviews, UX-checks, mutation-audits and burn-in tests the change on a pushed branch, ready for adversarial review. Invoked by `/factory` or `/factory` through `prepare` with a ticket key; run by name only to debug one round (`spec-task KEY`).
 argument-hint: "<KEY>"
 metadata:
   tags: [factory, engine, spec, build, qa, security]

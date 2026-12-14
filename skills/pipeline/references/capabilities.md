@@ -18,7 +18,7 @@ Rules for skill authors:
 
 | Capability | Operations | Required | Degradation when `none` |
 |---|---|---|---|
-| `tracker` | `get(key)`, `search(query)`, `create(fields)`, `update(key, fields)`, `comment(key, text)`, `comment_update(key, comment_id, text)`, `comments(key)`, `transition(key, state)`, `link(a, type, b)`, `children(key)`, `hierarchy_level(key)`, `labels(key, add[], remove[])`, `types(project)` | yes | The front door falls back to the file tracker (`intake-oss/references/file-tracker.md`); a run never has `tracker: none` |
+| `tracker` | `get(key)`, `search(query)`, `create(fields)`, `update(key, fields)`, `comment(key, text)`, `comment_update(key, comment_id, text)`, `comments(key)`, `transition(key, state)`, `link(a, type, b)`, `children(key)`, `hierarchy_level(key)`, `labels(key, add[], remove[])`, `types(project)` | yes | The front door falls back to the file tracker (`factory/references/file-tracker.md`); a run never has `tracker: none` |
 | `sources` | `fetch(url) → markdown` dispatched by host | yes | `WebFetch` for any URL; unreadable sources are listed as gaps in `intake.md` |
 | `chat` | `dm(text)`, `reply(thread, text)`, `read(channel, since)`, `whoami()` | no | Terminal output only; `chat-intake` disabled |
 | `code` | `search(query, repo?)`, `references(symbol)`, `definition(symbol)` | no | Local `rg` in the checkout; cross-repo questions become gaps |
@@ -27,7 +27,7 @@ Rules for skill authors:
 | `obs` | `metrics_range(query, from, to, step)`, `logs_count(query, from, to)`, `alerts_firing(service)`, `explore_link(query)` | no | `deploy-sentinel` skipped and reported; `measure` mode comments what it would measure and gates |
 | `deploy` | `live_status(pr) → {live, at, version}` | no | Sentinel window starts at merge time |
 | `incidents` | `list(service, since)`, `get(id)` | no | Sentinel omits the incident check |
-| `dispatch` | `spawn(prompt, label) → handle`, `status(handle)`, `stop(handle)` | no | `factory` runs tickets sequentially in the current session |
+| `dispatch` | `spawn(prompt, label) → handle`, `status(handle)`, `stop(handle)` | no | `dispatcher` runs tickets sequentially in the current session |
 | `knowledge` | `search(query)`, `read(id)` | no | `WebSearch` when available, else skipped |
 | `design` | `components()`, `component(name)`, `tokens()` | no | UX reviewer skips design-system checks and says so |
 | `voice` | `polish(text, register)` with registers `durable` (tickets, PRs, docs) and `chat` (DMs, replies) | no | Apply `prose.md` (the engine's own de-LLM rules) |

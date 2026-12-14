@@ -45,7 +45,7 @@ gap. Never move a ticket backwards.
 
 ## Labels
 
-Only `factory` and `epic-intake` add or remove labels, with one exception:
+Only `dispatcher` and `epic-intake` add or remove labels, with one exception:
 `chat-intake` and a front door's `batch` path may add `factory-auto` at
 create time to the tickets they create, because the dispatcher they hand off
 to selects by that label. Engine label names

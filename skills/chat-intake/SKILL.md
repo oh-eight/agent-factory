@@ -28,8 +28,7 @@ chat-intake <channel> --auto      also label created tickets factory-auto
 chat-intake <channel> --dry-run   read and classify, post nothing, write seen.json to .dry-run
 ```
 
-The front door name comes from `config.front_door` (for example `/intake`
-or `/intake-oss`).
+The front door name comes from `config.front_door` (`/factory`).
 
 ## Workflow
 
@@ -99,7 +98,7 @@ and either creates it and continues per its own rules, or answers with
 
 - `ticket: KEY <url>` (one or several) → `state: ticketed`, record keys
   and urls. With `auto`, `tracker.labels(KEY, add: [factory-auto])` for
-  each key (only `factory` and `epic-intake` otherwise own labels; this
+  each key (only `dispatcher` and `epic-intake` otherwise own labels; this
   is the one exception, and the front door may have done it already).
 - `ambiguous: <question>` → `state: pending`, store the question,
   `asked_ts`, `author`, `passes: 0`.

@@ -18,8 +18,11 @@ out="$HERE/results/$(date -u +%Y-%m-%d)-$name"
 "$HERE/setup.sh" before "$before" || exit 1
 "$HERE/setup.sh" after "$after" || exit 1
 side() {
-  "$HERE/run.sh" "$1" "${BENCH_BOOT_BUDGET:-15}" "/intake-oss config offline true" bootstrap \
-    && "$HERE/run.sh" "$1" "${BENCH_RUN_BUDGET:-100}" "/intake-oss \"$ticket\"" run
+  # The front door was /intake-oss before 0.3; use whichever this version has.
+  local door=/factory
+  [ -d "$WORK/$1/factory/skills/intake-oss" ] && door=/intake-oss
+  "$HERE/run.sh" "$1" "${BENCH_BOOT_BUDGET:-15}" "$door config offline true" bootstrap \
+    && "$HERE/run.sh" "$1" "${BENCH_RUN_BUDGET:-100}" "$door \"$ticket\"" run
 }
 side before & side after & wait
 

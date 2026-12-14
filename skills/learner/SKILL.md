@@ -41,8 +41,8 @@ learner --all          every <KEY>/ with stage done or escalated and no lesson f
 as a path under `$HOME`; when neither resolves, the PR path is skipped
 with a gap. Engine skills: `pipeline`, `epic-intake`, `prepare`,
 `spec-task`, `adversarial-review`, `build-nurse`, `pr-sanity-check`,
-`review-nurse`, `deploy-sentinel`, `factory`, `learner`, `chat-intake`,
-`intake-oss`. Any other skill, and every data file the profile points at by
+`review-nurse`, `deploy-sentinel`, `dispatcher`, `learner`, `chat-intake`,
+`factory`. Any other skill, and every data file the profile points at by
 absolute path, belongs to `skill_repos.profile`.
 
 ## Workflow

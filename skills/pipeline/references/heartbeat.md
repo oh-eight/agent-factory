@@ -20,7 +20,7 @@ Record `loop: started` and never start a second one; check
 ## One pass
 
 1. Read `_heartbeat.json`, `config.json.heartbeat` (intervals per pass
-   type: `nurse` 15, `sentinel` 15, `factory` 30, `chat` 30 minutes).
+   type: `nurse` 15, `sentinel` 15, `factory` 30 for the dispatcher, `chat` 30 minutes).
 2. For every `<KEY>/status.json` with stage not in
    `done | escalated | stopped`, using the profile stamped on that run:
    - `nurse` → run `build-nurse` and `review-nurse` passes if their
@@ -44,7 +44,7 @@ Record `loop: started` and never start a second one; check
      (`pipeline KEY`) so the next round starts without a human.
    - any stage with an expired lock (older than 2 hours) and no progress →
      resume the run.
-3. `_factory/shift.json` open → run a `factory` pass (fill slots,
+3. `_factory/shift.json` open → run a `dispatcher` pass (fill slots,
    re-evaluate epic ready sets).
 4. `config.json.chat_channels` non-empty → run a `chat-intake` pass.
 5. Write `_dashboard.md` (see `dashboard.md`) and update

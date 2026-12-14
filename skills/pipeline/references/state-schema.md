@@ -87,7 +87,7 @@ $FACTORY_HOME/
   "gaps": [],
   "lock": {"owner": null, "since": null},
   "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
-  "history": [{"ts": "…", "event": "created from /intake"}]
+  "history": [{"ts": "…", "event": "created from /factory"}]
 }
 ```
 
