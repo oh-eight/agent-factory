@@ -101,10 +101,10 @@
   <div class="wrap">
     <div class="copy">
       <h1 class="display">One sentence in.<br><span class="dim">A verified change</span><br>comes out.</h1>
-      <p class="lede">Type <code>/intake-oss</code> and a brief. The factory writes the ticket, builds it, and lets verifiers who never saw the code try to break it. It goes round again until they can't. Then it opens the PR, keeps it green, merges when you say so and watches the deploy.</p>
+      <p class="lede">Type <code>/factory</code> and a brief. The factory writes the ticket, builds it, and lets verifiers who never saw the code try to break it. It goes round again until they can't. Then it opens the PR, keeps it green, merges when you say so and watches the deploy.</p>
       <div class="cta">
         <a class="btn solid" href="#install">Install it</a>
-        <a class="btn" href="releases/v0.2.1.html">Watch the latest release</a>
+        <a class="btn" href="releases/v0.3.0.html">Watch the latest release</a>
       </div>
     </div>
     <div class="term readout" aria-live="polite">
@@ -167,7 +167,7 @@ verdict <span id="ro-verdict">—</span></pre>
 <span class="c">rounds:</span> 3 of 5
 <span class="c">question:</span>
   Should <span class="k">sum</span> accept <span class="k">+3</span> as an integer?
-<span class="c">answer, then:</span> /intake-oss LOCAL-1 go</pre>
+<span class="c">answer, then:</span> /factory LOCAL-1 go</pre>
       </div>
     </div>
     <div class="trips">
@@ -213,9 +213,9 @@ verdict <span id="ro-verdict">—</span></pre>
 <section class="band alt" id="latest">
   <div class="wrap release">
     <!-- release-film:poster -->
-    <a class="poster" href="releases/v0.2.1.html" aria-label="Watch the v0.2.1 release film">
-      <span class="t">Latest release, 13 Dec 2026</span>
-      <span class="v">v0.2.1</span>
+    <a class="poster" href="releases/v0.3.0.html" aria-label="Watch the v0.3.0 release film" style="background: radial-gradient(90% 120% at 80% 0%, #3A0B1F 0%, #0A0A0A 70%)">
+      <span class="t">Latest release, 15 Dec 2026</span>
+      <span class="v">v0.3.0</span>
       <span class="play" aria-hidden="true"></span>
     </a>
     <!-- /release-film:poster -->
@@ -224,6 +224,7 @@ verdict <span id="ro-verdict">—</span></pre>
       <p class="lede">Each one walks through what changed, in under two minutes.</p>
       <ul>
         <!-- release-film:list -->
+        <li><a href="releases/v0.3.0.html">v0.3.0</a>: one name to type</li>
         <li><a href="releases/v0.2.1.html">v0.2.1</a>: what to do when a release fails</li>
         <li><a href="releases/v0.2.0.html">v0.2.0</a>: delta rounds, the light path, versioned runs</li>
         <li><a href="releases/v0.1.0.html">v0.1.0</a>: the first public loop</li>
@@ -248,10 +249,10 @@ verdict <span id="ro-verdict">—</span></pre>
       <div class="bar">zsh</div>
 <pre>git clone https://github.com/oh-eight/agent-factory.git
 cd agent-factory
-git checkout v0.2.1
+git checkout v0.3.0
 ./install.sh
 <span class="c"># then, in your repository</span>
-<span class="hl">/intake-oss "add a sum command that adds its integer arguments"</span></pre>
+<span class="hl">/factory "add a sum command that adds its integer arguments"</span></pre>
     </div>
   </div>
 </section>

@@ -46,6 +46,29 @@
 
 <div class="wrap">
   <!-- release-film:entries (newest first; scaffold.py inserts here) -->
+  <article class="rel" id="v0.3.0">
+    <div class="side">
+      <span class="ver">v0.3.0</span>
+      <time datetime="2026-12-15">15 December 2026</time>
+      <a class="poster" href="../releases/v0.3.0.html" style="--pa:#3A0B1F;--pc:#FF5C93"><span class="t">Watch: one name to type</span><span class="ring"></span><span class="play" aria-hidden="true"></span></a>
+    </div>
+    <div>
+      <h2>One name to type</h2>
+      <p class="muted">The front door is now /factory, the dispatcher is now dispatcher, and upgrading cleans up the old links.</p>
+      <h3>Changed</h3>
+      <ul>
+        <li>The front door is now <code>/factory</code> (it was <code>/intake-oss</code>), and the dispatcher skill that was called <code>factory</code> is now <code>dispatcher</code>. Rerun <code>./install.sh</code> after upgrading: it links the new names and removes the stale <code>intake-oss</code> link. An existing <code>config.json</code> and open shift switch to the new name on the next run. Stop any heartbeat loop or cron entry still running <code>/intake-oss tick</code>; the next run starts it again as <code>/factory tick</code>.</li>
+        <li><code>install.sh</code> removes links into the clone whose skill the checked-out version no longer has. Links to other tools are left alone.</li>
+        <li><code>benchmark/compare.sh</code> runs each version with its own front door name.</li>
+      </ul>
+      <h3>Removed</h3>
+      <ul>
+        <li>The README and the profile and config schemas no longer describe a separate vendor front door next to the open one.</li>
+      </ul>
+      <div class="links"><a class="btn" href="../releases/v0.3.0.html">Watch the film</a><a class="btn" href="https://github.com/oh-eight/agent-factory/releases/tag/v0.3.0">GitHub release</a></div>
+    </div>
+  </article>
+
   <article class="rel" id="v0.2.1">
     <div class="side">
       <span class="ver">v0.2.1</span>

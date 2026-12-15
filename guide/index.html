@@ -46,7 +46,7 @@
 <main>
 <section class="head"><div class="wrap">
   <h1 class="display">How to use it</h1>
-  <p class="lede">You talk to the factory through one command, <code>/intake-oss</code>, in Claude Code, Cursor or Codex. This guide goes from installing it to running whole epics, in the order you'll need each part.</p>
+  <p class="lede">You talk to the factory through one command, <code>/factory</code>, in Claude Code, Cursor or Codex. This guide goes from installing it to running whole epics, in the order you'll need each part.</p>
 </div></section>
 
 <div class="wrap guide">
@@ -71,7 +71,7 @@
       <p>The factory is a folder of skills. The installer links them into every harness it finds on your machine, so the checked-out commit is the version you run.</p>
       <div class="term"><div class="bar">terminal</div><pre>git clone https://github.com/oh-eight/agent-factory ~/projects/agent-factory
 cd ~/projects/agent-factory
-git checkout v0.2.1      <span class="c"># optional: pin a release</span>
+git checkout v0.3.0      <span class="c"># optional: pin a release</span>
 ./install.sh             <span class="c"># links skills into ~/.claude, ~/.cursor and ~/.agents</span>
 ./install.sh --check     <span class="c"># shows the version and what is linked where</span></pre></div>
       <p>You need <code>git</code>, <code>rg</code>, <code>jq</code> and Python 3.8 or newer. To get pull requests and CI, log in to the GitHub or GitLab CLI. Without one, runs stop before the PR stage and say so.</p>
@@ -82,7 +82,7 @@ git checkout v0.2.1      <span class="c"># optional: pin a release</span>
       <span class="n" aria-hidden="true">2</span>
       <h2>Let it find your tools</h2>
       <p>Open your harness and type the command with nothing after it:</p>
-      <div class="term"><div class="bar">claude code</div><pre><span class="hl">/intake-oss</span></pre></div>
+      <div class="term"><div class="bar">claude code</div><pre><span class="hl">/factory</span></pre></div>
       <p>The first time, it looks for what this machine can do: the MCP tools in your session, the command-line tools on your <code>PATH</code> and whether they're logged in, and the CI and host of the repository you're in. Then it asks at most one question, covering only what it couldn't decide:</p>
       <ul>
         <li>which tracker to use, when it found two or none;</li>
@@ -91,8 +91,8 @@ git checkout v0.2.1      <span class="c"># optional: pin a release</span>
       </ul>
       <p>It saves the answers in <code>~/.factory/config.json</code> and <code>~/.factory/profile.md</code>, then prints one line per capability and a list of gaps, each with what it will do instead.</p>
       <p>The factory never asks for a particular vendor. Each stage asks for a capability (a tracker, PRs, CI, chat, observability) and the profile names the tool that provides it here. If you have no tracker, tickets are markdown files under <code>~/.factory/tickets/</code> with keys like <code>LOCAL-1</code>.</p>
-      <div class="term"><div class="bar">later, if your tools change</div><pre>/intake-oss config rediscover        <span class="c"># look again, ask only about new gaps</span>
-/intake-oss config ignore &lt;name&gt;     <span class="c"># skip a tool family or MCP server</span></pre></div>
+      <div class="term"><div class="bar">later, if your tools change</div><pre>/factory config rediscover        <span class="c"># look again, ask only about new gaps</span>
+/factory config ignore &lt;name&gt;     <span class="c"># skip a tool family or MCP server</span></pre></div>
     </section>
 
     <section class="step" id="ticket">
@@ -102,8 +102,8 @@ git checkout v0.2.1      <span class="c"># optional: pin a release</span>
       <table class="tbl">
         <thead><tr><th>You give it</th><th>For example</th></tr></thead>
         <tbody>
-          <tr><td>a sentence</td><td><code>/intake-oss add a sum command that adds its integer arguments</code></td></tr>
-          <tr><td>a ticket</td><td><code>/intake-oss ABC-12</code>, <code>#41</code>, <code>owner/repo#41</code> or the ticket's URL</td></tr>
+          <tr><td>a sentence</td><td><code>/factory add a sum command that adds its integer arguments</code></td></tr>
+          <tr><td>a ticket</td><td><code>/factory ABC-12</code>, <code>#41</code>, <code>owner/repo#41</code> or the ticket's URL</td></tr>
           <tr><td>a chat thread or doc</td><td>a permalink or link; it becomes the source for a new ticket</td></tr>
           <tr><td>your own PR or a CI build</td><td>picks the PR up at the nursing stage and keeps it green</td></tr>
         </tbody>
@@ -115,8 +115,8 @@ git checkout v0.2.1      <span class="c"># optional: pin a release</span>
       <p>If the reading is wrong, say so. Nothing has happened yet.</p>
       <h3>Thin briefs get questions first</h3>
       <p>A brief like "make uploads faster" or an empty ticket doesn't go straight to the build. The factory asks up to five questions about what's missing (the outcome, how to tell it's done, the scope, an open decision), each with concrete options and its best guess first. Your answers become the ticket.</p>
-      <div class="term"><div class="bar">ask for the interview yourself</div><pre>/intake-oss refine make uploads faster   <span class="c"># before a ticket exists</span>
-/intake-oss ABC-12 refine                <span class="c"># on a run that already exists</span></pre></div>
+      <div class="term"><div class="bar">ask for the interview yourself</div><pre>/factory refine make uploads faster   <span class="c"># before a ticket exists</span>
+/factory ABC-12 refine                <span class="c"># on a run that already exists</span></pre></div>
       <h3>What happens next</h3>
       <p>Then the ticket goes round the loop on its own:</p>
       <ol class="plain">
@@ -133,13 +133,13 @@ git checkout v0.2.1      <span class="c"># optional: pin a release</span>
       <span class="n" aria-hidden="true">4</span>
       <h2>Follow a run</h2>
       <p>Type the command with nothing after it at any time to see the dashboard. It also picks up any run that stalled.</p>
-      <div class="term"><div class="bar">/intake-oss</div><pre><span class="k">## Needs you</span>
-| ABC-12 | gate merge | PR #41 green, sanity MATCH, 1 approval. Merge? | <span class="ok">/intake-oss ABC-12 go</span> |
+      <div class="term"><div class="bar">/factory</div><pre><span class="k">## Needs you</span>
+| ABC-12 | gate merge | PR #41 green, sanity MATCH, 1 approval. Merge? | <span class="ok">/factory ABC-12 go</span> |
 
 <span class="k">## Running</span>
 | ABC-14 | code | verify | round 2 | 3 findings sent back | spec-task |</pre></div>
       <p>"Needs you" always comes first, and every row in it ends with the exact command to type.</p>
-      <p>Once a run has a PR, a heartbeat takes over: every 15 minutes it reads CI, review comments and deploys and moves each run along. The factory starts the heartbeat itself the first time it's needed, and stops it after a day with nothing to do. To run one pass by hand, type <code>/intake-oss tick</code>.</p>
+      <p>Once a run has a PR, a heartbeat takes over: every 15 minutes it reads CI, review comments and deploys and moves each run along. The factory starts the heartbeat itself the first time it's needed, and stops it after a day with nothing to do. To run one pass by hand, type <code>/factory tick</code>.</p>
       <p>Everything a run produces stays in <code>~/.factory/&lt;KEY&gt;/</code>, never in your repository: the spec, the build summary, each verification round, the PR body and a log. <code>status.json</code> there says which stage the run is in.</p>
     </section>
 
@@ -158,7 +158,7 @@ git checkout v0.2.1      <span class="c"># optional: pin a release</span>
           <tr><td><code>merge</code></td><td>before it merges (on unless you chose unattended merge)</td></tr>
         </tbody>
       </table>
-      <p>Change the gates for every run with <code>/intake-oss config gates spec,merge</code>, or for one run with <code>/intake-oss ABC-12 gates spec,merge</code>.</p>
+      <p>Change the gates for every run with <code>/factory config gates spec,merge</code>, or for one run with <code>/factory ABC-12 gates spec,merge</code>.</p>
       <h3>Escalations</h3>
       <p>Each verification round either comes back clean or sends what it found back to the builder. The loop stops and asks you one question when:</p>
       <ul>
@@ -167,10 +167,10 @@ git checkout v0.2.1      <span class="c"># optional: pin a release</span>
         <li>it ran out of budget;</li>
         <li>it needs a decision only you can make.</li>
       </ul>
-      <div class="term"><div class="bar">replying to a run</div><pre>/intake-oss ABC-12 go                  <span class="c"># pass the gate, or reopen a stopped run</span>
-/intake-oss ABC-12 stop                <span class="c"># park it; the heartbeat leaves it alone</span>
-/intake-oss ABC-12 answer: +3 is an integer
-/intake-oss ABC-12 base release-2.4     <span class="c"># any instruction; the next stage reads it</span></pre></div>
+      <div class="term"><div class="bar">replying to a run</div><pre>/factory ABC-12 go                  <span class="c"># pass the gate, or reopen a stopped run</span>
+/factory ABC-12 stop                <span class="c"># park it; the heartbeat leaves it alone</span>
+/factory ABC-12 answer: +3 is an integer
+/factory ABC-12 base release-2.4     <span class="c"># any instruction; the next stage reads it</span></pre></div>
       <p>Instructions are free text. A few have a fixed meaning: <code>gates …</code>, <code>repo &lt;path&gt;</code>, <code>base &lt;branch&gt;</code>, <code>skip &lt;role&gt;</code> and <code>answer: …</code>. You can't skip the verifiers.</p>
     </section>
 
@@ -179,24 +179,24 @@ git checkout v0.2.1      <span class="c"># optional: pin a release</span>
       <h2>Run more than one ticket</h2>
       <h3>An epic</h3>
       <p>Give it an epic, milestone or project key, or a brief too big for one ticket. If the epic is empty, the factory plans its tickets and shows you the plan behind the <code>ticket</code> gate. If it already has tickets, it checks each one has a type, a size and a definition of done, and leaves one comment per ticket. It then works out which tickets block which and runs the ones that are ready.</p>
-      <div class="term"><div class="bar">an epic</div><pre>/intake-oss ABC-100</pre></div>
+      <div class="term"><div class="bar">an epic</div><pre>/factory ABC-100</pre></div>
       <h3>A batch</h3>
       <p>Several unrelated asks on one line become several tickets. If your setup can start sessions in parallel, each ticket gets its own, up to the <code>parallel</code> limit (2 by default). Otherwise they run one after another.</p>
       <h3>Tickets someone labelled</h3>
       <p>The dispatcher can also work through every ticket that carries the <code>factory-auto</code> label in your tracker. It marks each one with <code>factory-running</code>, <code>factory-gated</code> or <code>factory-blocked</code>, so your team can see what it's doing.</p>
-      <div class="term"><div class="bar">a labelled queue</div><pre>factory --label factory-auto --parallel 3</pre></div>
+      <div class="term"><div class="bar">a labelled queue</div><pre>dispatcher --label factory-auto --parallel 3</pre></div>
       <h3>A chat channel</h3>
       <p>List channels in the config and the heartbeat reads them. Each new message becomes a ticket, and it replies in the thread with the ticket key, or with one question when the ask is unclear. Turn on <code>chat_auto_dispatch</code> to have those tickets start right away.</p>
-      <div class="term"><div class="bar">a channel</div><pre>/intake-oss config watch the #build-requests channel</pre></div>
+      <div class="term"><div class="bar">a channel</div><pre>/factory config watch the #build-requests channel</pre></div>
     </section>
 
     <section class="step" id="config">
       <span class="n" aria-hidden="true">7</span>
       <h2>Change how it behaves</h2>
-      <p>Change a setting by describing it in a sentence. The factory shows the change before it saves it. <code>/intake-oss config</code> on its own prints every setting and where its value came from.</p>
-      <div class="term"><div class="bar">config by sentence</div><pre>/intake-oss config default project ABC
-/intake-oss config parallel 3
-/intake-oss config turn mutation off</pre></div>
+      <p>Change a setting by describing it in a sentence. The factory shows the change before it saves it. <code>/factory config</code> on its own prints every setting and where its value came from.</p>
+      <div class="term"><div class="bar">config by sentence</div><pre>/factory config default project ABC
+/factory config parallel 3
+/factory config turn mutation off</pre></div>
       <table class="tbl">
         <thead><tr><th>Setting</th><th>Default</th><th>What it does</th></tr></thead>
         <tbody>
@@ -217,11 +217,11 @@ git checkout v0.2.1      <span class="c"># optional: pin a release</span>
     <section class="step" id="skills">
       <span class="n" aria-hidden="true">8</span>
       <h2>Know the skills</h2>
-      <p>You only type <code>/intake-oss</code>, which calls the other skills for you. You call one by name only to debug a single pass.</p>
+      <p>You only type <code>/factory</code>, which calls the other skills for you. You call one by name only to debug a single pass.</p>
       <table class="tbl">
         <thead><tr><th>Skill</th><th>What it does</th></tr></thead>
         <tbody>
-          <tr><td><code>intake-oss</code></td><td>The front door: reads your input, finds your tools, writes or loads tickets</td></tr>
+          <tr><td><code>factory</code></td><td>The front door: reads your input, finds your tools, writes or loads tickets</td></tr>
           <tr><td><code>ticket-refiner</code></td><td>Interviews you about a thin brief</td></tr>
           <tr><td><code>pipeline</code></td><td>Moves one ticket through its stages, and runs the heartbeat and the dashboard</td></tr>
           <tr><td><code>prepare</code></td><td>Maps the repository, gathers context, sizes the ticket and splits it when it is too big</td></tr>
@@ -233,7 +233,7 @@ git checkout v0.2.1      <span class="c"># optional: pin a release</span>
           <tr><td><code>deploy-sentinel</code></td><td>Watches errors, latency, alerts and incidents after the deploy</td></tr>
           <tr><td><code>learner</code></td><td>Writes a lesson from the run and tunes settings</td></tr>
           <tr><td><code>epic-intake</code></td><td>Plans an epic's tickets or fills them in, and works out which block which</td></tr>
-          <tr><td><code>factory</code></td><td>Runs ready or labelled tickets in parallel sessions</td></tr>
+          <tr><td><code>dispatcher</code></td><td>Runs ready or labelled tickets in parallel sessions</td></tr>
           <tr><td><code>chat-intake</code></td><td>Turns messages in a watched channel into tickets</td></tr>
         </tbody>
       </table>
@@ -249,14 +249,14 @@ chat-intake #build-requests --dry-run</pre></div>
       <table class="tbl">
         <thead><tr><th>You see</th><th>Do this</th></tr></thead>
         <tbody>
-          <tr><td>A run hasn't moved</td><td>Type <code>/intake-oss</code>. It resumes any run whose lock is more than two hours old.</td></tr>
-          <tr><td>The dashboard lists a gap</td><td>Log in to the missing tool or add it, then run <code>/intake-oss config rediscover</code>.</td></tr>
-          <tr><td>The run stopped before the PR</td><td>No logged-in GitHub or GitLab CLI. Log in, run <code>/intake-oss config rediscover</code>, then <code>/intake-oss ABC-12 go</code>.</td></tr>
-          <tr><td>It escalated after an upgrade</td><td>The run started on a version that doesn't match the one installed. Check that version out again, or carry on with <code>/intake-oss ABC-12 accept the new factory version</code>.</td></tr>
+          <tr><td>A run hasn't moved</td><td>Type <code>/factory</code>. It resumes any run whose lock is more than two hours old.</td></tr>
+          <tr><td>The dashboard lists a gap</td><td>Log in to the missing tool or add it, then run <code>/factory config rediscover</code>.</td></tr>
+          <tr><td>The run stopped before the PR</td><td>No logged-in GitHub or GitLab CLI. Log in, run <code>/factory config rediscover</code>, then <code>/factory ABC-12 go</code>.</td></tr>
+          <tr><td>It escalated after an upgrade</td><td>The run started on a version that doesn't match the one installed. Check that version out again, or carry on with <code>/factory ABC-12 accept the new factory version</code>.</td></tr>
           <tr><td>It read your input wrong</td><td>Say so at the reading. Nothing is written before it.</td></tr>
         </tbody>
       </table>
-      <p class="note">To see it work before pointing it at real code, run <code>tests/toy-repo.sh</code> in the factory checkout. It creates a small repository with one deliberate gap. Set <code>offline</code> to true, then from inside the toy repo run <code>/intake-oss add a sum command that adds its integer arguments</code>. The first round should find the gap and the second should come back clean.</p>
+      <p class="note">To see it work before pointing it at real code, run <code>tests/toy-repo.sh</code> in the factory checkout. It creates a small repository with one deliberate gap. Set <code>offline</code> to true, then from inside the toy repo run <code>/factory add a sum command that adds its integer arguments</code>. The first round should find the gap and the second should come back clean.</p>
     </section>
   </div>
 </div>

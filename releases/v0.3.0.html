@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent-factory v0.3.0: one name to type</title>
+<meta name="description" content="A short film of agent-factory 0.3.0: The front door is now /factory, the dispatcher is now dispatcher, and upgrading cleans up the old links.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 fill=%22%230A0A0A%22/><circle cx=%2250%22 cy=%2250%22 r=%2230%22 fill=%22none%22 stroke=%22%23FF5C93%22 stroke-width=%228%22/><circle cx=%2250%22 cy=%2220%22 r=%229%22 fill=%22%23fff%22/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Hanken+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/site.css">
+<link rel="stylesheet" href="../assets/film.css">
+<style>
+:root { --accent: #FF5C93; --film-a: #3A0B1F; --film-b: #160A14; }
+/* Styles for this film's own scenes go here. */
+.renames { width: 100%; display: grid; gap: 22px; margin-top: 28px; }
+.renames .r { display: grid; grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr); align-items: center; gap: 12px; }
+.renames code { font: 500 clamp(20px, 3vw, 34px)/1.2 var(--font-mono); overflow-wrap: anywhere; }
+.renames .old { position: relative; color: var(--ink-faint); justify-self: end; }
+.renames .old::after { content: ''; position: absolute; left: -4px; right: -4px; top: 55%; height: 2px; background: var(--pink); transform-origin: left; transform: scaleX(var(--strike, 1)); }
+.renames .arrow { color: var(--ink-faint); text-align: center; font: 400 26px/1 var(--font-mono); }
+.renames .new { color: var(--accent); }
+.renames small { display: block; font: 400 14px/1.4 var(--font-body); color: var(--ink-soft); margin-top: 4px; }
+@media (max-width: 700px) { .renames .r { grid-template-columns: 1fr; gap: 4px; } .renames .old { justify-self: start; } .renames .arrow { text-align: left; } }
+</style>
+</head>
+<body class="film-page">
+<header class="top"><div class="wrap">
+  <a class="mark" href="../"><b aria-hidden="true"></b>agent-factory</a>
+  <nav aria-label="Site"><a href="../">Explainer</a><a href="../changelog/" aria-current="page">Releases</a><a href="https://github.com/oh-eight/agent-factory/releases/tag/v0.3.0">GitHub release</a></nav>
+</div></header>
+
+<main class="film">
+  <canvas class="film-bg" id="bg" aria-hidden="true"></canvas>
+
+  <section class="scene" data-title="v0.3.0">
+    <span class="tag">agent-factory release, 15 December 2026</span>
+    <h1 class="big">v0.3.0</h1>
+    <p class="sub">The front door is now /factory, the dispatcher is now dispatcher, and upgrading cleans up the old links.</p>
+  </section>
+
+  <section class="scene" data-title="New names">
+    <div style="width:100%">
+      <h2 class="mid">One door, called factory</h2>
+      <p class="sub">The command you type most had a leftover suffix. Now the front door has the project's name, and the skill that held that name says what it does.</p>
+      <div class="renames">
+        <div class="r"><code class="old">/intake-oss</code><span class="arrow" aria-hidden="true">&rarr;</span><div><code class="new">/factory</code><small>/factory &lt;anything&gt; &middot; /factory ABC-12 go &middot; /factory tick</small></div></div>
+        <div class="r"><code class="old">factory</code><span class="arrow" aria-hidden="true">&rarr;</span><div><code class="new">dispatcher</code><small>dispatcher --label factory-auto &middot; dispatcher --epic KEY</small></div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="scene" data-title="Your setup follows">
+    <div class="cols">
+      <div>
+        <span class="tag">Existing installs</span>
+        <h2 class="mid">Your config moves itself</h2>
+        <p class="sub">On the next run the front door rewrites the old name in config.json and restarts the heartbeat under the new one. A shift opened before the rename keeps going. Stop any loop or cron entry still running /intake-oss tick.</p>
+      </div>
+      <div class="term"><div class="bar">$FACTORY_HOME</div><pre class="sh1"></pre></div>
+    </div>
+  </section>
+
+  <section class="scene" data-title="Clean upgrades">
+    <div class="cols">
+      <div>
+        <span class="tag">install.sh</span>
+        <h2 class="mid">Upgrading drops old links</h2>
+        <p class="sub">The installer now removes links into your clone whose skill this version no longer has. Links that belong to other tools stay where they are.</p>
+      </div>
+      <div class="term"><div class="bar">zsh</div><pre class="sh2"></pre></div>
+    </div>
+  </section>
+
+  <section class="scene" data-title="What stays">
+    <div style="width:100%">
+      <span class="tag">Unchanged</span>
+      <h2 class="mid">Tickets and runs carry on</h2>
+      <p class="sub">The labels on your tickets, the state folder and the heartbeat setting keep their names, so work already in flight needs nothing from you.</p>
+      <div class="chips"><span class="hot">factory-auto</span><span>factory-running</span><span>factory-blocked</span><span>factory-gated</span><span>~/.factory/_factory/</span><span>heartbeat.factory</span></div>
+    </div>
+  </section>
+
+  <section class="scene center" data-title="Get it">
+    <span class="tag">v0.3.0</span>
+    <h2 class="big">One name to type</h2>
+    <div class="term" style="max-width:560px;margin-top:30px;text-align:left"><div class="bar">zsh</div><pre>git checkout v0.3.0 && ./install.sh</pre></div>
+    <p class="credits">Earlier: <a href="v0.2.1.html">v0.2.1</a> · <a href="../changelog/">Changelog</a> · <a href="https://github.com/oh-eight/agent-factory/releases/tag/v0.3.0">GitHub release</a></p>
+  </section>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script src="../assets/film.js"></script>
+<script type="module">
+import { mountLoop } from '../assets/loop3d.js';
+mountLoop(document.getElementById('bg'), { token: false, accent: '#FF5C93', second: '#C49BFF', distance: 12, tilt: 1.2 });
+
+const sh1h = `config.json
+<span class="bad">- "front_door": "/intake-oss"</span>
+<span class="ok">+ "front_door": "/factory"</span>
+
+_heartbeat.json
+<span class="bad">- "loop": "started"</span>
+<span class="ok">+ "loop": "none"</span>`;
+const sh2h = `$ git checkout v0.3.0 && ./install.sh
+agent-factory 0.3.0
+target ~/.claude/skills
+  link   dispatcher
+  link   factory
+  ...
+  <span class="warn">unlink intake-oss (no longer in this version)</span>`;
+const plain = (h) => h.replace(/<[^>]+>/g, '');
+const sh1 = plain(sh1h), sh2 = plain(sh2h);
+const colour = (tl, el, html) => tl.call(() => { el.innerHTML = html; });
+
+const enter = (tl, q) => tl.from(q('.tag'), { opacity: 0, duration: .4 })
+  .from(q('.mid'), { x: -40, opacity: 0, duration: .7 }, '<')
+  .from(q('.sub'), { opacity: 0, duration: .6 }, '<.2');
+
+// One entry per scene section, in the same order. Each starts with
+// `{ hold:` (seconds to rest on the finished scene); scaffold.py check counts them.
+Film.run([
+  { hold: 1.6, build(tl, q) {
+    tl.from(q('.tag'), { y: 20, opacity: 0, duration: .6 })
+      .from(q('.big'), { y: 80, opacity: 0, duration: 1, ease: 'power3.out' }, '<.1')
+      .from(q('.sub'), { opacity: 0, y: 16, duration: .7 }, '-=.4');
+  } },
+  { hold: 2.4, build(tl, q) {
+    tl.from(q('.mid'), { y: 30, opacity: 0, duration: .6 }).from(q('.sub'), { opacity: 0, duration: .5 }, '<.2');
+    q('.renames .r').forEach((r) => {
+      tl.from(r.querySelector('.old'), { opacity: 0, x: -20, duration: .4 })
+        .fromTo(r.querySelector('.old'), { '--strike': 0 }, { '--strike': 1, duration: .4 })
+        .from(r.querySelector('.arrow'), { opacity: 0, duration: .2 })
+        .from(r.querySelector('.new'), { opacity: 0, x: 20, duration: .4 })
+        .from(r.querySelector('small'), { opacity: 0, duration: .4 });
+    });
+  } },
+  { hold: 2.4, build(tl, q, el, H) { enter(tl, q); H.type(tl, q('.sh1')[0], sh1, 50); colour(tl, q('.sh1')[0], sh1h); } },
+  { hold: 2.2, build(tl, q, el, H) { enter(tl, q); H.type(tl, q('.sh2')[0], sh2, 50); colour(tl, q('.sh2')[0], sh2h); } },
+  { hold: 2, build(tl, q) {
+    enter(tl, q);
+    tl.from(q('.chips span'), { y: 16, opacity: 0, stagger: .12, duration: .35 });
+  } },
+  { hold: 2, build(tl, q) {
+    tl.from(q('.tag'), { opacity: 0, duration: .4 }).from(q('.big'), { y: 60, opacity: 0, duration: .8, ease: 'power3.out' })
+      .from(q('.term'), { opacity: 0, y: 20, duration: .5 }).from(q('.credits'), { opacity: 0, duration: .5 });
+  } },
+]);
+</script>
+</body>
+</html>
