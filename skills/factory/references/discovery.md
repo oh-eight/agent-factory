@@ -1,7 +1,7 @@
 # Discovery
 
 Discovery writes `$FACTORY_HOME/profile.md`: one tool per capability, found
-on this machine, with its auth state. It runs on the first `/intake-oss`,
+on this machine, with its auth state. It runs on the first `/factory`,
 on `config rediscover`, on `config ignore <name>`, and for a single
 capability when a tool call fails with an unknown-tool error. It is read-only
 apart from the profile and config it writes. Model: sonnet when spawned;
@@ -191,7 +191,7 @@ unattended merge yes/no.
 
 ```markdown
 # Profile: discovered
-generated: 2026-10-21T02:10:00Z  by: /intake-oss  harness: claude-code
+generated: 2026-10-21T02:10:00Z  by: /factory  harness: claude-code
 
 ## Harness
 mcp_prefix: mcp__hub__

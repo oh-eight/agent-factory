@@ -43,10 +43,10 @@ secret_pat='xox[bp]-[A-Za-z0-9-]{10,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9
 report_lines "possible secret" "$(grep -rnEi "$secret_pat" skills/ install.sh README.md 2>/dev/null)"
 
 # 4. The engine is vendor-free. Only the discovery and classifier references
-#    of intake-oss may name tool families, because they have to look for them.
+#    of the factory front door may name tool families, because they have to look for them.
 vendor_pat='jira|buildkite|slack|confluence|linear|grafana|datadog|sentry|pagerduty|sourcegraph'
 vendor_hits="$(grep -rniE "$vendor_pat" skills/ 2>/dev/null \
-  | grep -vE '^skills/intake-oss/references/(discovery|classifier)\.md:')"
+  | grep -vE '^skills/factory/references/(discovery|classifier)\.md:')"
 report_lines "vendor word in engine" "$vendor_hits"
 
 # 5. Every subagent role file carries the header rule sentence.

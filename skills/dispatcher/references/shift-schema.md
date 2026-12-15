@@ -19,7 +19,7 @@ pass.
   "epic": "ABC-100",
   "stack": true,
   "parallel": 2,
-  "front_door": "/intake-oss",
+  "front_door": "/factory",
   "tickets": [
     {
       "key": "ABC-101",
@@ -58,7 +58,7 @@ pass.
       "stacked_on": null,
       "pr": "https://…/pull/42",
       "last_status": "ended",
-      "note": "gated on merge; resume: /intake-oss ABC-103 go"
+      "note": "gated on merge; resume: /factory ABC-103 go"
     },
     {
       "key": "ABC-104",

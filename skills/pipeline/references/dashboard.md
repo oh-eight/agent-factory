@@ -9,8 +9,8 @@ Keep it to one screen when the factory is quiet.
 ## Needs you
 | Key | Waiting on | Question | Resume |
 |---|---|---|---|
-| ABC-12 | gate merge | PR #41 green, sanity MATCH, 1 approval. Merge? | `/intake ABC-12 go` |
-| ABC-9  | escalated  | C4 fails twice: should empty input be an error or 0? | `/intake ABC-9 "<answer>"` then `go` |
+| ABC-12 | gate merge | PR #41 green, sanity MATCH, 1 approval. Merge? | `/factory ABC-12 go` |
+| ABC-9  | escalated  | C4 fails twice: should empty input be an error or 0? | `/factory ABC-9 "<answer>"` then `go` |
 
 ## Running
 | Key | Mode | Stage | Round | Last event | Next |
@@ -26,7 +26,7 @@ Keep it to one screen when the factory is quiet.
 
 ## Gaps
 - obs: none → deploy-sentinel skipped for ABC-12, ABC-9
-- unanswered: default_project (set with `/intake config default project ABC`)
+- unanswered: default_project (set with `/factory config default project ABC`)
 
 ## Learned since last view
 - default_project set to ABC (3 runs)

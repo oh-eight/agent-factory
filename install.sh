@@ -167,6 +167,14 @@ install_into() {
     ln -s "$src" "$dest"
     echo "  link   $name"
   done
+  # Links into this repo whose skill no longer exists (renamed or removed in
+  # the checked-out version), such as intake-oss after it became factory.
+  for dest in "$dir"/*; do
+    [ -L "$dest" ] && [ ! -e "$dest" ] || continue
+    case "$(readlink "$dest")" in
+      "$SKILLS_DIR"/*) rm "$dest"; echo "  unlink $(basename "$dest") (no longer in this version)" ;;
+    esac
+  done
 }
 
 uninstall_from() {

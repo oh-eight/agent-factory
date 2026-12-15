@@ -106,7 +106,7 @@ action:  intake.md, status.json, pipeline ABC-12
 
 reading: 3 inputs: chat thread (12 messages), doc, free text
 intent:  batch (the thread asks for a fix and a dashboard; the doc covers both)
-action:  2 drafts in project OPS, gate ticket, then factory --label factory-auto
+action:  2 drafts in project OPS, gate ticket, then dispatcher --label factory-auto
 
 reading: 1 input: CI build 4412 on PR #91 (branch fix-upload)
 intent:  resume (nurse)

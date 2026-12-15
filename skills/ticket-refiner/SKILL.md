@@ -1,6 +1,6 @@
 ---
 name: ticket-refiner
-description: Interview the human to turn a thin brief or an empty ticket into something the factory can build, before any agent spends a round on it. Scores the text for missing outcome, acceptance criteria, scope or pending decisions, then asks up to five pointed questions with concrete options, and rewrites the ticket from the answers. Invoked by a front door (/intake or /intake-oss) on a thin brief, on `refine`, or by epic-intake on children marked needs-ac or needs-decision; run by name only to debug (`ticket-refiner <path-or-KEY> --dry-run`).
+description: Interview the human to turn a thin brief or an empty ticket into something the factory can build, before any agent spends a round on it. Scores the text for missing outcome, acceptance criteria, scope or pending decisions, then asks up to five pointed questions with concrete options, and rewrites the ticket from the answers. Invoked by a front door (/factory) on a thin brief, on `refine`, or by epic-intake on children marked needs-ac or needs-decision; run by name only to debug (`ticket-refiner <path-or-KEY> --dry-run`).
 argument-hint: "<draft-dir | KEY> [--always] [--dry-run]"
 metadata:
   tags: [factory, intake, refinement, interview, tracker]
@@ -209,7 +209,7 @@ form carries answers back.
 ## Example
 
 ```
-/intake-oss "make uploads faster"
+/factory "make uploads faster"
   reading: 1 input: free text
   intent:  new (thin: T1 outcome, T2 acceptance, T4 vague verb)
   action:  refine (up to 5 questions), then draft in project UP

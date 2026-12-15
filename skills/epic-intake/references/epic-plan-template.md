@@ -151,4 +151,4 @@ with only the fields that apply:
 `stage` ∈ `intake | gated | planned | dispatching | done | stopped`.
 `pending_gate` is `ticket` while gated. `<front door> KEY go` clears it and
 re-invokes `epic-intake KEY` with the original flags recorded in
-`history[]`. `dispatching` and `done` are written by `factory`.
+`history[]`. `dispatching` and `done` are written by `dispatcher`.

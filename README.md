@@ -4,7 +4,7 @@ An autonomous development engine made of markdown skills for Claude Code,
 Cursor and Codex, plus the front door that drives it:
 
 ```
-/intake-oss <anything>
+/factory <anything>
 ```
 
 `<anything>` is a sentence, a tracker key or URL, a chat permalink, a doc
@@ -17,14 +17,14 @@ it prints the dashboard and resumes what is waiting.
 
 The engine never names a vendor tool. It asks for capabilities (`tracker`,
 `pr`, `ci`, `chat`, `obs`, …) and a profile maps each to whatever this
-machine has. `/intake-oss` writes that profile by discovery on first run.
+machine has. `/factory` writes that profile by discovery on first run.
 
 ## Install
 
 ```bash
 git clone <this repo> ~/projects/agent-factory
 cd ~/projects/agent-factory
-git checkout v0.2.1     # optional: pin a release (see Releases below)
+git checkout v0.3.0     # optional: pin a release (see Releases below)
 ./install.sh            # symlinks skills/* into every harness found
 ./install.sh --check    # version, and what is linked where
 ./install.sh --version
@@ -46,7 +46,7 @@ one the run stops before the PR stage and says so.
 ## First run and discovery
 
 ```
-/intake-oss
+/factory
 ```
 
 With no `$FACTORY_HOME/config.json`, the front door runs discovery:
@@ -64,23 +64,23 @@ tracker or the file tracker), chat notifications yes or no, unattended merge
 yes or no. It writes `config.json` and `profile.md`, prints one line per
 capability and the gaps, and continues with whatever you typed.
 
-`/intake-oss config rediscover` reruns it. `/intake-oss config ignore <name>`
+`/factory config rediscover` reruns it. `/factory config ignore <name>`
 drops a tool family or MCP server and reruns it.
 
 ## Grammar
 
 | You type | What happens |
 |---|---|
-| `/intake-oss` | dashboard, then resume what is resumable |
-| `/intake-oss <input…>` | classify, print the reading, create or load tickets, run |
-| `/intake-oss <KEY> go` | pass the pending gate |
-| `/intake-oss <KEY> stop` | park the run |
-| `/intake-oss <KEY> <instruction>` | leave an instruction the next stage reads, then resume |
-| `/intake-oss tick` | one heartbeat pass |
-| `/intake-oss config [<text>]` | show config, or edit one key from a sentence |
+| `/factory` | dashboard, then resume what is resumable |
+| `/factory <input…>` | classify, print the reading, create or load tickets, run |
+| `/factory <KEY> go` | pass the pending gate |
+| `/factory <KEY> stop` | park the run |
+| `/factory <KEY> <instruction>` | leave an instruction the next stage reads, then resume |
+| `/factory tick` | one heartbeat pass |
+| `/factory config [<text>]` | show config, or edit one key from a sentence |
 
-| `/intake-oss refine <input…>` | interview you about the brief or ticket before anything runs |
-| `/intake-oss <KEY> refine` | the same on a run that already exists |
+| `/factory refine <input…>` | interview you about the brief or ticket before anything runs |
+| `/factory <KEY> refine` | the same on a run that already exists |
 
 Before any write the front door prints a three-line reading (what it saw,
 the intent it chose, the next action). If that is wrong, say so; nothing has
@@ -106,7 +106,7 @@ or to `prepare` when the spec has to change, then `pr`, the nurses (`build-nurse
 `pr-sanity-check` once), `merge` behind a gate, `deploy-sentinel` for a
 watch window, and `learner`, which writes a lesson and tunes the config.
 Epics go through `epic-intake`, which plans or enriches children and hands
-the ready set to `factory`. One heartbeat (`tick`) every 15 minutes runs
+the ready set to `dispatcher`. One heartbeat (`tick`) every 15 minutes runs
 whatever is due for every active run.
 
 ```
@@ -167,7 +167,7 @@ $FACTORY_HOME/
 ```
 
 `config.json` has a default for every key (gates, budgets, personas, models,
-parallelism, heartbeat intervals, `offline`). `/intake-oss config` prints the
+parallelism, heartbeat intervals, `offline`). `/factory config` prints the
 effective values and where each came from. The learner may change a few
 marked keys and lists every change on the dashboard. Schemas:
 `skills/pipeline/references/config-schema.md` and `state-schema.md`.
@@ -180,16 +180,13 @@ an auth state, operation overrides, free-text notes the engine reads at run
 time, and a `## Gaps` list. The schema is
 `skills/pipeline/references/profile-schema.md`.
 
-`/intake-oss` generates its profile. A vendor front door ships a
-hand-written one instead: its own `SKILL.md` with a classifier for its hosts,
-a `references/<vendor>/profile.md` it copies into `$FACTORY_HOME`, and data
-files the profile points at (flake patterns, metric names, tracker
-hierarchy). The engine reads the profile and the files; it never learns the
-vendor's name. A vendor-specific front door of that shape lives in its own
-repository and vendors this engine next to it.
+`/factory` writes the profile by discovery, and `config rediscover`
+rewrites it. A profile may point at data files by absolute path (flake
+patterns, metric names, tracker hierarchy); the engine reads them without
+learning which tools they describe.
 
 Trackers without a hosted option fall back to the file tracker
-(`skills/intake-oss/references/file-tracker.md`): one markdown file per
+(`skills/factory/references/file-tracker.md`): one markdown file per
 ticket under `$FACTORY_HOME/tickets/`, keys `LOCAL-n`, every tracker
 operation mapped to a file edit.
 
@@ -222,7 +219,7 @@ Releases are git tags (`v0.2.0`) with a GitHub release, its notes taken from
 your clone, so the checked-out commit is the installed version:
 
 ```bash
-git fetch --tags && git checkout v0.2.1 && ./install.sh   # pin or upgrade
+git fetch --tags && git checkout v0.3.0 && ./install.sh   # pin or upgrade
 git checkout main && ./install.sh                          # follow main
 ```
 
@@ -231,7 +228,7 @@ Versions follow semantic versioning. Before 1.0 a minor release may change
 does. Each run records the version it started on (`status.json`
 `factory_version`). When the pipeline resumes a run on a version that is not
 compatible with that one, it escalates instead of going on: check the run's
-version out again, or send `/intake-oss KEY accept the new factory version`
+version out again, or send `/factory KEY accept the new factory version`
 to carry on with the new one.
 
 To cut a release:
@@ -310,7 +307,7 @@ directory or a copy of the base files. A script without cases fails
 executable: run `chmod +x` on it before `git add`.
 
 The toy repo has one deliberate gap: `sum.py` does not handle non-numeric
-input. Run `/intake-oss "add a sum command that adds its integer arguments"`
+input. Run `/factory "add a sum command that adds its integer arguments"`
 from inside it with `config.offline` true; round 1 should find the gap and
 round 2 should be clean.
 

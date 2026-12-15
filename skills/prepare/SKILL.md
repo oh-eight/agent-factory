@@ -1,6 +1,6 @@
 ---
 name: prepare
-description: First stage of the engine's code loop. Resolves the repository and branch for a ticket, maps the repository when the map is missing or stale, gathers the ticket, its sources and budgeted extra context into context.md, sizes the work and splits it into a ticket train when it is too large, routes prior-round findings, then hands over to spec-task. Invoked by `/intake` or `/intake-oss` through `pipeline` with a ticket key; run by name only to debug a run (`prepare KEY`).
+description: First stage of the engine's code loop. Resolves the repository and branch for a ticket, maps the repository when the map is missing or stale, gathers the ticket, its sources and budgeted extra context into context.md, sizes the work and splits it into a ticket train when it is too large, routes prior-round findings, then hands over to spec-task. Invoked by `/factory` or `/factory` through `pipeline` with a ticket key; run by name only to debug a run (`prepare KEY`).
 argument-hint: "<KEY>"
 metadata:
   tags: [factory, engine, stage, context]

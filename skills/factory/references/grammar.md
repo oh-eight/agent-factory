@@ -1,24 +1,24 @@
 # Grammar
 
-Everything after `/intake-oss` is one argument string. The first token that
+Everything after `/factory` is one argument string. The first token that
 matches a form below decides what happens; the rest of the line belongs to
 that form. Several inputs on one line are allowed and are classified
 together.
 
 | Form | What happens |
 |---|---|
-| `/intake-oss` | `pipeline dashboard`: render `_dashboard.md`, print it, resume runs whose lock expired or whose gate received an instruction |
-| `/intake-oss <input…>` | classify (kinds, then intent), print the reading, create or load tickets, run `pipeline KEY` for each |
-| `/intake-oss <KEY> go` | the pending gate on KEY passes: clear `pending_gate`, restore the guarded stage, `pipeline KEY`. On a `stopped` run, reopen it |
-| `/intake-oss <KEY> stop` | `stage: stopped`; the heartbeat skips it until `go` |
-| `/intake-oss <KEY> <instruction>` | append the text to `status.json.instructions[]` with a timestamp in `history[]`, then `pipeline KEY`; the next stage reads and applies it |
-| `/intake-oss tick` | one heartbeat pass (`pipeline tick`) |
-| `/intake-oss config` | print the effective `config.json` with defaults filled in and the source of each value (default, file, learned on date) plus the profile summary |
-| `/intake-oss config <text>` | edit one key from a sentence ("default project VE", "gates spec,merge", "turn mutation off", "parallel 3"); print the diff, then write |
-| `/intake-oss config rediscover` | rerun discovery, rewrite `profile.md`, print the summary and what changed; stored answers are reused, so no question unless a new gap appeared |
-| `/intake-oss config ignore <name>` | add a tool family or MCP server name to `config.discovery.ignore`, then rediscover |
-| `/intake-oss refine <input…>` | classify as usual, then run the `ticket-refiner` interview regardless of thinness before the ticket is drafted or loaded |
-| `/intake-oss <KEY> refine` | interview on an existing run's ticket; rewrite `intake.md` (and the tracker description after consent), then `pipeline KEY` |
+| `/factory` | `pipeline dashboard`: render `_dashboard.md`, print it, resume runs whose lock expired or whose gate received an instruction |
+| `/factory <input…>` | classify (kinds, then intent), print the reading, create or load tickets, run `pipeline KEY` for each |
+| `/factory <KEY> go` | the pending gate on KEY passes: clear `pending_gate`, restore the guarded stage, `pipeline KEY`. On a `stopped` run, reopen it |
+| `/factory <KEY> stop` | `stage: stopped`; the heartbeat skips it until `go` |
+| `/factory <KEY> <instruction>` | append the text to `status.json.instructions[]` with a timestamp in `history[]`, then `pipeline KEY`; the next stage reads and applies it |
+| `/factory tick` | one heartbeat pass (`pipeline tick`) |
+| `/factory config` | print the effective `config.json` with defaults filled in and the source of each value (default, file, learned on date) plus the profile summary |
+| `/factory config <text>` | edit one key from a sentence ("default project VE", "gates spec,merge", "turn mutation off", "parallel 3"); print the diff, then write |
+| `/factory config rediscover` | rerun discovery, rewrite `profile.md`, print the summary and what changed; stored answers are reused, so no question unless a new gap appeared |
+| `/factory config ignore <name>` | add a tool family or MCP server name to `config.discovery.ignore`, then rediscover |
+| `/factory refine <input…>` | classify as usual, then run the `ticket-refiner` interview regardless of thinness before the ticket is drafted or loaded |
+| `/factory <KEY> refine` | interview on an existing run's ticket; rewrite `intake.md` (and the tracker description after consent), then `pipeline KEY` |
 
 ## Resolving `<KEY>`
 

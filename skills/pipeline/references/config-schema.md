@@ -7,7 +7,7 @@ every change on the dashboard.
 
 | Key | Default | Learnable | Meaning |
 |---|---|---|---|
-| `profile` | front door decides | | `discovered` or a vendor profile name |
+| `profile` | front door decides | | `discovered`, or the name of a profile written by hand |
 | `default_project` | null | yes | tracker project for new tickets when nothing else decides |
 | `chat_user` | null | | own chat user id for DMs (probed via `chat.whoami`) |
 | `notify.chat` | true when `chat` exists | | send DMs on state changes |
@@ -50,9 +50,9 @@ every change on the dashboard.
 | `sentinel.window_minutes` | 120 | yes | post-deploy watch window |
 | `cartography_ttl_days` | 14 | | re-map an area after this many days |
 | `offline` | false | | no tracker, chat or PR writes; used for dry runs. Files are still written |
-| `front_door` | set by the front door | | the command that owns this state (`/intake`, `/intake-oss`); used in resume commands, heartbeat prompts and dispatch prompts |
+| `front_door` | set by the front door | | the command that owns this state (`/factory`); used in resume commands, heartbeat prompts and dispatch prompts |
 | `skill_repos.engine` | the `origin` remote of the checkout the engine skills are installed from (resolve the installed skill symlink, then `git remote get-url origin`) | | where the learner sends engine reference edits. A vendor front door that ships a vendored copy of the engine must set this explicitly at bootstrap (from its vendoring pin), since the default would resolve to the copy |
-| `skill_repos.profile` | null | | where the learner sends profile data edits (a vendor front door sets it) |
+| `skill_repos.profile` | null | | where the learner sends edits to the profile's data files, when they live in a repository |
 | `learner.branch_prefix` | `branch_prefix` | | prefix for learner PR branches |
 | `chat_auto_dispatch` | false | | chat-intake adds `factory-auto` to tickets it creates |
 | `chat_backfill_minutes` | 60 | | how far back a first chat-intake pass reads |

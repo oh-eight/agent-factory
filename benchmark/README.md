@@ -14,8 +14,9 @@ with that version's skills linked in as project skills, and an empty
 `FACTORY_HOME`, all under `$BENCH_WORK` (default `$TMPDIR/factory-bench`).
 Both sides run at the same time as headless `claude -p` sessions that load
 only the project's skills and settings, so user plugins and preferences stay
-out. Each side first runs `/intake-oss config offline true` (not counted),
-then the ticket.
+out. Each side first runs `/factory config offline true` (not counted),
+then the ticket. Versions before 0.3 named the front door `/intake-oss`;
+`compare.sh` uses whichever name the version has.
 
 Sessions run with `--dangerously-skip-permissions` inside the scratch toy
 repos and are capped by `BENCH_BOOT_BUDGET` (default 15) and

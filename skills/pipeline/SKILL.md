@@ -1,6 +1,6 @@
 ---
 name: pipeline
-description: Engine behind /intake and /intake-oss. Drives one ticket from state through prepare, spec, adversarial verification, PR, nurses, merge, deploy watch and learning, plus the shared heartbeat and dashboard. Invoked by a front door with a ticket key; run by name only to debug or resume a run (`pipeline KEY`, `pipeline tick`, `pipeline dashboard`).
+description: Engine behind /factory. Drives one ticket from state through prepare, spec, adversarial verification, PR, nurses, merge, deploy watch and learning, plus the shared heartbeat and dashboard. Invoked by a front door with a ticket key; run by name only to debug or resume a run (`pipeline KEY`, `pipeline tick`, `pipeline dashboard`).
 argument-hint: "<KEY> | tick | dashboard"
 metadata:
   tags: [factory, orchestrator, autonomous]
@@ -42,7 +42,7 @@ pipeline dashboard    render and print the dashboard (references/dashboard.md)
    version; append `applied: …` for it). Exit 0 → print any `note:` line
    and go on. Exit 3 → print its line, write `escalation.md` (`why:
    factory version changed`, the line, and the two ways on: check out the
-   run's version and re-run `install.sh`, or `/intake-oss KEY accept the
+   run's version and re-run `install.sh`, or `/factory KEY accept the
    new factory version`), `stage: escalated`, release the lock, stop. Exit
    2 → print its stderr and stop without writing.
 4. Read `instructions[]`; apply any that this stage can honour (repo path,

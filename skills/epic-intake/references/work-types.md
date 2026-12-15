@@ -52,7 +52,7 @@ Tie-breaks:
 | `closeout` | `research` executed last | `factory-auto`, `factory-mode:closeout` | the factory, after every sibling is done or cancelled |
 
 `decision` and `rollout` nodes carry `gate_on_ready: true` in `graph.json`.
-The heartbeat's factory pass watches them: when every blocker is done it
+The heartbeat's dispatcher pass watches them: when every blocker is done it
 runs the recommendation step from `modes.md` and sends the DM, then waits
 for `go`.
 
