@@ -8,6 +8,25 @@ version (see "Releases" in the README); a patch release never does.
 The top section is the next release's notes: `.github/workflows/release.yml`
 publishes the section whose heading matches the pushed tag.
 
+## [0.3.0] - 2026-12-15
+
+### Changed
+
+- The front door is now `/factory` (it was `/intake-oss`), and the
+  dispatcher skill that was called `factory` is now `dispatcher`. Rerun
+  `./install.sh` after upgrading: it links the new names and removes the
+  stale `intake-oss` link. An existing `config.json` and open shift switch to
+  the new name on the next run. Stop any heartbeat loop or cron entry still
+  running `/intake-oss tick`; the next run starts it again as `/factory tick`.
+- `install.sh` removes links into the clone whose skill the checked-out
+  version no longer has. Links to other tools are left alone.
+- `benchmark/compare.sh` runs each version with its own front door name.
+
+### Removed
+
+- The README and the profile and config schemas no longer describe a
+  separate vendor front door next to the open one.
+
 ## [0.2.1] - 2026-12-13
 
 ### Added
@@ -63,6 +82,7 @@ First public version: the factory skills (intake-oss front door, pipeline,
 prepare, spec-task, adversarial-review, nurses, sentinel, learner), the
 installer, the toy repo, the lints, and the explainer site.
 
+[0.3.0]: https://github.com/oh-eight/agent-factory/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/oh-eight/agent-factory/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/oh-eight/agent-factory/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/oh-eight/agent-factory/releases/tag/v0.1.0
