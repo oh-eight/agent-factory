@@ -41,11 +41,103 @@
 <main>
 <section class="head"><div class="wrap">
   <h1 class="display">Releases</h1>
-  <p class="lede">Every version of the factory, newest first. Each comes with a short film of what changed; the full notes are below it. To pin one, check out its tag and run <code>./install.sh</code>.</p>
+  <p class="lede">Every version of the factory, newest first. Most come with a short film of what changed; the full notes are next to it. To pin one, check out its tag and run <code>./install.sh</code>.</p>
 </div></section>
 
 <div class="wrap">
   <!-- release-film:entries (newest first; scaffold.py inserts here) -->
+  <article class="rel" id="v0.6.0">
+    <div class="side">
+      <span class="ver">v0.6.0</span>
+      <time datetime="2027-01-01">1 January 2027</time>
+      <a class="poster" href="../releases/v0.6.0.html" style="--pa:#2A1656;--pc:#C49BFF"><span class="t">Watch: what matters to you</span><span class="ring"></span><span class="play" aria-hidden="true"></span></a>
+    </div>
+    <div>
+      <h2>What matters to you</h2>
+      <p class="muted">The factory asks which problems matter to you, sorts what it finds by your answers, and shows it all live.</p>
+      <p class="muted">The factory now learns what matters to you. A misplaced button can be worth another round to a designer and nothing to a security engineer, so it asks, from problems of your own past runs, and sorts what it finds by your answers.</p>
+      <p class="muted">A run started on 0.5 stops until you accept the new version. Without rules, problems are sorted as before.</p>
+      <h3>Added</h3>
+      <ul>
+        <li><code>/factory calibrate</code> asks about up to eight past problems, one at a time, says back what it understood and saves what you confirm in <code>$FACTORY_HOME/priorities.md</code>: per kind of problem, for everything or for one repository, fix until clean, fix in the one round, list in the pull request, or ignore. Data loss, leaks, open access and security problems of high severity are always fixed.</li>
+        <li>When you overrule the factory twice in the same direction, in different runs, the final report proposes one rule. <code>/factory calibrate yes layout</code> accepts it.</li>
+        <li>The dashboard shows your rules, a line it could not read, the open proposal and which problems a rule changed.</li>
+        <li><code>dashboard.py --serve --open</code> serves the dashboard on this machine and updates the open page as soon as a run changes, without a reload. <code>--demo</code> shows it with built-in example runs.</li>
+        <li>Each run on the dashboard has charts of its spend, active time, agents and rounds. The page has seven colour themes and keyboard shortcuts.</li>
+        <li><code>benchmark/replay_rules.py</code> shows what a finished run would have sent back under other rules, and how many of your corrections disagree with them.</li>
+      </ul>
+      <h3>Changed</h3>
+      <ul>
+        <li>Each problem a reviewer reports names its kind, one of thirteen (<code>layout</code>, <code>wrong-result</code>, <code>crash</code>, ...).</li>
+        <li>The spec-writer and the spec-critic get your rules, so claims start with stakes that fit you. Verifiers and reviewers never get them.</li>
+      </ul>
+      <div class="links"><a class="btn" href="../releases/v0.6.0.html">Watch the film</a><a class="btn" href="https://github.com/oh-eight/agent-factory/releases/tag/v0.6.0">GitHub release</a></div>
+    </div>
+  </article>
+
+  <article class="rel" id="v0.5.0">
+    <div class="side">
+      <span class="ver">v0.5.0</span>
+      <time datetime="2027-01-01">1 January 2027</time>
+      <p class="muted">Part of the <a href="../releases/v0.6.0.html">v0.6.0 film</a>.</p>
+    </div>
+    <div>
+      <h2>Effort by stakes</h2>
+      <p class="muted">The factory now spends its time by what is at stake. Something that would lose data or open an access hole is fixed until nothing is left; something merely annoying is listed in the pull request instead of costing another round. It also stops promising things nobody asked for.</p>
+      <p class="muted">A run started on 0.4 stops until you accept the new version. Its claims have no stakes yet, so they all count as high until you or the next spec says otherwise.</p>
+      <h3>Added</h3>
+      <ul>
+        <li>Each claim has stakes (high, medium or low) with a reason. What is of high priority is fixed until clean. Everything else gets one fix round in the whole run, then goes in the pull request. <code>/factory &lt;KEY&gt; stakes C7 low</code> changes them, and <code>stakes.always_high</code> lists areas that are always high.</li>
+        <li>Each claim says whether it comes from the ticket, from an assumed criterion or from an agent. The dashboard lists the added ones with the command that drops them: <code>/factory &lt;KEY&gt; drop C7</code>.</li>
+        <li>The factory asks before it promises a limit on memory, time, size or load that the ticket doesn't state. With nobody to ask it promises nothing, and the pull request says so.</li>
+        <li>Packages that need only each other's interface build at the same time against a contract written first, with one check where they meet.</li>
+        <li><code>suite.py</code> runs the full test suite once per commit and keeps the result for every role.</li>
+        <li>Each role, also one that only reads, gets its own directives right before it starts (<code>references/directives.md</code>), and <code>directives.py</code> holds its test runs to them: a builder, QA or a verifier that asks for the full suite gets the result recorded for that commit, or is told to name the tests it needs. The final report counts both.</li>
+        <li>Roles stop only processes they started, by PID. In a benchmark run a <code>pkill</code> by name had closed the person's own apps.</li>
+        <li>Problems a round finds are fixed at the same time, one builder per problem; those that touch the same file share one (<code>fix.max_parallel</code>, 6).</li>
+        <li><code>benchmark/timing.py</code> shows where the time of finished runs went, side by side.</li>
+      </ul>
+      <h3>Changed</h3>
+      <ul>
+        <li>A run has 40, 60, 90 or 120 active minutes by size (S, M, L, XL) instead of 240. When they are used up the pull request opens with the open problems at the top. It stops for you only while something with high stakes fails or nothing was verified yet, and only past twice the time until the first check and one round of fixes are done. A <code>budget.max_wall_minutes</code> you set still wins.</li>
+        <li>QA, security, UX and mutation testing now look at the same commit as the independent verifiers, at the same time, and everything found is fixed in one batch. Later rounds repeat only what the fixes touched.</li>
+        <li>Roles run only the tests their work affects, never wait in <code>sleep</code> loops, and keep scratch files out of shared paths in <code>/tmp</code>, where runs overwrote each other's.</li>
+        <li>Layout problems (off screen, cut off, misplaced) are low unless they stop someone from finishing what they came to do.</li>
+        <li><code>rigor: auto</code> picks <code>lean</code> or <code>standard</code>; <code>strict</code> is yours to set.</li>
+      </ul>
+      <h3>Removed</h3>
+      <ul>
+        <li><code>strict_security</code>, <code>verify.min_attempts</code>, <code>verify.max_attempts</code> and <code>light.max_wall_minutes</code> do nothing any more: stakes, <code>verify.attempts</code> and the budget by size replace them.</li>
+      </ul>
+      <div class="links"><a class="btn" href="https://github.com/oh-eight/agent-factory/releases/tag/v0.5.0">GitHub release</a></div>
+    </div>
+  </article>
+
+  <article class="rel" id="v0.4.2">
+    <div class="side">
+      <span class="ver">v0.4.2</span>
+      <time datetime="2026-12-31">31 December 2026</time>
+      <p class="muted">Part of the <a href="../releases/v0.6.0.html">v0.6.0 film</a>.</p>
+    </div>
+    <div>
+      <h2>See what was decided</h2>
+      <p class="muted">You can now see what a run decided for you, and change it. Runs started on 0.4.0 or 0.4.1 carry on; they are not asked for decisions they never logged.</p>
+      <h3>Added</h3>
+      <ul>
+        <li>A decision ledger per run (<code>decisions.jsonl</code>) and one for the factory's defaults: what was decided, by whom, why, what was not chosen, and how to change it. Scripts log what they decide themselves, and ask each stage of a code run once for what it owes. What is still missing then shows as "not logged"; it never stops a run.</li>
+        <li>The dashboard lists the decisions of each run and stage, and marks defaults and assumptions with the command that changes them.</li>
+        <li><code>dashboard.py --watch --open</code> keeps the page current while runs go on. The factory prints the command when a run starts.</li>
+      </ul>
+      <h3>Changed</h3>
+      <ul>
+        <li>The dashboard has a new look and one large graph per run that you can zoom and move, with mouse, keyboard or touch. It keeps its place across reloads.</li>
+        <li>"Needs you" lists only what blocks. A question whose default was taken is under "Factory defaults" instead.</li>
+        <li><code>config.json</code> <code>pending_questions[]</code> has one documented shape. The dashboard still reads the older ones.</li>
+      </ul>
+      <div class="links"><a class="btn" href="https://github.com/oh-eight/agent-factory/releases/tag/v0.4.2">GitHub release</a></div>
+    </div>
+  </article>
+
   <article class="rel" id="v0.4.1">
     <div class="side">
       <span class="ver">v0.4.1</span>

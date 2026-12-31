@@ -104,7 +104,7 @@
       <p class="lede">Type <code>/factory</code> and a brief. The factory writes the ticket, builds it, and lets verifiers who never saw the code try to break it. It goes round again until they can't. Then it opens the PR, keeps it green, merges when you say so and watches the deploy.</p>
       <div class="cta">
         <a class="btn solid" href="#install">Install it</a>
-        <a class="btn" href="releases/v0.4.1.html">Watch the latest release</a>
+        <a class="btn" href="releases/v0.6.0.html">Watch the latest release</a>
       </div>
     </div>
     <div class="term readout" aria-live="polite">
@@ -123,14 +123,14 @@ verdict  <span id="ro-verdict">—</span></pre>
     <header>
       <div>
         <h2>Build, break, repeat until nothing breaks.</h2>
-        <p class="lede">Every ticket goes round the same eight stages. Only a clean verdict moves it past verify; a bug goes back to the builder, and a gap in the spec goes back to prepare, with the finding attached.</p>
+        <p class="lede">Every ticket goes round the same eight stages. What matters is fixed until it holds; small things left over go in the PR. A bug goes back to the builder, and a gap in the spec goes back to prepare, with the finding attached.</p>
       </div>
       <span class="hex" aria-hidden="true">0x08</span>
     </header>
     <ol class="stages">
       <li><span class="n">1</span><h3>Prepare</h3><p>Maps the repository, gathers the ticket and its sources, sizes the work and splits it when it is too big for one spec.</p></li>
-      <li><span class="n">2</span><h3>Spec and build</h3><p>Writes claims a stranger could check, has them critiqued, then builds, tests, security-reviews and mutation-audits the change. A large ticket builds in packages, several at a time. The builder never grades its own work.</p></li>
-      <li class="loop"><span class="n">3</span><h3>Verify</h3><p>Verifiers attack the running change from the spec alone. FINDINGS goes back for another round; CLEAN goes on.</p></li>
+      <li><span class="n">2</span><h3>Spec and build</h3><p>Writes claims a stranger could check, has them critiqued, then builds and tests the change. A large ticket builds in packages, several at a time. The builder never grades its own work.</p></li>
+      <li class="loop"><span class="n">3</span><h3>Verify</h3><p>Verifiers attack the running change from the spec alone, while security, UX and mutation checks look at the same commit. Everything found is fixed in one go.</p></li>
       <li><span class="n">4</span><h3>Pull request</h3><p>Pushes the branch and writes the PR from the run's own files: the brief becomes the problem, the build summary the solution.</p></li>
       <li><span class="n">5</span><h3>Nurse</h3><p>Reads CI, retries known flakes, answers review comments or fixes them, and checks once that the diff matches the description.</p></li>
       <li><span class="n">6</span><h3>Merge</h3><p>Behind a gate you pass with one line, or that you turn off once in the config.</p></li>
@@ -161,7 +161,7 @@ verdict  <span id="ro-verdict">—</span></pre>
   <div class="wrap valve">
     <div>
       <h2>A loop that can't stop is a bill. This one escalates.</h2>
-      <p class="lede">The run ends on its own only when the verifiers pass everything. Anything else trips the valve and hands you one question.</p>
+      <p class="lede">How long it goes on depends on what is at stake. Something that would lose data stops the run and hands you one question; something small goes in the PR for you to read.</p>
       <div class="term" style="margin-top:30px">
         <div class="bar">escalation.md</div>
 <pre><span class="c">why:</span> <span class="warn">same finding twice</span> (F-3-attacker-2)
@@ -172,9 +172,9 @@ verdict  <span id="ro-verdict">—</span></pre>
       </div>
     </div>
     <div class="trips">
-      <div><strong>5 rounds</strong><p>The default budget. Round six never starts; the run writes an escalation instead.</p></div>
-      <div><strong>×2</strong><p>A finding that survives a fix in two rounds in a row means the spec is wrong, not the code.</p></div>
-      <div><strong>$</strong><p>Agent spawns, minutes and inner passes each have a ceiling, and you can add one in dollars. Passing any of them trips the valve.</p></div>
+      <div><strong>5 rounds</strong><p>The default budget. Round six never starts: the PR opens with what is left at the top, or the run stops for you when that matters too much.</p></div>
+      <div><strong>×2</strong><p>A high-stakes finding that survives a fix two rounds in a row stops the run: the spec is probably wrong, not the code.</p></div>
+      <div><strong>$</strong><p>Agents, minutes and fix passes each have a ceiling, and you can add one in dollars. A small ticket gets 40 minutes, a very large one 120.</p></div>
       <div><strong>?</strong><p>The escalation ends with the one question that unblocks the run. Answer it, type go, and the next round reads your answer.</p></div>
     </div>
   </div>
@@ -214,17 +214,18 @@ verdict  <span id="ro-verdict">—</span></pre>
 <section class="band alt" id="latest">
   <div class="wrap release">
     <!-- release-film:poster -->
-    <a class="poster" href="releases/v0.4.1.html" aria-label="Watch the v0.4.1 release film" style="background: radial-gradient(90% 120% at 80% 0%, #0A2A3A 0%, #0A0A0A 70%)">
-      <span class="t">Latest release, 31 Dec 2026</span>
-      <span class="v">v0.4.1</span>
+    <a class="poster" href="releases/v0.6.0.html" aria-label="Watch the v0.6.0 release film" style="background: radial-gradient(90% 120% at 80% 0%, #2A1656 0%, #0A0A0A 70%)">
+      <span class="t">Latest release, 1 Jan 2027</span>
+      <span class="v">v0.6.0</span>
       <span class="play" aria-hidden="true"></span>
     </a>
     <!-- /release-film:poster -->
     <div>
-      <h2>Every release gets a short film.</h2>
+      <h2>Releases come with a short film.</h2>
       <p class="lede">Each one walks through what changed, in under two minutes.</p>
       <ul>
         <!-- release-film:list -->
+        <li><a href="releases/v0.6.0.html">v0.6.0</a>: what matters to you</li>
         <li><a href="releases/v0.4.1.html">v0.4.1</a>: a dashboard that stays up</li>
         <li><a href="releases/v0.4.0.html">v0.4.0</a>: scripts decide, agents build</li>
         <li><a href="releases/v0.3.0.html">v0.3.0</a>: one name to type</li>
@@ -252,7 +253,7 @@ verdict  <span id="ro-verdict">—</span></pre>
       <div class="bar">zsh</div>
 <pre>git clone https://github.com/oh-eight/agent-factory.git
 cd agent-factory
-git checkout v0.4.1
+git checkout v0.6.0
 ./install.sh
 <span class="c"># then, in your repository</span>
 <span class="hl">/factory "add a sum command that adds its integer arguments"</span></pre>

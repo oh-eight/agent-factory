@@ -71,7 +71,7 @@
       <p>The factory is a folder of skills. The installer links them into every harness it finds on your machine, so the checked-out commit is the version you run.</p>
       <div class="term"><div class="bar">terminal</div><pre>git clone https://github.com/oh-eight/agent-factory ~/projects/agent-factory
 cd ~/projects/agent-factory
-git checkout v0.4.1      <span class="c"># optional: pin a release</span>
+git checkout v0.6.0      <span class="c"># optional: pin a release</span>
 ./install.sh             <span class="c"># links skills into ~/.claude, ~/.cursor and ~/.agents</span>
 ./install.sh --check     <span class="c"># shows the version and what is linked where</span></pre></div>
       <p>You need <code>git</code>, <code>rg</code>, <code>jq</code> and Python 3.8 or newer. To get pull requests and CI, log in to the GitHub or GitLab CLI. Without one, runs stop before the PR stage and say so.</p>
@@ -122,7 +122,7 @@ git checkout v0.4.1      <span class="c"># optional: pin a release</span>
       <ol class="plain">
         <li>It writes a spec of claims a stranger could check.</li>
         <li>It builds the change and tests it.</li>
-        <li>Verifiers who never see the code try to break it, and it goes round again until they can't.</li>
+        <li>Verifiers who never see the code try to break it, and what matters is fixed until they can't. Small things that are left are listed in the PR.</li>
         <li>It opens a draft PR, keeps CI green and answers review comments.</li>
         <li>It merges when you say so, watches the deploy, and writes down what it learned.</li>
       </ol>
@@ -139,7 +139,9 @@ git checkout v0.4.1      <span class="c"># optional: pin a release</span>
 <span class="k">## Running</span>
 | ABC-14 | code | standard | spec | 2 | waves 1/4 done (running: P2,P3) | $1.85/$5.00, 14/60 spawns | run_spec |</pre></div>
       <p>"Needs you" always comes first, and every row in it ends with the exact command to type.</p>
-      <p>The same state is a web page at <code>~/.factory/_dashboard.html</code>. It draws each run's stages, the packages building in parallel and what the run has spent. Select a stage to see why the run is there.</p>
+      <p>The same state is a web page at <code>~/.factory/_dashboard.html</code>. It draws each run's stages, the packages building in parallel and what the run has spent. Select a stage to see why the run is there and what was decided for you, with the command that changes it.</p>
+      <p>To watch it live, keep this running in a second terminal, from the factory checkout. The page updates by itself:</p>
+      <div class="term"><div class="bar">terminal</div><pre>python3 skills/pipeline/scripts/dashboard.py --serve --open</pre></div>
       <p>A run goes from one stage to the next without a pause. Once it has a PR, a heartbeat takes over: every 15 minutes it reads CI, review comments and deploys and moves each run along. The factory starts the heartbeat itself the first time it's needed, and stops it after a day with nothing to do. To run one pass by hand, type <code>/factory tick</code>.</p>
       <p>Everything a run produces stays in <code>~/.factory/&lt;KEY&gt;/</code>, never in your repository: the spec, the build summary, each verification round, the PR body and a log. <code>status.json</code> there says which stage the run is in.</p>
     </section>
@@ -162,11 +164,11 @@ git checkout v0.4.1      <span class="c"># optional: pin a release</span>
       </table>
       <p>Change the gates for every run with <code>/factory config gates spec,merge</code>, or for one run with <code>/factory ABC-12 gates spec,merge</code>.</p>
       <h3>Escalations</h3>
-      <p>Each verification round either comes back clean or sends what it found back to the builder. The loop stops and asks you one question when:</p>
+      <p>Each claim in the spec has stakes: high, medium or low. High-stakes problems are fixed until nothing is left. The rest get one round of fixes, and what remains is listed in the PR. The loop stops and asks you one question only when:</p>
       <ul>
-        <li>it has gone five rounds;</li>
-        <li>the same finding comes back twice;</li>
-        <li>it ran out of budget (agents, minutes, fix passes, or dollars if you set a limit);</li>
+        <li>something with high stakes still fails after five rounds, or when the agents or minutes are used up;</li>
+        <li>the same high-stakes finding comes back twice;</li>
+        <li>it used up the fix passes of one round, or the dollar limit if you set one;</li>
         <li>it needs a decision only you can make.</li>
       </ul>
       <div class="term"><div class="bar">replying to a run</div><pre>/factory ABC-12 go                  <span class="c"># pass the gate, or reopen a stopped run</span>
@@ -209,9 +211,11 @@ git checkout v0.4.1      <span class="c"># optional: pin a release</span>
           <tr><td><code>auto_merge</code></td><td>off</td><td>merge with no gate (only when <code>merge</code> isn't in the gates)</td></tr>
           <tr><td><code>pr_ready</code></td><td>off</td><td>open PRs ready for review instead of as drafts</td></tr>
           <tr><td><code>parallel</code></td><td>2</td><td>tickets running at once</td></tr>
-          <tr><td><code>budget.max_rounds</code></td><td>5</td><td>verify rounds before it escalates; there are also limits on spawns and minutes</td></tr>
+          <tr><td><code>budget.max_rounds</code></td><td>5</td><td>most verify rounds in a run; there is also a limit on agents</td></tr>
+          <tr><td><code>budget.max_wall_minutes</code></td><td>by size</td><td>active minutes in a run: 40, 60, 90 or 120 for S, M, L and XL</td></tr>
+          <tr><td><code>stakes.always_high</code></td><td>none</td><td>areas of your repositories that always count as high stakes, such as <code>["auth", "billing"]</code></td></tr>
           <tr><td><code>budget.max_cost_usd</code></td><td>off</td><td>dollars a run may spend before it escalates; counts the cost your harness reports</td></tr>
-          <tr><td><code>rigor</code></td><td>auto</td><td>how hard changes are checked: <code>lean</code> for small ones, <code>strict</code> for large ones with a security claim, <code>standard</code> for the rest</td></tr>
+          <tr><td><code>rigor</code></td><td>auto</td><td>how hard changes are checked: <code>lean</code> for small ones, <code>standard</code> for the rest; <code>strict</code> only when you set it</td></tr>
           <tr><td><code>steps.split_pr</code></td><td>off</td><td>split a large change into stacked pull requests</td></tr>
           <tr><td><code>burst</code></td><td>on</td><td><code>off</code> stops after each stage instead of going straight on</td></tr>
           <tr><td><code>light.mode</code></td><td>auto</td><td><code>off</code> sends every ticket down the full path</td></tr>
@@ -221,6 +225,11 @@ git checkout v0.4.1      <span class="c"># optional: pin a release</span>
         </tbody>
       </table>
       <p>When the learner changes a setting, the dashboard lists the change. When the same lesson comes up twice, it opens a draft PR against the factory's own instructions instead of changing anything on its own.</p>
+      <h3>Tell it what matters to you</h3>
+      <p>A designer and a security engineer don't agree on which problem is worth another round. Type <code>/factory calibrate</code> and it shows you up to eight problems from your own runs, one at a time, or examples when you have none yet. For each you say fix it, list it in the PR or ignore it. It says back what it understood and saves only what you confirm.</p>
+      <div class="term"><div class="bar">your rules</div><pre>/factory calibrate            <span class="c"># answer a few questions</span>
+/factory calibrate rules      <span class="c"># show your rules</span></pre></div>
+      <p>The rules are in <code>~/.factory/priorities.md</code>, and you can edit them there. Data loss, leaks, open access and serious security problems are always fixed, whatever the rules say. When you overrule the factory the same way in two runs, it proposes a new rule and waits for your yes.</p>
     </section>
 
     <section class="step" id="skills">

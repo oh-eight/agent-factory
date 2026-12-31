@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent-factory v0.6.0: what matters to you</title>
+<meta name="description" content="A short film of agent-factory 0.6.0: The factory asks which problems matter to you, sorts what it finds by your answers, and shows it all live.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 fill=%22%230A0A0A%22/><circle cx=%2250%22 cy=%2250%22 r=%2230%22 fill=%22none%22 stroke=%22%23C49BFF%22 stroke-width=%228%22/><circle cx=%2250%22 cy=%2220%22 r=%229%22 fill=%22%23fff%22/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Hanken+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/site.css">
+<link rel="stylesheet" href="../assets/film.css">
+<style>
+:root { --accent: #C49BFF; --film-a: #2A1656; --film-b: #160B30; }
+.same { border: 1px solid var(--line); border-radius: 8px; padding: 18px 22px; background: rgba(10,10,10,.6); font-size: 18px; margin: 28px 0 14px; max-width: 760px; }
+.same span { color: var(--ink-soft); display: block; font-size: 15px; margin-top: 6px; }
+.keep { font: 400 14px/1.4 var(--font-mono); color: var(--ink-soft); margin: 24px 0 0; }
+.keep b { color: var(--accent); font-weight: 500; }
+.bars { display: grid; gap: 22px; width: 100%; }
+.bars .who { font: 500 14px/1 var(--font-mono); color: var(--ink-soft); display: flex; justify-content: space-between; margin-bottom: 10px; }
+.bars .who b { color: var(--ink); font: 400 38px/.7 var(--font-display); }
+.bars .track { height: 12px; border-radius: 6px; background: rgba(255,255,255,.09); overflow: hidden; }
+.bars .track i { display: block; height: 100%; border-radius: 6px; background: var(--ink-soft); }
+.bars .hot .track i { background: var(--accent); }
+.fine { font-size: 14px; color: var(--ink-soft); margin: 22px 0 0; max-width: 60ch; }
+.shot { margin: 0; }
+.shot img { display: block; width: 100%; height: auto; border-radius: 8px; }
+@media (min-width: 821px) { .scene.dash .cols { grid-template-columns: minmax(0, 2fr) minmax(0, 5fr); gap: 36px; } .scene.dash .mid { font-size: clamp(44px, 6vw, 88px); } }
+.scene .term .sh3 { font-size: 12.5px; }
+.scene.center .big { font-size: clamp(56px, 10vw, 140px); text-wrap: balance; }
+@media (max-width: 700px) {
+  .film:not(.read) .scene { padding-block: 72px 116px; }
+  .scene .row { gap: 8px; margin-top: 10px !important; }
+  .scene .card { padding: 12px 14px; flex-basis: 100%; }
+  .scene .card h3 { font-size: 26px; margin: 6px 0 4px; }
+  .same { padding: 12px 14px; font-size: 16px; margin: 16px 0 8px; }
+  .scene .mid { margin-bottom: 14px; }
+  .scene .sub { margin-top: 14px; }
+  .film:not(.read) .nofilm { display: none; }
+}
+</style>
+</head>
+<body class="film-page">
+<header class="top"><div class="wrap">
+  <a class="mark" href="../"><b aria-hidden="true"></b>agent-factory</a>
+  <nav aria-label="Site"><a href="../">Explainer</a><a href="../changelog/" aria-current="page">Releases</a><a href="https://github.com/oh-eight/agent-factory/releases/tag/v0.6.0">GitHub release</a></nav>
+</div></header>
+
+<main class="film">
+  <canvas class="film-bg" id="bg" aria-hidden="true"></canvas>
+
+  <section class="scene" data-title="v0.6.0">
+    <span class="tag">agent-factory release, 1 January 2027</span>
+    <h1 class="big">v0.6.0</h1>
+    <p class="sub">The factory asks which problems matter to you, sorts what it finds by your answers, and shows it all live.</p>
+  </section>
+
+  <section class="scene" data-title="One problem">
+    <div style="width:100%">
+      <span class="tag">One problem, two people</span>
+      <h2 class="mid">Who says it's serious?</h2>
+      <div class="same">On a phone, the message after an import is off screen.<span>The import worked. Nothing is lost.</span></div>
+      <div class="row">
+        <div class="card"><span class="op">a designer</span><h3>Fix it</h3><p>People will think the import failed. Worth another round.</p></div>
+        <div class="card"><span class="op">a security engineer</span><h3>Ignore it</h3><p>Nobody gets in and nothing breaks. Spend the round elsewhere.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="scene" data-title="It asks">
+    <div class="cols">
+      <div>
+        <span class="tag">/factory calibrate</span>
+        <h2 class="mid">So now it asks you</h2>
+        <p class="sub">Up to eight real problems from your own runs, one at a time. It says back what it understood, and saves only what you confirm.</p>
+      </div>
+      <div class="term"><div class="bar">/factory calibrate</div><pre class="sh1"></pre></div>
+    </div>
+  </section>
+
+  <section class="scene" data-title="Your rules">
+    <div class="cols">
+      <div>
+        <span class="tag">priorities.md</span>
+        <h2 class="mid">Your answers become rules</h2>
+        <p class="sub">They decide what is fixed, what is only listed in the PR and what is dropped. The reviewers never see them, so they still look for everything.</p>
+        <p class="keep"><b>Always fixed:</b> data loss, leaks, open access, serious security problems.</p>
+      </div>
+      <div class="term"><div class="bar">~/.factory/priorities.md</div><pre class="sh2"></pre></div>
+    </div>
+  </section>
+
+  <section class="scene" data-title="Same run">
+    <div class="cols">
+      <div>
+        <span class="tag">replay_rules.py</span>
+        <h2 class="mid">Same run, different fixes</h2>
+        <p class="sub">We replayed the first round of a finance app build under two sets of rules. This is how many problems each would have sent back to be fixed.</p>
+        <p class="fine">One run. It is older than the rules, so we sorted its problems into kinds by hand.</p>
+      </div>
+      <div class="bars">
+        <div><div class="who">no rules <b class="n1">9</b></div><div class="track"><i style="width:90%"></i></div></div>
+        <div class="hot"><div class="who">security first <b class="n2">4</b></div><div class="track"><i style="width:40%"></i></div></div>
+        <div class="hot"><div class="who">design first <b class="n3">8</b></div><div class="track"><i style="width:80%"></i></div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="scene" data-title="It learns">
+    <div class="cols">
+      <div>
+        <span class="tag">calibrate.py propose</span>
+        <h2 class="mid">It notices when you disagree</h2>
+        <p class="sub">When you overrule it the same way in two runs, the final report proposes one new rule. Nothing changes until you say yes.</p>
+      </div>
+      <div class="term"><div class="bar">at the end of a run</div><pre class="sh3"></pre></div>
+    </div>
+  </section>
+
+  <section class="scene dash" data-title="Live dashboard">
+    <div class="cols">
+      <div>
+      <span class="tag">dashboard.py --serve --open</span>
+      <h2 class="mid">Watch it happen</h2>
+      <p class="sub">The page updates as the runs do, without a reload. Each run has its own graph, with its spend, time and rounds below.</p>
+      </div>
+      <figure class="shot"><img src="../assets/v0.6.0-dashboard.png" width="1728" height="915" alt="The dashboard for an example run, RENDER-204: a graph of its stages from intake to done with the packages it is building in parallel, and charts of its spend, agents and time."></figure>
+    </div>
+  </section>
+
+  <section class="scene" data-title="Also new">
+    <div style="width:100%">
+      <span class="tag">Also new since 0.4.1</span>
+      <h2 class="mid">Less time on small things</h2>
+      <p class="sub nofilm">0.4.2 and 0.5.0 came without a film. This is what they added.</p>
+      <div class="row" style="margin-top:28px">
+        <div class="card"><span class="op">0.5.0</span><h3>Effort by stakes</h3><p>What would lose data is fixed until nothing is left. Small things get one round at most.</p></div>
+        <div class="card"><span class="op">0.5.0</span><h3>Fixes in parallel</h3><p>One builder per problem, at the same time. The full test suite runs once per commit.</p></div>
+        <div class="card"><span class="op">0.4.2</span><h3>Every decision, logged</h3><p>What was decided for you, why, and the command that changes it.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="scene center" data-title="Get it">
+    <span class="tag">v0.6.0</span>
+    <h2 class="big">What matters to you</h2>
+    <div class="term" style="max-width:560px;margin-top:30px;text-align:left"><div class="bar">zsh</div><pre>git checkout v0.6.0 && ./install.sh</pre></div>
+    <p class="credits">Earlier: <a href="v0.4.1.html">v0.4.1</a> · <a href="../changelog/">Changelog</a> · <a href="https://github.com/oh-eight/agent-factory/releases/tag/v0.6.0">GitHub release</a></p>
+  </section>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script src="../assets/film.js"></script>
+<script type="module">
+import { mountLoop } from '../assets/loop3d.js';
+mountLoop(document.getElementById('bg'), { token: false, accent: '#C49BFF', second: '#E8256E', distance: 12, tilt: 1.2 });
+
+const sh1 = `3 of 8   from LOCAL-1
+On a phone, the message after an import is off screen.
+The import worked. Nothing is lost.
+
+  [1] fix it before the PR
+  [2] list it in the PR
+  [3] ignore it
+
+> 2`;
+const sh2 = `- security: fix
+- misleading: fix-once
+- layout: list
+- wording: ignore`;
+const sh3 = `Your rules may be out of date:
+  layout: list → fix-once
+  because: ABC-24 fix F-1-2, ABC-31 fix F-1-4
+  /factory calibrate yes layout     /factory calibrate no layout
+
+> /factory calibrate yes layout
+layout: fix-once`;
+
+const enter = (tl, q) => tl.from(q('.tag'), { opacity: 0, duration: .4 })
+  .from(q('.mid'), { x: -40, opacity: 0, duration: .7 }, '<')
+  .from(q('.sub'), { opacity: 0, duration: .6 }, '<.2');
+
+// One entry per scene section, in the same order. Each starts with
+// `{ hold:` (seconds to rest on the finished scene); scaffold.py check counts them.
+Film.run([
+  { hold: 1.6, build(tl, q) {
+    tl.from(q('.tag'), { y: 20, opacity: 0, duration: .6 })
+      .from(q('.big'), { y: 80, opacity: 0, duration: 1, ease: 'power3.out' }, '<.1')
+      .from(q('.sub'), { opacity: 0, y: 16, duration: .7 }, '-=.4');
+  } },
+  { hold: 3, build(tl, q) {
+    tl.from(q('.tag'), { opacity: 0, duration: .4 }).from(q('.mid'), { x: -40, opacity: 0, duration: .7 }, '<')
+      .from(q('.same'), { y: 20, opacity: 0, duration: .6 })
+      .from(q('.card'), { y: 30, opacity: 0, duration: .5, stagger: .7 }, '+=.5');
+  } },
+  { hold: 2.6, build(tl, q, el, H) { enter(tl, q); H.type(tl, q('.sh1')[0], sh1, 60); } },
+  { hold: 2.6, build(tl, q, el, H) { enter(tl, q); H.type(tl, q('.sh2')[0], sh2, 40); tl.from(q('.keep'), { opacity: 0, y: 12, duration: .5 }); } },
+  { hold: 3, build(tl, q, el, H) {
+    enter(tl, q);
+    tl.from(q('.bars > div'), { opacity: 0, y: 16, duration: .4, stagger: .5 })
+      .from(q('.track i'), { width: 0, duration: .8, ease: 'power2.out', stagger: .5 }, '<.1')
+      .from(q('.fine'), { opacity: 0, duration: .5 });
+  } },
+  { hold: 2.6, build(tl, q, el, H) { enter(tl, q); H.type(tl, q('.sh3')[0], sh3, 60); } },
+  { hold: 3.4, build(tl, q) { enter(tl, q); tl.from(q('.shot'), { y: 40, opacity: 0, duration: .9, ease: 'power3.out' }); } },
+  { hold: 3.4, build(tl, q) { enter(tl, q); tl.from(q('.card'), { y: 30, opacity: 0, duration: .5, stagger: .45 }); } },
+  { hold: 2, build(tl, q) {
+    tl.from(q('.tag'), { opacity: 0, duration: .4 }).from(q('.big'), { y: 60, opacity: 0, duration: .8, ease: 'power3.out' })
+      .from(q('.term'), { opacity: 0, y: 20, duration: .5 }).from(q('.credits'), { opacity: 0, duration: .5 });
+  } },
+]);
+</script>
+</body>
+</html>
