@@ -178,12 +178,12 @@ converges.
 - Take the narrowest bound that still covers what the ticket asks.
 - **Promise only what the software can know.** When two inputs can look the
   same and need different answers, no code gets both right: leave the case
-  out. A file without a header does not say which column is the description,
-  so nothing that depends on the description can be promised for it.
+  out. A meeting time without a timezone does not say which moment it is, so
+  nothing that depends on the moment can be promised for it.
 - **Outside the bound it never guesses.** For each case after `out:` that a
   person could enter without noticing, say what the software does there:
   refuse it, ask, or warn, and make that part of a claim's `expect`: `out:
-  files without a header (it asks which column is which)`. A wrong answer that
+  times without a timezone (it asks for the zone)`. A wrong answer that
   looks like a right one is a failure wherever the bound ends.
 - State each bound in full. `any of the layouts of C13` also promises
   every case C13 gains later. A `hostile inputs` line promises nothing.
@@ -215,9 +215,9 @@ become smaller only where the software then refuses or asks.
 Each answer is logged, also when the promise is kept:
 
 ```bash
-decide --topic bounds --ref C14 --question "What does C14 promise?" \
-  --choice "files with a header; without one it asks which column is which" \
-  --alt "files without a header too" --why "nothing in such a file says which column is the text"
+decide --topic bounds --ref C6 --question "What does C6 promise?" \
+  --choice "times with a timezone; without one it asks for the zone" \
+  --alt "times without a timezone too" --why "nothing in such a time says which moment it is"
 ```
 
 `report.py promises --run "$RUN" --round N` prints a `PROMISE` line for each

@@ -150,7 +150,7 @@ tests: <command, affected tests only> → <pass/fail>
 ## Limits
 | claim | what cannot be known or kept, and for which input | what the software does there now |
 |---|---|---|
-| C14 | which column is the text, in a file without a header | asks (or: refuses, warns, guesses) |
+| C6 | which moment is meant, for a time without a timezone | asks (or: refuses, warns, guesses) |
 
 ## Decisions needed
 - <claim>: <the choice, options A / B, what each changes for the user>
