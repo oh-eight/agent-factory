@@ -6,7 +6,9 @@ printed to stdout. With --out, also writes the shareable result files to DIR:
 summary.json, rounds.json, spawns.json and details.json. They carry no session
 transcript and no local paths.
 
-Speed: the session's wall time and API time (run.json), minutes by stage (run.log).
+Speed: wall time (run.time, written by run.sh), API time (run.json), minutes by stage (run.log).
+The session's own duration and turn count restart when it wakes for a background agent, so
+wall time never comes from run.json, and `turns` can be too low.
 Claims: live claims by type, rounds, verdicts and coverage per round (spec.md, verification/).
 Cost: dollars and tokens by model (run.json), agent spawns by role (costs.json).
 """
@@ -59,10 +61,12 @@ def run_dir(home):
 
 def session(path):
     d = load_json(path, {}) or {}
+    timer = re.search(r"seconds=(\d+)", read(re.sub(r"\.json$", ".time", path)))
+    wall_s = int(timer.group(1)) if timer else (d.get("duration_ms") or 0) / 1000
     usage = {m: {"cost": u.get("costUSD", 0), "in": u.get("inputTokens", 0), "out": u.get("outputTokens", 0),
                  "cache_read": u.get("cacheReadInputTokens", 0), "cache_write": u.get("cacheCreationInputTokens", 0)}
              for m, u in (d.get("modelUsage") or {}).items()}
-    return {"cost_usd": d.get("total_cost_usd"), "wall_min": round((d.get("duration_ms") or 0) / 60000, 1),
+    return {"cost_usd": d.get("total_cost_usd"), "wall_min": round(wall_s / 60, 1),
             "api_min": round((d.get("duration_api_ms") or 0) / 60000, 1), "turns": d.get("num_turns"),
             "is_error": d.get("is_error"), "subtype": d.get("subtype"), "models": usage,
             "result": (d.get("result") or "")[-1500:]}

@@ -397,22 +397,27 @@ repo through two versions of the factory side by side and saves speed, claims
 and cost to `benchmark/results/`. See `benchmark/README.md` for how it works
 and what it costs.
 
-Latest result, [2026-12-12](benchmark/results/2026-12-12-sum-command/README.md):
-"add a sum command that adds its integer arguments", before and after the
-delta verify rounds and the light path (#25, #26), one run each.
+Latest result, [2026-12-31](benchmark/results/2026-12-31-sum-command/README.md):
+"add a sum command that adds its integer arguments", 0.3.0 against 0.4.1, one
+run each.
 
-| | Before (`b213fbe`) | After (`81c71d7`) |
+| | 0.3.0 | 0.4.1 |
 |---|---:|---:|
-| Cost (USD) | 50.14 | 10.40 |
-| Wall-clock minutes | 122.1 | 18.5 |
-| Agent spawns | 51 | 14 |
-| Claims in the final spec | 15 | 5 |
-| Verify rounds to CLEAN | 4 | 1 |
-| Verifier attempts | 698 | 34 |
+| Cost (USD) | 6.68 | 5.82 |
+| Wall-clock minutes | 10.8 | 8.2 |
+| Agent spawns | 11 | 10 |
+| Claims in the final spec | 3 | 3 |
+| Verify rounds to CLEAN | 1 | 1 |
+| Verifier attempts | 28 | 6 |
 
-Both runs sized the ticket M, so the light path did not run. One run per side
-is one sample: most of the gap comes from the before run writing three times
-as many claims. The result's README has the caveats.
+The two are close, and one run per side cannot tell a gap this small from
+chance. 0.4.1 sized the ticket S and took the light path; 0.3.0 sized it M and
+did not. The lighter check has a cost: 0.4.1's program still ends in a
+traceback when the total is too long to print, and 0.3.0's does not.
+
+An [earlier result](benchmark/results/2026-12-12-sum-command/README.md)
+compares the versions before and after 0.2, on an older model, so its numbers
+do not line up with these.
 
 ## Contributing a reference edit
 
