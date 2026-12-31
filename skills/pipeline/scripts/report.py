@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verification round tools: plan, merge, selfcheck, lint, triage, ticket, finish, loop-findings.
+"""Verification round tools: plan, merge, selfcheck, lint, triage, ticket, finish, loop-findings, pr-notes.
 
 Shapes and rules: adversarial-review/references/report-template.md and triage.md.
 Every command takes --run <state dir of the ticket> and --round N.
@@ -12,12 +12,15 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 from collections import OrderedDict
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import costs as costslib  # noqa: E402
 import decisions as decisionlib  # noqa: E402
 import spec as speclib  # noqa: E402
+import waves as waveslib  # noqa: E402
 
 HEAD_RE = speclib.HEAD_RE
 FIND_RE = re.compile(r"^### (F-\d+-\d+)\s+fingerprint:\s*(\S+)(.*)$")
@@ -28,11 +31,21 @@ SRC_EXT = speclib.SOURCE_EXT + "|c|cpp|h"
 COVERAGE = "claims: %d  pass: %d  fail: %d  unverifiable: %d  attempts: %d  deferred: %d"
 PERSONAS = ["fuzzer", "attacker", "stranger"]
 ISOLATIONS = ("subagent", "subsession", "same-session")
-# Who attacks a claim of each type in a full round. A type that is not here goes to every persona.
-PARTITION = {"security": ["attacker", "fuzzer"], "negative": ["attacker", "fuzzer"], "functional": ["fuzzer"],
+# Who attacks a medium or low claim of each type in a full round; a high one gets HIGH as well. A type that is
+# not here goes to every persona.
+PARTITION = {"security": ["attacker"], "negative": ["fuzzer"], "functional": ["fuzzer"],
              "perf": ["fuzzer"], "compat": ["fuzzer"], "ux": ["stranger"]}
-# [fewest, most] attempts per persona by claim type; other types use verify.min_attempts and max_attempts.
-ATTEMPTS = {"functional": [2, 4], "perf": [2, 4], "compat": [2, 4], "ux": [1, 2]}
+HIGH = ["attacker", "fuzzer"]
+# [fewest, most] attempts per persona by the claim's stakes. verify.attempts replaces a row, by stakes or by type.
+ATTEMPTS = {"high": [3, 6], "medium": [2, 4], "low": [1, 1]}
+# A finding that shows one of these is high whatever its claim says.
+IMPACTS = ("data-loss", "leak", "access")
+FIX_ROUNDS = 2  # fix rounds a medium claim may ask for (config stakes.medium_fix_rounds)
+FRONTEND = re.compile(r"\.(?:tsx|jsx|vue|svelte|css|scss|html)$")
+# Build reviewers whose report finish waits for, and the report each writes in build/round-N/.
+REVIEWS = OrderedDict([("qa", "qa.md"), ("security", "security.md"), ("ux", "ux.md"),
+                       ("mutation", "mutation.md"), ("burn_in", "burn-in.md")])
+BUILD_FIND_RE = re.compile(r"^### (F-\d+-[A-Za-z][\w-]*-\d+)\s+fingerprint:\s*(\S+)(.*)$")
 # Claim types a check that covers the whole bound may take off the personas.
 SCRIPTABLE = ("functional", "perf", "compat")
 
@@ -66,16 +79,21 @@ class Run:
         self.key = os.path.basename(self.dir)
         self.v = os.path.join(self.dir, "verification")
         self.spec_path = os.path.join(self.dir, "spec.md")
-        self.spec_text = speclib.read(self.spec_path)
+        self.spec_text = "" if getattr(a, "any_spec", False) and not os.path.exists(self.spec_path) else \
+            speclib.read(self.spec_path)
         self.claims = speclib.parse_claims(self.spec_text)
         self.live = [c["id"] for c in self.claims if c["live"]]
         self.types = {c["id"]: c["fields"].get("type", "") for c in self.claims}
+        self.stakes = speclib.run_stakes(self.dir, self.claims)
 
     def merged(self, n=None):
         return os.path.join(self.v, "round-%d.md" % (self.n if n is None else n))
 
     def persona(self, p):
         return os.path.join(self.v, "round-%d-%s.md" % (self.n, p))
+
+    def build(self, n=None):
+        return os.path.join(self.dir, "build", "round-%d" % (self.n if n is None else n))
 
     def aux(self, name):
         return os.path.join(self.v, "%s-round-%d.json" % (name, self.n))
@@ -106,116 +124,70 @@ DEFAULT_STEPS = OrderedDict([
     ("split_pr", False),
     ("request_reviewers", False),
 ])
-LEAN_ATTEMPTS = {"functional": [1, 2], "perf": [1, 2], "compat": [1, 2], "ux": [1, 2]}
-STRICT_ATTEMPTS = {"functional": [3, 6], "perf": [3, 6], "compat": [3, 6], "ux": [1, 2]}
 
 
-def resolve_rigor(raw_rigor, cfg, status, live_types, run_dir=None, claim_count=None):
-    """Resolve effective rigor tier (`lean` | `standard` | `strict`)."""
+def resolve_rigor(raw_rigor, status, has_high, run_dir=None, claim_count=None):
+    """The run's tier: what a person set, else lean for a small ticket without a high-stakes claim.
+
+    The tier says how many verifiers share the claims; how hard each claim is attacked follows its stakes.
+    `strict` is only ever set by a person.
+    """
     r = (raw_rigor or "auto").strip().lower()
     if r in RIGOR_TIERS:
         return r
+    if has_high:
+        return "standard"
     size = ((status.get("ticket") or {}).get("size") or "").strip().upper()
-    has_security = "security" in live_types
-    if has_security and (cfg.get("strict_security") is True or size in ("L", "XL")):
-        return "strict"
-    if not has_security:
-        if size == "S":
-            # light.py set it to false: the run turned full (or light is off).
-            return "standard" if status.get("light") is False else "lean"
-        has_waves = bool(run_dir and os.path.exists(os.path.join(run_dir, "waves.json")))
-        if size == "M" and not has_waves and claim_count is not None and 0 < claim_count <= 4:
-            return "lean"
+    if size == "S":
+        # light.py set it to false: the run turned full (or light is off).
+        return "standard" if status.get("light") is False else "lean"
+    has_waves = bool(run_dir and os.path.exists(os.path.join(run_dir, "waves.json")))
+    if size == "M" and not has_waves and claim_count is not None and 0 < claim_count <= 4:
+        return "lean"
     return "standard"
 
 
-def effective_steps_and_settings(rigor, cfg, status, light=False):
-    """`light` is a light run whose lean tier came from auto: it keeps its mechanical mutation run."""
+def effective_steps(cfg, status):
     steps = OrderedDict(DEFAULT_STEPS)
-    cfg_steps = cfg.get("steps") if isinstance(cfg.get("steps"), dict) else {}
-    st_steps = status.get("steps") if isinstance(status.get("steps"), dict) else {}
-    ov_steps = (status.get("overrides") or {}).get("steps")
-    ov_steps = ov_steps if isinstance(ov_steps, dict) else {}
-    for src in (cfg_steps, st_steps, ov_steps):
-        for k, v in src.items():
+    for src in (cfg.get("steps"), status.get("steps"), (status.get("overrides") or {}).get("steps")):
+        for k, v in src.items() if isinstance(src, dict) else ():
             if k in steps and isinstance(v, bool):
                 steps[k] = v
-    explicit_mut_true = (
-        ov_steps.get("mutation") is True
-        or st_steps.get("mutation") is True
-        or cfg_steps.get("mutation") is True
-    )
-    explicit_mut_false = (
-        cfg.get("mutation") is False
-        or cfg_steps.get("mutation") is False
-        or st_steps.get("mutation") is False
-        or ov_steps.get("mutation") is False
-    )
-    if explicit_mut_false:
+    if cfg.get("mutation") is False:
         steps["mutation"] = False
-    elif rigor == "lean" and not explicit_mut_true and not light:
-        steps["mutation"] = False
-
-    raw_burn = int(cfg.get("burn_in_runs", 5))
-    if rigor == "lean":
-        settings = {
-            "burn_in_runs": min(raw_burn, 2),
-            "mutation": bool(steps["mutation"]),
-            "mandatory_auditor": False,
-            "mandatory_red_at": False,
-        }
-        if light:
-            settings["burn_in_runs"] = int((cfg.get("light") or {}).get("burn_in_runs", 2))
-    elif rigor == "strict":
-        settings = {
-            "burn_in_runs": max(raw_burn, 5),
-            "mutation": bool(steps["mutation"]),
-            "mandatory_auditor": True,
-            "mandatory_red_at": True,
-        }
-    else:
-        settings = {
-            "burn_in_runs": raw_burn,
-            "mutation": bool(steps["mutation"]),
-            "mandatory_auditor": False,
-            "mandatory_red_at": False,
-        }
-    return steps, settings
+    return steps
 
 
-def attempt_ranges(verify, rigor="standard"):
-    if rigor == "lean":
-        min_a = int(verify["min_attempts"]) if "min_attempts" in verify else 1
-        max_a = int(verify["max_attempts"]) if "max_attempts" in verify else max(2, min_a)
-        base = LEAN_ATTEMPTS
-    elif rigor == "strict":
-        min_a = int(verify["min_attempts"]) if "min_attempts" in verify else 3
-        max_a = int(verify["max_attempts"]) if "max_attempts" in verify else max(6, min_a)
-        base = STRICT_ATTEMPTS
-    else:
-        min_a = int(verify.get("min_attempts", 3))
-        max_a = int(verify.get("max_attempts", 6))
-        base = ATTEMPTS
-    default = [min_a, max_a]
-    out = {"default": default}
-    out.update({t: list(r) for t, r in base.items()})
-    out.update({t: [int(r[0]), int(r[1])] for t, r in (verify.get("attempts") or {}).items()})
-    return out
+def attempt_range(run, verify, rigor, claim):
+    """[fewest, most] attempts one persona owes this claim."""
+    stakes, given = run.stakes.get(claim, "high"), verify.get("attempts") or {}
+    got = given.get(run.types.get(claim)) or given.get(stakes)
+    if got:
+        return [int(got[0]), int(got[1])]
+    if stakes == "medium" and rigor == "strict":
+        return list(ATTEMPTS["high"])
+    if stakes == "medium" and (rigor == "lean" or run.types.get(claim) == "ux"):
+        return [1, 2]
+    return list(ATTEMPTS[stakes])
 
 
-def min_attempts(plan, claim_type, a):
-    ranges = plan.get("attempts")
-    if not ranges:
-        return a.min_ux if claim_type == "ux" else a.min
-    return (ranges.get(claim_type) or ranges["default"])[0]
+def min_attempts(plan, claim, claim_type, a):
+    ranges = plan.get("attempts") or {}
+    if claim in ranges:
+        return ranges[claim][0]
+    return a.min_ux if claim_type == "ux" else a.min
 
 
-def partition(run, claims, personas, table):
-    """Persona -> the claims it attacks. A persona the table never names attacks every claim."""
-    named = {p for ps in table.values() for p in ps}
+def partition(run, claims, personas, rows, rigor):
+    """Persona -> the claims it attacks. `rows` is verify.partition's own; a persona nobody names attacks every claim."""
+    named = set(PERSONAS) | {p for ps in rows.values() for p in ps}
     out = OrderedDict((p, []) for p in personas)
     for c in claims:
-        want = [p for p in table.get(run.types.get(c), personas) if p in personas] or personas[:1]
+        kind, high = run.types.get(c), run.stakes.get(c) == "high"
+        want = rows.get(kind) or PARTITION.get(kind, personas)
+        if kind not in rows and high:
+            want = personas if rigor == "strict" else want + HIGH
+        want = [p for p in want if p in personas] or personas[:1]
         for p in personas:
             if p in want or p not in named:
                 out[p].append(c)
@@ -402,7 +374,7 @@ def last_valid(run):
             break
         rep = parse_report(speclib.read(run.merged(k)))
         verdict = rep["meta"].get("verdict")
-        if verdict in ("CLEAN", "FINDINGS"):
+        if verdict in speclib.VALID_ROUND:
             return k, rep, skipped
         if verdict != "INVALID":
             break
@@ -453,7 +425,7 @@ def held_claims(run):
         if not os.path.exists(run.merged(k)):
             continue
         rep = parse_report(speclib.read(run.merged(k)))
-        valid = rep["meta"].get("verdict") in ("CLEAN", "FINDINGS")
+        valid = rep["meta"].get("verdict") in speclib.VALID_ROUND
         out.update(c for c, pc in rep["claims"].items() if pc["verdict"] != "PASS")
         for f in rep["findings"]:
             # A valid round's triage is final; elsewhere a finding may never have been triaged.
@@ -480,10 +452,117 @@ def red_checks(run):
     return out
 
 
+def settled_ids(rep, claim):
+    """Ids of a claim's findings when triage sent none of them back: it failed, and that is not worth a round."""
+    got = {f["id"]: f["fields"].get("triage", "").strip() for f in rep["findings"]}
+    ids = [i for i in claim["ids"] if i in got]
+    return ids if ids and not any(got[i] in ("loop", "pending", "") for i in ids) else []
+
+
+def built_this_round(run):
+    b = run.build()
+    return os.path.isdir(b) and any(re.match(r"^builder.*\.md$", f) for f in os.listdir(b))
+
+
+def product_files(run, old, new, repo=None):
+    """Files that are not tests and that commits made on the branch between `old` and `new` changed.
+
+    [] when both are one commit, when git cannot say, or when `new` does not build on `old` (a rebase moved the
+    branch; what came in with the base is the base's).
+    """
+    path = repo or os.path.expandvars(os.path.expanduser(str((run.status().get("repo") or {}).get("path") or "")))
+    if not old or not new or same_head(old, new) or not os.path.isdir(path):
+        return []
+
+    def git(*args):
+        return subprocess.run(("git", "-C", path) + args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              universal_newlines=True)
+    if git("merge-base", "--is-ancestor", old, new).returncode != 0:
+        return []
+    r = git("log", "--first-parent", "--no-merges", "--name-only", "--format=", "%s..%s" % (old, new))
+    return sorted({f for f in r.stdout.split("\n") if f and not waveslib.is_test_file(f)}) if r.returncode == 0 else []
+
+
+def claim_commits(run, claims):
+    """Commits the builder reports of this round name for these claims, in report order."""
+    out, b = [], run.build()
+    for name in sorted(os.listdir(b)) if os.path.isdir(b) else []:
+        if not re.match(r"^builder.*\.md$", name):
+            continue
+        for line in speclib.sections(speclib.read(os.path.join(b, name))).get("Claims", []):
+            m = CLAIM_ROW.match(line)
+            cells = line.split("|")
+            for sha in re.findall(r"\b[0-9a-f]{6,40}\b", cells[3]) if m and m.group(1) in claims and len(cells) > 3 else ():
+                if sha not in out:
+                    out.append(sha)
+    return out
+
+
+def review_plan(run, cfg, steps, rigor, snap):
+    """(role -> what it reviews, role -> why it does not run): the build reviewers that run next to the verifiers.
+
+    Round 1 reviews everything. Later rounds review only what the round changed: a role whose area nobody touched
+    does not run again.
+    """
+    out, no = OrderedDict(), OrderedDict()
+    light, first = run.light(), run.n == 1
+    if not built_this_round(run):
+        # The last round's reviewers stand, but for one that never reported.
+        prev = load_json(os.path.join(run.v, "plan-round-%d.json" % (run.n - 1)), {}).get("review") or {}
+        for role in REVIEWS:
+            if role in prev and not os.path.exists(os.path.join(run.build(run.n - 1), REVIEWS[role])):
+                out[role] = prev[role]
+            else:
+                no[role] = "nothing was built this round"
+        return out, no
+    if first:
+        area = list(run.live)
+    else:
+        changed = speclib.changed_claims(speclib.read(snap), run.spec_text) if os.path.exists(snap) else run.live
+        touched = touched_claims(run)
+        area = [c for c in run.live if c in changed or c in touched]
+    sent_back = {f["file"] for f in build_findings(run, run.n - 1) if f.get("triage") == "loop"}
+    worth = [c for c in area if run.stakes[c] != "low"]
+    high = [c for c in area if run.stakes[c] == "high"]
+    if worth or "qa.md" in sent_back:
+        out["qa"] = {"mode": "test" if first else "retest", "claims": worth}
+    else:
+        no["qa"] = "no high or medium claim changed"
+    risky = [c for c in area if c in high or run.types.get(c) in ("security", "negative")]
+    if first or risky or "security.md" in sent_back:
+        out["security"] = {"depth": "light" if light else "full", "claims": risky}
+    else:
+        no["security"] = "no high, security or negative claim changed"
+    ux = [c for c in area if run.types.get(c) == "ux" and run.stakes[c] != "low"]
+    listed = os.path.join(run.build(), "changed-files.txt")
+    screens = first and not light and os.path.exists(listed) and any(map(FRONTEND.search, speclib.read(listed).split("\n")))
+    if not steps["ux"]:
+        no["ux"] = "steps.ux=false"
+    elif ux or screens or "ux.md" in sent_back:
+        out["ux"] = {"claims": ux}
+    else:
+        no["ux"] = "no ux claim or screen changed"
+    mutated = high if not first and rigor != "strict" else worth
+    if not steps["mutation"]:
+        no["mutation"] = "steps.mutation=false"
+    elif not mutated or (rigor == "lean" and not light):
+        no["mutation"] = "no claim worth it changed" if not mutated else "rigor=lean"
+    else:
+        out["mutation"] = {"claims": mutated, "commits": claim_commits(run, mutated), "max": 20 if high else 10,
+                           "auditor": "full" if rigor == "strict" else "survivors" if high else "no"}
+    if worth:
+        runs = int(cfg.get("burn_in_runs", 5))
+        few = int((cfg.get("light") or {}).get("burn_in_runs", 2))
+        out["burn_in"] = {"claims": worth, "runs": {c: runs if c in high or rigor == "strict" else min(runs, few)
+                                                    for c in worth}}
+    else:
+        no["burn_in"] = "no high or medium claim changed"
+    return out, no
+
+
 def cmd_plan(run, a):
     plan = {"round": run.n, "scope": "full", "reason": "", "previous": None, "targets": list(run.live),
-            "baseline_only": [], "carried": {}, "security_targets": [], "recheck": [], "scripted": [],
-            "head": None}
+            "baseline_only": [], "carried": {}, "settled": {}, "recheck": [], "scripted": [], "head": None}
     cfg = run.config()
     status_doc = run.status()
     verify = cfg.get("verify") or {}
@@ -494,19 +573,17 @@ def cmd_plan(run, a):
         or cfg.get("rigor")
         or "auto"
     )
-    live_types = {run.types.get(c, "") for c in run.live}
-    rigor = resolve_rigor(raw_rigor, cfg, status_doc, live_types, run.dir, len(run.live))
-    steps, rigor_settings = effective_steps_and_settings(
-        rigor, cfg, status_doc, light=run.light() and str(raw_rigor).strip().lower() == "auto")
+    rigor = resolve_rigor(raw_rigor, status_doc, any(run.stakes[c] == "high" for c in run.live), run.dir, len(run.live))
     plan["rigor"] = rigor
-    plan["steps"] = steps
-    plan["rigor_settings"] = rigor_settings
+    plan["steps"] = steps = effective_steps(cfg, status_doc)
+    plan["stakes"] = OrderedDict((c, run.stakes[c]) for c in run.live)
     baseline = load_json(run.aux("baseline"), {})
     base = baseline.get("results", {})
     setup = baseline.get("setup") or {}
     plan["head"] = baseline.get("head") or None
     k, prev, skipped = last_valid(run)
     snap = os.path.join(run.dir, "history", "spec-round-%s.md" % k)
+    drift = [] if k is None or built_this_round(run) else product_files(run, prev["meta"].get("head"), plan["head"])
     red = red_checks(run)
     why = {}
     if setup.get("exit") not in (None, 0):
@@ -521,8 +598,12 @@ def cmd_plan(run, a):
         plan["reason"] = "round %d has no valid merged report" % (run.n - 1)
     elif not os.path.exists(snap):
         plan["reason"] = "no spec snapshot for round %d" % k
+    elif drift:
+        plan["reason"] = "code changed after the round %d head with no build: %s" % (k, ", ".join(drift[:5]))
     else:
-        changed = set(speclib.changed_claims(speclib.read(snap), run.spec_text))
+        before = speclib.read(snap)
+        changed = set(speclib.changed_claims(before, run.spec_text))
+        was = speclib.run_stakes(run.dir, speclib.parse_claims(before))
         touched = touched_claims(run)
         status = {c["id"]: c["fields"].get("status", "").strip() for c in run.claims}
         # Every finding the last round sent back is rerun, whatever its claim's verdict was: an
@@ -548,9 +629,10 @@ def cmd_plan(run, a):
         targets = []
         for c in run.live:
             pc = prev["claims"].get(c)
+            settled = pc is not None and pc["verdict"] != "PASS" and settled_ids(prev, pc)
             if pc is None:
                 why[c] = "not in the round %d report" % k
-            elif pc["verdict"] != "PASS":
+            elif pc["verdict"] != "PASS" and not settled:
                 why[c] = pc["verdict"] + " last round"
             elif c in looped:
                 why[c] = "open finding %s last round" % looped[c]
@@ -558,18 +640,22 @@ def cmd_plan(run, a):
                 why[c] = suspect[c]
             elif c in changed:
                 why[c] = "claim text changed"
+            elif run.stakes[c] == "high" and was.get(c, "high") != "high":
+                why[c] = "stakes raised to high"
             elif c in touched:
                 why[c] = "code changed this round (%s)" % touched[c]
             elif status.get(c) == "built":
                 why[c] = "status built"
-            elif c in base and base[c].get("exit") != 0:
+            elif c in base and base[c].get("exit") != 0 and not settled:
                 why[c] = "check failed at the new head"
             if c in why:
                 targets.append(c)
+            elif settled:
+                plan["settled"][c] = settled
         plan["previous"] = k
         if len(targets) > a.max_share * len(run.live):
             plan["reason"] = "%d of %d claims are targets" % (len(targets), len(run.live))
-            why = {}
+            plan["settled"], why = {}, {}
         else:
             plan.update(scope="delta", targets=targets, why=why, recheck=recheck,
                         reason="round %d was valid" % k + ("" if k == run.n - 1 else ", %s invalid" % ", ".join(
@@ -578,20 +664,21 @@ def cmd_plan(run, a):
                 if c in why:
                     continue
                 plan["carried"][c] = prev["claims"][c]["carried"] or k
-                if c not in base:
+                if c not in base and c not in plan["settled"]:
                     plan["baseline_only"].append(c)
-    # A check that covers the claim's whole bound, passes here and failed without the change is the verdict.
+    # The check is the verdict when it passes here and the claim is low, or when it covers the claim's whole bound
+    # and failed without the change.
     if not plan.get("preflight") and verify.get("scripted", True) is not False:
         held = held_claims(run)
         for c in list(plan["targets"]):
             cl = next(x for x in run.claims if x["id"] == c)
-            if (cl["fields"].get("cover", "").lower().startswith("exhaustive") and run.types.get(c) in SCRIPTABLE
-                    and base.get(c, {}).get("exit") == 0 and red.get(c) is True and c not in held):
+            whole = (cl["fields"].get("cover", "").lower().startswith("exhaustive")
+                     and run.types.get(c) in SCRIPTABLE and red.get(c) is True)
+            if base.get(c, {}).get("exit") == 0 and c not in held and (whole or run.stakes[c] == "low"):
                 plan["scripted"].append(c)
                 plan["targets"].remove(c)
                 if "why" in plan:
                     plan["why"].pop(c, None)
-    plan["security_targets"] = [c for c in plan["targets"] if run.types.get(c) == "security"]
     plan["personas"] = None
     has_explicit_part = "partition" in verify
     part = verify.get("partition", True)
@@ -602,13 +689,9 @@ def cmd_plan(run, a):
         plan["personas"] = {}
         if plan["targets"] or plan["baseline_only"] or plan["recheck"]:
             plan["personas"]["retest"] = plan["targets"] + plan["baseline_only"]
-        delta_attacker = (
-            [c for c in plan["targets"] if run.types.get(c) in ("security", "negative")]
-            if rigor == "strict"
-            else plan["security_targets"]
-        )
-        if delta_attacker:
-            plan["personas"]["attacker"] = delta_attacker
+        high = [c for c in plan["targets"] if run.stakes[c] == "high"]
+        if high:
+            plan["personas"]["attacker"] = high
     elif rigor == "lean" and not has_explicit_part:
         if plan["targets"]:
             all_ux = all(run.types.get(c) == "ux" for c in plan["targets"])
@@ -619,25 +702,19 @@ def cmd_plan(run, a):
         else:
             plan["personas"] = OrderedDict()
     elif part is not False:
-        table = dict(PARTITION)
-        if isinstance(part, dict):
-            table.update(part)
-        if rigor == "strict":
-            if not (isinstance(part, dict) and "security" in part):
-                table["security"] = list(personas_cfg)
-            if not (isinstance(part, dict) and "negative" in part):
-                table["negative"] = list(personas_cfg)
+        rows = dict(part) if isinstance(part, dict) else {}
         if run.light():
             # A light run sends ux claims to the fuzzer and spawns no stranger.
-            table["ux"] = ["fuzzer"]
+            rows["ux"] = ["fuzzer"]
             personas_cfg = [p for p in personas_cfg if p != "stranger"]
-        plan["personas"] = partition(run, plan["targets"], personas_cfg, table)
+        plan["personas"] = partition(run, plan["targets"], personas_cfg, rows, rigor)
     elif not plan["targets"]:
         plan["personas"] = OrderedDict()
     if plan["personas"]:
         plan["personas"] = shard(plan["personas"], int(verify.get("shard_claims", 12)),
                                  int(verify.get("max_shards", 3)))
-    plan["attempts"] = attempt_ranges(verify, rigor)
+    plan["attempts"] = OrderedDict((c, attempt_range(run, verify, rigor, c)) for c in plan["targets"])
+    plan["review"], plan["not_reviewed"] = ({}, {}) if plan.get("preflight") else review_plan(run, cfg, steps, rigor, snap)
     os.makedirs(run.v, exist_ok=True)
     speclib.write_whole(run.aux("plan"), json.dumps(plan, indent=1) + "\n")
     print(json.dumps(plan, indent=1))
@@ -658,10 +735,11 @@ def merged_finding(run, key, group, notes):
     with_repro = [f for f in ms if f["fields"].get("repro")]
     src = min(with_repro, key=lambda f: len(f["fields"]["repro"])) if with_repro else ms[0]
     rep, _ = earlier_id(run, key)
+    hurts = next((i for i in IMPACTS if any(f["fields"].get("impact", "").strip() == i for f in ms)), None)
     out = ["### %s  fingerprint: %s  repeat-of: %s  personas: %s" % (group["id"], key, rep or "none", ", ".join(personas)),
            "- claim: " + first.get("claim", "spec"),
            "- category: " + first.get("category", "spec-gap"),
-           "- severity: " + sev,
+           "- severity: " + sev] + (["- impact: " + hurts] if hurts else []) + [
            "- scope: " + ("out-of-bound" if all(s == "out-of-bound" for s in scopes) else "in-bound"),
            "- triage: pending"]
     if src["fields"].get("repro"):
@@ -725,9 +803,16 @@ def cmd_merge(run, a):
         else:
             reports[p] = no_report("env-%s-no-report" % p, "persona returned no report")
 
+    # A claim that failed on something triage did not send back is not attacked again; its findings stay on record.
+    settled, held_over = plan.get("settled") or {}, []
+    if settled:
+        prev = parse_report(speclib.read(run.merged(plan["previous"])))
+        held_over = [f for f in prev["findings"] if any(f["id"] in ids for ids in settled.values())]
+        reports["carried"] = {"claims": prev["claims"], "findings": held_over}
+
     groups, order, idmap = {}, [], {}
     for level in ("claim", "spec"):
-        for p in personas:
+        for p in personas + (["carried"] if held_over else []):
             for f in reports[p]["findings"]:
                 if f["level"] != level:
                     continue
@@ -743,15 +828,24 @@ def cmd_merge(run, a):
             idmap[(f["persona"], f["id"])] = groups[key]["id"]
     by_id = {g["id"]: g for g in groups.values()}
 
-    head = want_head or next((r["meta"]["head"] for r in reports.values() if r["meta"].get("head")), "unknown")
-    base = a.base or next((r["meta"]["base"] for r in reports.values() if r["meta"].get("base")), "unknown")
+    ran = [reports[p] for p in personas]
+    head = want_head or next((r["meta"]["head"] for r in ran if r["meta"].get("head")), "unknown")
+    base = a.base or next((r["meta"]["base"] for r in ran if r["meta"].get("base")), "unknown")
     claim_lines, by_claim = [], {}
     active = set(plan["targets"]) | set(plan["baseline_only"])
     for c in run.live:
         if c in (plan.get("scripted") or []):
             claim_lines += ["### %s — PASS (scripted)" % c,
-                            "- baseline: check exit 0 at %s (scripted, covers the whole bound; failed at the base)"
-                            % head[:12], ""]
+                            "- baseline: check exit 0 at %s (scripted, %s)" % (
+                                head[:12], "low stakes" if run.stakes.get(c) == "low" else
+                                "covers the whole bound; failed at the base"), ""]
+            continue
+        if c in settled and c not in active:
+            pc = reports["carried"]["claims"][c]
+            ids = [idmap[("carried", i)] for i in settled[c]]
+            claim_lines += ["### %s — %s (carried r%s) → %s" % (c, pc["verdict"], plan["carried"][c], ", ".join(ids)),
+                            "- reason: known, and not worth another round", ""]
+            by_claim[c] = [k for k in order if groups[k]["id"] in ids]
             continue
         if c not in active and c in plan["carried"]:
             claim_lines += ["### %s — PASS (carried r%s)" % (c, plan["carried"][c]),
@@ -809,7 +903,7 @@ def cmd_merge(run, a):
                     claim_lines += ["- %s (%s): %s" % (name, p, m.group(2))] + it[1:]
         claim_lines.append("")
 
-    started = [utc(r["meta"]["started"]) for r in reports.values() if r["meta"].get("started")]
+    started = [utc(r["meta"]["started"]) for r in ran if r["meta"].get("started")]
     verdicts = [HEAD_RE.match(l).group(2) for l in claim_lines if HEAD_RE.match(l)]
     if verdicts and all(v == "UNVERIFIABLE" for v in verdicts):
         verdict = "BLOCKED"
@@ -924,7 +1018,7 @@ def cmd_selfcheck(run, a):
     for c, pc in rep["claims"].items():
         if pc["verdict"] != "PASS" or c in skip or c not in owed:
             continue
-        need = min_attempts(plan, run.types.get(c), a)
+        need = min_attempts(plan, c, run.types.get(c), a)
         have = sum(attempts_by_persona(pc["body"]).values())
         if have < need:
             out.append("R3 %s %s %d (needs %d)" % (c, a.persona, have, need))
@@ -972,7 +1066,7 @@ def cmd_lint(run, a):
             if c not in (plan.get("scripted") or []):
                 out.append("R3 %s scripted, but the plan does not say so" % c)
             continue
-        need = min_attempts(plan, run.types.get(c), a)
+        need = min_attempts(plan, c, run.types.get(c), a)
         counts = attempts_by_persona(pc["body"])
         for p in personas:
             if p in assign and c not in assign[p]:
@@ -1012,21 +1106,102 @@ def cmd_lint(run, a):
 
 # ---------------------------------------------------------------- triage
 
-def decide(fields, claim_type, blocks_a_claim, defer_below):
-    """The blocking rule of triage.md, first matching row."""
+def decide(fields, stakes, blocks_a_claim=False, defer_below="medium", tries_left=True):
+    """(triage, stakes) of a finding: the table of triage.md, first matching row."""
     sev = SEV.get(fields.get("severity", "low").strip(), 0)
     category = fields.get("category", "").strip()
-    claim = fields.get("claim", "spec").strip()
-    out_of_bound = fields.get("scope", "in-bound").strip() == "out-of-bound"
-    if claim_type == "security":
-        return "loop"
-    if category == "env":
-        return "loop" if blocks_a_claim or sev >= SEV["medium"] else "note"
-    if claim == "spec":
-        return "loop" if sev >= SEV["medium"] else "note"
-    if out_of_bound:
-        return "loop" if sev >= SEV["high"] else "deferred"
-    return "loop" if sev >= SEV.get(defer_below, 1) else "deferred"
+    spec_level = fields.get("claim", "spec").strip() == "spec"
+    if fields.get("impact", "").strip() in IMPACTS:
+        return "loop", "high"
+    if (category == "env" or spec_level) and not blocks_a_claim and sev < SEV["medium"]:
+        return "note", stakes
+    if stakes == "low":
+        return "limit", stakes
+    if category == "test-gap" and stakes != "high":
+        return "note", stakes
+    if not (blocks_a_claim or category == "env" or spec_level):
+        if fields.get("scope", "in-bound").strip() == "out-of-bound":
+            if sev < SEV["high"]:
+                return "deferred", stakes
+        elif stakes == "medium" and sev < SEV.get(defer_below, 1):
+            return "deferred", stakes
+    return "loop" if stakes == "high" or tries_left else "open", stakes
+
+
+def sent_back_in(run, n):
+    """Claims (or `spec`) with a finding round n sent back, from the verifiers and the build reviewers."""
+    out = {f["claim"] for f in build_findings(run, n) if f.get("triage") == "loop"}
+    if os.path.exists(run.merged(n)):
+        out |= {f["fields"].get("claim", "spec").strip() for f in parse_report(speclib.read(run.merged(n)))["findings"]
+                if f["fields"].get("triage", "").strip() == "loop"}
+    return out
+
+
+class Judge:
+    """Applies decide() to the findings of one round: whose stakes, and whether a fix round is left."""
+
+    def __init__(self, run, defer_below):
+        cfg, status = run.config(), run.status()
+        self.run, self.defer_below = run, defer_below
+        self.most = int((cfg.get("stakes") or {}).get("medium_fix_rounds", FIX_ROUNDS))
+        self.spent = costslib.spent(run.dir, run.n, status, cfg)
+        first = int((status.get("costs") or {}).get("baseline_rounds") or 0) + 1
+        self.used = [sent_back_in(run, n) for n in range(first, run.n)]
+
+    def __call__(self, fields, blocks=()):
+        claim = fields.get("claim", "spec").strip()
+        ranks = [speclib.STAKES.index(self.run.stakes[c]) for c in list(blocks) + [claim] if c in self.run.stakes]
+        stakes = speclib.STAKES[max(ranks)] if ranks else "medium"
+        left = not self.spent and sum(claim in u for u in self.used) < self.most
+        return decide(fields, stakes, bool(blocks), self.defer_below, left)
+
+
+def build_findings(run, n):
+    """Findings of the build reviewers in round n as triage left them, [] when it has not run."""
+    got = load_json(os.path.join(run.build(n), "findings.json"), [])
+    return got if isinstance(got, list) else []
+
+
+def read_build_findings(run):
+    """Finding blocks in this round's reviewer reports, and in those of the INVALID rounds just before it."""
+    rounds = [run.n]
+    while rounds[0] > 1 and os.path.exists(run.merged(rounds[0] - 1)) and \
+            parse_report(speclib.read(run.merged(rounds[0] - 1)))["meta"].get("verdict") == "INVALID":
+        rounds.insert(0, rounds[0] - 1)
+    out = OrderedDict()
+    for n in rounds:
+        for name in REVIEWS.values():
+            path = os.path.join(run.build(n), name)
+            cur = None
+            for l in speclib.read(path).split("\n") if os.path.exists(path) else ():
+                m = BUILD_FIND_RE.match(l)
+                if m:
+                    cur = {"id": m.group(1), "fingerprint": m.group(2), "file": name, "block": [l],
+                           "fields": OrderedDict()}
+                    out[m.group(1)] = cur
+                elif l.startswith("#"):
+                    cur = None
+                elif cur is not None and l.strip():
+                    cur["block"].append(l)
+                    # Reviewers may put short fields on one line: `- claim: C3  category: test-gap  severity: medium`.
+                    for k, v in re.findall(r"\b(claim|category|severity|impact|scope):\s*([\w-]+)", l):
+                        cur["fields"].setdefault(k, v)
+    return list(out.values())
+
+
+def triage_build(run, judge):
+    """Route the reviewers' findings by the same table and keep the result beside their reports."""
+    out = []
+    for f in read_build_findings(run):
+        fl = f["fields"]
+        verdict, stakes = judge(fl)
+        out.append({"id": f["id"], "fingerprint": f["fingerprint"], "file": f["file"],
+                    "claim": fl.get("claim", "spec"), "category": fl.get("category", ""),
+                    "severity": fl.get("severity", ""), "stakes": stakes, "triage": verdict,
+                    "block": "\n".join(f["block"])})
+    if out or os.path.isdir(run.build()):
+        speclib.write_whole(os.path.join(run.build(), "findings.json"), json.dumps(out, indent=1) + "\n")
+    return out
 
 
 def cmd_triage(run, a):
@@ -1035,7 +1210,11 @@ def cmd_triage(run, a):
     rep = parse_report(text)
     lines = text.split("\n")
     ledger = load_json(os.path.join(run.v, "ledger.json"), {})
-    blocked = {i for pc in rep["claims"].values() if pc["verdict"] == "UNVERIFIABLE" for i in pc["ids"]}
+    blocked = {}
+    for c, pc in rep["claims"].items():
+        for i in pc["ids"] if pc["verdict"] == "UNVERIFIABLE" else ():
+            blocked.setdefault(i, []).append(c)
+    judge = Judge(run, a.defer_below)
     fields = {f["id"]: f["fields"] for f in rep["findings"]}
 
     dpath = os.path.join(run.v, "deferred-findings.md")
@@ -1050,20 +1229,18 @@ def cmd_triage(run, a):
         kept.pop()
     recorded = {m.group(2) for m in map(FIND_RE.match, kept) if m}
 
-    result = {"loop": [], "deferred_new": [], "deferred_known": [], "note": []}
+    result = {"loop": [], "open": [], "limit": [], "deferred_new": [], "deferred_known": [], "note": []}
     record = []
     for fid, fp, start, end, _level in reversed(finding_blocks(lines)):
         fl = fields[fid]
         claim = fl.get("claim", "spec").strip()
-        verdict = decide(fl, run.types.get(claim, ""), fid in blocked, a.defer_below)
+        verdict, stakes = judge(fl, blocked.get(fid, ()))
         known = ledger.get(fp, {})
         had = re.match(r"^deferred → (?!\()(\S+)", fl.get("triage", "").strip())
         ticket = had.group(1) if had else known.get("ticket") if known.get("status") == "deferred" else None
         value = verdict
-        if verdict == "loop":
-            result["loop"].append(fid)
-        elif verdict == "note":
-            result["note"].append(fid)
+        if verdict != "deferred":
+            result[verdict].append(fid)
         elif ticket or (a.offline and known.get("status") == "deferred"):
             value = "deferred → " + (ticket or "(offline)")
             result["deferred_known"].append(fid)
@@ -1078,11 +1255,21 @@ def cmd_triage(run, a):
             lines.insert(idx, "")
             end += 1
         lines[idx] = "- triage: " + value
+        at = next((i for i in range(start, end) if lines[i].startswith("- stakes:")), None)
+        if at is None:
+            lines.insert(idx, "")
+            at, end = idx, end + 1
+        lines[at] = "- stakes: " + stakes
         if verdict != "loop" and fp not in recorded:
             record.append(lines[start:end])
     for k in result:
         result[k].reverse()
     speclib.write_whole(path, "\n".join(lines))
+    for f in triage_build(run, judge):
+        result["loop" if f["triage"] == "loop" else "open" if f["triage"] == "open" else
+               "limit" if f["triage"] in ("limit", "deferred") else "note"].append(f["id"])
+    if judge.spent:
+        result["no_fix_rounds_left"] = judge.spent
 
     if record:
         kept += ["", "## Round %d — %s" % (run.n, now()[:10]), ""]
@@ -1116,17 +1303,19 @@ def cmd_ticket(run, a):
 
 # ---------------------------------------------------------------- finish
 
-def update_ledger(run, rep, verdict):
+def update_ledger(run, rep, verdict, built=()):
     path = os.path.join(run.v, "ledger.json")
     ledger = load_json(path, OrderedDict())
     seen = set()
-    for f in rep["findings"]:
+    rows = rep["findings"] + [{"fp": f["fingerprint"], "fields": f} for f in built]
+    for f in rows:
         seen.add(f["fp"])
         triage = f["fields"].get("triage", "").strip()
         e = ledger.setdefault(f["fp"], {"claim": None, "rounds": [], "status": "open", "ticket": None})
         if run.n not in e["rounds"]:
             e["rounds"] = sorted(e["rounds"] + [run.n])
         e["claim"] = f["fields"].get("claim", "spec").strip()
+        e["stakes"] = f["fields"].get("stakes", "high").strip()
         ticket = triage.split("→", 1)[1].strip() if triage.startswith("deferred") and "→" in triage else ""
         ticket = ticket if ticket and not ticket.startswith("(") else None
         if e["status"] in ("deferred", "noted"):
@@ -1136,17 +1325,98 @@ def update_ledger(run, rep, verdict):
         if triage.startswith("deferred"):
             e["status"] = "deferred"
             e["ticket"] = ticket
-        elif triage == "note":
-            e["status"] = "noted"
+        elif triage in ("note", "limit", "open"):
+            e["status"] = {"note": "noted", "limit": "limit", "open": "unfixed"}[triage]
         else:
             e["status"] = "open"
     # Absence proves a fix in a delta round too: finish refuses a round with an unanswered recheck (R9).
     # A BLOCKED round ran nothing (failed setup, every claim UNVERIFIABLE), so its silence proves nothing.
-    if verdict in ("CLEAN", "FINDINGS"):
+    if verdict in speclib.VALID_ROUND:
         for fp, e in ledger.items():
             if e["status"] == "open" and fp not in seen:
                 e["status"] = "fixed"
     speclib.write_whole(path, json.dumps(ledger, indent=2) + "\n")
+
+
+def review_gaps(run):
+    """R11 lines: build reviewers the plan started that left no report."""
+    review = load_json(run.aux("plan"), {}).get("review") or {}
+    return ["R11 no report: %s (%s)" % (role, REVIEWS[role]) for role in review
+            if role in REVIEWS and not os.path.exists(os.path.join(run.build(), REVIEWS[role]))]
+
+
+def at(run_dir, n):
+    """Round n of a run, for the other scripts: a run without a spec has no claims."""
+    return Run(argparse.Namespace(run=run_dir, round=n, any_spec=True))
+
+
+def unverified_files(run_dir, n, repo=None):
+    """Product files the branch changed after the commit round n verified. Tests may land while a round runs."""
+    run = at(run_dir, n)
+    if not repo or not os.path.isdir(repo) or not os.path.exists(run.merged()):
+        return []
+    tip = subprocess.run(["git", "-C", repo, "rev-parse", (run.status().get("branch") or {}).get("name") or "HEAD"],
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True)
+    head = parse_report(speclib.read(run.merged()))["meta"].get("head")
+    return product_files(run, head, tip.stdout.strip(), repo) if tip.returncode == 0 else []
+
+
+def only_medium(run_dir, n):
+    """True when all that round n sent back is known to be medium: a limit then opens the PR instead of stopping."""
+    run = at(run_dir, n)
+    if not os.path.exists(run.merged()):
+        return False
+    rep = parse_report(speclib.read(run.merged()))
+    stakes = [f["fields"].get("stakes", "high").strip() for f in rep["findings"]
+              if f["fields"].get("triage", "").strip() == "loop"]
+    stakes += [f["stakes"] for f in build_findings(run, n) if f["triage"] == "loop"]
+    return bool(stakes) and set(stakes) == {"medium"} and not any(
+        pc["verdict"] == "UNVERIFIABLE" and not pc["ids"] for pc in rep["claims"].values())
+
+
+def leftovers(run):
+    """(open problems, known limits) of the newest finished round: [{id, claim, title, stakes, observed, repro}]."""
+    n = next((k for k in range(run.n, 0, -1) if os.path.exists(run.merged(k))), None)
+    if n is None:
+        return [], []
+    titles = {c["id"]: c["title"] for c in run.claims}
+    rows = [(f["id"], dict(f["fields"])) for f in parse_report(speclib.read(run.merged(n)))["findings"]]
+    for f in build_findings(run, n):
+        got = dict(f)
+        for k in ("observed", "repro"):
+            m = re.search(r"\b%s:\s*(.*?)(?=\s{2,}\w+:|\n- |\Z)" % k, f["block"], re.S)
+            got[k] = m.group(1) if m else ""
+        rows.append((f["id"], got))
+    out = {"open": [], "limit": []}
+    for fid, f in rows:
+        kind = f.get("triage", "").strip()
+        if kind in out:
+            claim = f.get("claim", "spec").strip()
+            out[kind].append({"id": fid, "claim": claim, "title": titles.get(claim, ""),
+                              "stakes": f.get("stakes", "").strip(), "observed": squash(f.get("observed") or f.get("reason") or ""),
+                              "repro": squash(f.get("repro", ""))})
+    return out["open"], out["limit"]
+
+
+def cmd_pr_notes(run, a):
+    """What the PR must say about what was left: nothing when nothing was."""
+    left, limits = leftovers(run)
+    out = []
+    if left:
+        out += ["### Open problems", "", "Verification stopped with %s. Decide on %s before merging." % (
+            "one problem still open" if len(left) == 1 else "%d problems still open" % len(left),
+            "it" if len(left) == 1 else "them"), ""]
+        out += ["- **%s** %s%s" % (f["claim"], f["observed"] or f["title"], " Repro: %s" % f["repro"] if f["repro"] else "")
+                for f in left] + [""]
+    if limits:
+        out += ["### Known limits", ""] + ["- %s" % (f["observed"] or f["title"]) for f in limits] + [""]
+    rows, _ = decisionlib.read(run.dir)
+    promised = [r["question"].rstrip("?") + ": " + r["choice"] for r in rows
+                if r.get("topic") == "resources" and r.get("kind") == "decision" and not r.get("superseded_by")]
+    if promised:
+        out += ["### Not promised", ""] + ["- " + p for p in promised] + [""]
+    print("\n".join(out).rstrip("\n"))
+    return 0
 
 
 def cmd_finish(run, a):
@@ -1160,29 +1430,35 @@ def cmd_finish(run, a):
             "## Spec-level findings", "", "## Files opened", "", "## Coverage", "", ""]))
     lines = speclib.read(path).split("\n")
     rep = parse_report("\n".join(lines))
-    gaps = [] if a.invalid else recheck_gaps(run, rep)
+    gaps = [] if a.invalid else recheck_gaps(run, rep) + review_gaps(run)
     if gaps:
         # Writing a verdict here would mark an unchecked finding fixed in the ledger.
-        print("\n".join(gaps + ["finish refused: re-prompt the retest verifier, or record the round with --invalid"]),
+        print("\n".join(gaps + ["finish refused: re-prompt the role named, or record the round with --invalid"]),
               file=sys.stderr)
         return 1
+    built = build_findings(run, run.n)
     loops = [f for f in rep["findings"] if f["fields"].get("triage", "").strip() == "loop"]
+    loops += [{"id": f["id"], "fields": f} for f in built if f["triage"] == "loop"]
+    left = [f["id"] for f in rep["findings"] if f["fields"].get("triage", "").strip() == "open"]
+    left += [f["id"] for f in built if f["triage"] == "open"]
     verdicts = [c["verdict"] for c in rep["claims"].values()]
     unv = verdicts.count("UNVERIFIABLE")
+    # Nobody could check these, and no finding that explains them was settled.
+    unsettled = [c for c, pc in rep["claims"].items() if pc["verdict"] == "UNVERIFIABLE" and not settled_ids(rep, pc)]
     if a.invalid:
         verdict = "INVALID"
     elif verdicts and unv == len(verdicts):
         verdict = "BLOCKED"
-    elif not loops and not unv:
-        verdict = "CLEAN"
+    elif not loops and not unsettled:
+        verdict = "OPEN" if left else "CLEAN"
     else:
         verdict = "FINDINGS"
     lane = None
     if verdict == "FINDINGS":
-        code_only = all(f["fields"].get("category", "").strip() == "implementation-bug"
+        code_only = all(f["fields"].get("category", "").strip() in ("implementation-bug", "test-gap")
                         and f["fields"].get("scope", "in-bound").strip() != "out-of-bound"
                         and f["fields"].get("claim", "spec").strip() != "spec" for f in loops)
-        lane = "fix" if loops and code_only and not unv else "spec"
+        lane = "fix" if loops and code_only and not unsettled else "spec"
     elif verdict == "BLOCKED":
         lane = "spec"
     elif verdict == "INVALID":
@@ -1212,11 +1488,13 @@ def cmd_finish(run, a):
     else:
         lines += ["## Coverage", cov, ""]
     speclib.write_whole(path, "\n".join(lines))
-    update_ledger(run, rep, verdict)
-    marked = speclib.mark(run.spec_path, path) if verdict in ("CLEAN", "FINDINGS") else {"marked": 0}
+    update_ledger(run, rep, verdict, built)
+    marked = speclib.mark(run.spec_path, path) if verdict in speclib.VALID_ROUND else {"marked": 0}
     triage = [f["fields"].get("triage", "").strip() for f in rep["findings"]]
     print(json.dumps({"verdict": verdict, "lane": lane, "claims": len(verdicts), "pass": verdicts.count("PASS"),
-                      "fail": verdicts.count("FAIL"), "unverifiable": unv, "loop": [f["id"] for f in loops],
+                      "fail": verdicts.count("FAIL"), "unverifiable": unv, "loop": [f["id"] for f in loops], "open": left,
+                      "limits": sum(1 for f in rep["findings"] if f["fields"].get("triage", "").strip() == "limit")
+                      + sum(1 for f in built if f["triage"] == "limit"),
                       "deferred": sum(1 for t in triage if t.startswith("deferred")),
                       "notes": triage.count("note"), "pending": triage.count("pending"),
                       "statuses_stamped": marked.get("marked", 0), "coverage": cov, "report": path,
@@ -1248,6 +1526,9 @@ def cmd_loop_findings(run, a):
     for _fid, _fp, start, end, _level in finding_blocks(lines):
         if any(l.strip() == "- triage: loop" for l in lines[start:end]):
             print("\n".join(lines[start:end]) + "\n")
+    for f in build_findings(run, run.n):
+        if f["triage"] == "loop":
+            print(f["block"] + "\n")
     repeats = repeat_claims(run, parse_report(text))
     if repeats:
         print("## Premise checks")
@@ -1295,7 +1576,8 @@ def main(argv=None):
     p.add_argument("--key", required=True)
     p = cmd("finish", cmd_finish, "coverage, verdict, ledger, claim statuses; prints the lane for the next round")
     p.add_argument("--invalid", help="record INVALID with this lint line")
-    cmd("loop-findings", cmd_loop_findings, "print every finding block with triage: loop")
+    cmd("loop-findings", cmd_loop_findings, "print every finding the round sent back, verifiers' and reviewers' alike")
+    cmd("pr-notes", cmd_pr_notes, "what the PR body must open and close with: open problems, known limits, not promised")
     a = ap.parse_args(argv)
     # An input that cannot be read is not a lint failure: exit 2 with nothing
     # on stdout, so a caller never re-prompts a persona or records INVALID for
