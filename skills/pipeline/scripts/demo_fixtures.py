@@ -152,6 +152,7 @@ def write_demo_home(home_dir):
         "2026-12-31T02:38:00Z prepare start round=1\n"
         "2026-12-31T03:20:00Z checkpoint round=1 spawns=18/60 wall=42/240min round_wall=42/60min\n"
         "2026-12-31T03:20:05Z verify round 1 CLEAN fail=0 loop=0\n"
+        "2026-12-31T03:20:10Z gated open_gate merge\n"
     ))
 
     # 2. AUTH-89: Escalated security run in Round 2 (lane: spec)
@@ -215,6 +216,7 @@ def write_demo_home(home_dir):
         "2026-12-31T03:16:05Z verify round 1 FINDINGS fail=2 loop=2 lane=spec\n"
         "2026-12-31T03:49:00Z checkpoint round=2 spawns=34/60 wall=96/240min round_wall=38/60min\n"
         "2026-12-31T03:49:05Z verify round 2 FINDINGS fail=1 loop=1 lane=spec\n"
+        "2026-12-31T03:50:00Z escalated C2 key rollover policy\n"
     ))
 
     # 3. RENDER-204: Active 5-package wave DAG in Round 2 (lane: fix, rebased budget)
@@ -271,6 +273,7 @@ def write_demo_home(home_dir):
         "2026-12-31T02:46:00Z prepare start round=1\n"
         "2026-12-31T03:22:00Z checkpoint round=1 spawns=12/60 wall=36/240min round_wall=36/60min\n"
         "2026-12-31T03:22:05Z verify round 1 FINDINGS fail=1 loop=1 lane=fix\n"
+        "2026-12-31T03:54:00Z stopped snapshot\n"
     ))
 
     # 4. API-77: Waiting on PR review in nurse stage

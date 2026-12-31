@@ -5346,6 +5346,33 @@ class DashboardLiveServeAndAnalyticsTest(unittest.TestCase):
         self.assertEqual(proc.wait(10), 0)
         self.assertEqual(read(hb_path), '{"last_view": "2026-12-17T10:00:00Z"}\n')
 
+    def test_html_renders_7_themes_horizontal_blueprint_lattice_sparklines_and_telemetry_charts(self):
+        code, _, err = run_script("dashboard.py", "--home", self.fhome, "--demo", "--now", "2026-12-31T04:00:00Z")
+        self.assertEqual(code, 0, err)
+        page = read(os.path.join(self.fhome, "_dashboard.html"))
+
+        # 7 theme presets in selector
+        self.assertIn('id="theme-select"', page)
+        for tid in ("obsidian-slate", "bamboo-forest", "tokyo-night", "catppuccin-mocha",
+                    "nordic-frost", "drafting-vellum", "solarized-paper"):
+            self.assertIn('value="%s"' % tid, page)
+
+        # Horizontal 1160px 3-zone blueprint lattice + claim progress bar + round dots + frontier comet
+        self.assertRegex(page, r'viewBox="0 0 1160 (?:192|244)"')
+        self.assertIn('class="claim-prog"', page)
+        self.assertIn('class="round-dot ', page)
+        self.assertIn('class="comet"', page)
+
+        # 4 stat-card sparklines + 3 telemetry chart SVGs
+        self.assertGreaterEqual(page.count('class="spark-svg"'), 4)
+        for chart_id, heading in (("activity", "Agent activity"), ("convergence", "Round convergence"), ("roles", "Effort by role")):
+            self.assertIn('data-chart="%s"' % chart_id, page)
+            self.assertIn(heading, page)
+
+        # Self-containment & script tag invariants stay strict
+        self.assertEqual(page.count("</script>"), 3)
+        self.assertIsNone(re.search(r"https?://|@font-face|@import|url\((?!#)", page))
+
 
 class AuditEdgeCaseTest(unittest.TestCase):
     def setUp(self):

@@ -6,8 +6,10 @@ update `_heartbeat.json.last_view`, then resume anything in `resumable`. Keep
 the Markdown to one screen when the factory is quiet.
 
 ```bash
-python3 scripts/dashboard.py --home "$FACTORY_HOME"          # writes _dashboard.md + _dashboard.html, prints Markdown
-python3 scripts/dashboard.py --home "$FACTORY_HOME" --json   # writes both files, prints JSON summary with resumable[]
+python3 scripts/dashboard.py --home "$FACTORY_HOME"                            # writes _dashboard.md + _dashboard.html, prints Markdown
+python3 scripts/dashboard.py --home "$FACTORY_HOME" --json                     # writes both files, prints JSON summary with resumable[]
+python3 scripts/dashboard.py --home "$FACTORY_HOME" --serve --open             # live HTTP + SSE server on 127.0.0.1:8765 (250 ms poll)
+python3 scripts/dashboard.py --demo --serve --open                             # preview built-in multi-run fixtures without state files
 ```
 
 ## Markdown layout (`_dashboard.md`)
@@ -123,24 +125,33 @@ names the one that replaced it. For runs from before 0.4.2 it shows what
 `Factory defaults` lists `$FACTORY_HOME/decisions.jsonl` and the defaults in
 `pending_questions[]`.
 
-## Live page (`--watch`)
+## Live page (`--serve` and `--watch`)
 
 ```bash
+python3 scripts/dashboard.py --home "$FACTORY_HOME" --serve [--port PORT] [--poll-ms MS] [--open] [--demo]
 python3 scripts/dashboard.py --home "$FACTORY_HOME" --watch [SECONDS] [--open] [--idle MINUTES]
 ```
 
-A person runs this in a terminal of their own; `version.py check` prints the
-command when a run starts. Never start it from a session: it runs until
-Ctrl-C. It looks for changed state every 2 seconds, renders when what is shown
-changed, and stops after 60 minutes without a change in the home. It writes
-only `_dashboard.*` (never `last_view` or `last_tick`), waits for a
-half-written `status.json` or `config.json`, keeps the last good page when
-something fails, and does nothing when the page is already being watched.
+`--serve` binds `127.0.0.1` (default port `8765`, `--port 0` picks a free port,
+forwards cleanly over SSH from remote devboxes) and streams Server-Sent Events
+from `/events` every `250 ms` by default (`--poll-ms`). The open page patches
+its panels in place without reloading, flashes the cadence pill on each synced
+file, lets the reader cycle `250ms` / `100ms` / `1s` / `Paused` (`p`), force a
+rescan (`r`), toggle built-in `--demo` fixtures (`d`), or cycle the 7 dark and
+light themes (`t`). Neither `--serve` nor `--watch` updates `last_view` or
+`last_tick`.
 
-An open page loads `_dashboard.rev.js` every 3 seconds and reloads when its
-revision is newer, but not while the reader drags, zooms or selects text;
-then an "Update ready" button appears. Next to the theme switch it says
-`Live`, `Stale` when a watcher stopped without saying so, or `Not live`.
+`--watch` is the file-only fallback when no port is wanted. A person runs it in
+a terminal of their own; `version.py check` prints the command when a run
+starts. Never start `--serve` or `--watch` unattended inside an agent turn:
+both run until Ctrl-C or `--idle` minutes without a change. `--watch` looks
+every 2 seconds, writes only `_dashboard.*`, waits for a half-written
+`status.json` or `config.json`, keeps the last good page on error, and exits if
+another watcher holds the lock.
+
+A `file://` page loads `_dashboard.rev.js` every 3 seconds and reloads when its
+revision is newer, pausing while the reader drags, zooms or selects text (then
+showing `Update ready`).
 
 ## Resume step
 
