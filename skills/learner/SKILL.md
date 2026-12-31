@@ -11,9 +11,10 @@ metadata:
 Every run leaves evidence: which attack found a bug, which test flaked,
 which claim the spec missed, what the builder had to discover that the
 repository map should have told it. The learner turns that into three
-kinds of change, in increasing order of caution: a lesson file (always), a
-config or data edit (immediately, when allowed), and a draft PR against a
-skill repository (only when a lesson repeats, never merged by the factory).
+kinds of change, in increasing order of caution: a lesson file (when pain
+points warrant retrospection, or `--force`), a config or data edit
+(immediately, when allowed), and a draft PR against a skill repository
+(only when a lesson repeats, never merged by the factory).
 
 Read before acting: `pipeline/references/state-schema.md`,
 `pipeline/references/config-schema.md`, `pipeline/references/capabilities.md`,
@@ -30,6 +31,7 @@ learner --all          every <KEY>/ with stage done or escalated and no lesson f
 
 | Key | Default | Meaning |
 |---|---|---|
+| `learner.only_on_pain_points` | true | gate `retrospector` on `scripts/pain_points.py`; skip clean runs with zero model tokens |
 | `learner.apply_config` | true | edit learnable config keys and data files now |
 | `learner.open_prs` | true | open draft PRs for repeated skill lessons |
 | `learner.branch_prefix` | `config.branch_prefix` | prefix for learner branches |
@@ -68,10 +70,28 @@ shape below if missing). Run list: the given KEY, or for `--all` every
 key has no `_lessons/*-<KEY>.md`. For `learner KEY` with an existing lesson
 and no `--force`, skip to step 3.
 
-### 2. Retrospector
+### 2. Pain-point gate and retrospector
 
-Spawn `agents/retrospector.md` (model `opus`, `config.models.retrospector`
-overrides) per `pipeline/references/harness.md` with inputs:
+When `config.learner.only_on_pain_points` is `true` (default) and `--force`
+was not passed, evaluate the zero-token pain-point gate first:
+
+```bash
+python3 ../pipeline/scripts/pain_points.py \
+  --run "$FACTORY_HOME/<KEY>" --home "$FACTORY_HOME" \
+  --out "$FACTORY_HOME/<KEY>/pain_points.json"
+```
+
+- `should_run_retrospector: false` (for example a clean Round-1 `CLEAN` run
+  with zero strong or recurring pain points, or a self-improvement run with
+  `improvement_for` set): skip spawning `retrospector`, append
+  `learn done (no pain points)` to `<KEY>/status.json` `history[]` and
+  `<KEY>/run.log` (so `clock.py` transitions to `done` with `0` spawns), and
+  continue to the next run (or step 3).
+- `should_run_retrospector: true` (or `--force` was passed, or
+  `config.learner.only_on_pain_points` is `false`; with `--force` you may
+  pass `--force` to `pain_points.py` to populate `pain_points.json`): spawn
+  `agents/retrospector.md` (model `opus`, `config.models.retrospector`
+  overrides) per `pipeline/references/harness.md` with inputs:
 
 | Input | Value |
 |---|---|
@@ -83,11 +103,12 @@ overrides) per `pipeline/references/harness.md` with inputs:
 | `skill_repos` | the resolved engine and profile repository identifiers |
 | `engine_skills` | the list above |
 | `output` | `$FACTORY_HOME/_lessons/<YYYY-MM-DD>-<KEY>.md` |
+| `pain_points` | `$FACTORY_HOME/<KEY>/pain_points.json` when present, else `none` |
 
 Append `{stage: "learn", role: "retrospector", model, started, ended}` to
-`<KEY>/costs.json`. On return, confirm the file has every section the role
-file names; a missing section → re-prompt once naming it. `--all` runs the
-retrospectors one at a time.
+`<KEY>/costs.json` and `learn done` to `history[]` and `run.log`. On return,
+confirm the file has every section the role file names; a missing section →
+re-prompt once naming it. `--all` runs the retrospectors one at a time.
 
 ### 3. Rebuild INDEX.md
 
@@ -184,7 +205,10 @@ one selected lesson:
    test"; Context = the lesson file paths. Run `voice.polish(durable)`.
    When the branch already has an open PR, `pr.edit` its body instead.
 7. Set `Status: pr-open`, `PR: <url>` for each fingerprint; append to
-   `## PRs`.
+   `## PRs`. Whenever a self-improvement follow-up run or tracker ticket is
+   seeded from learner output, stamp `"improvement_for": "<KEY>"` in its
+   `status.json` (and `overrides.improvement_for`) so `pain_points.py`
+   excludes it from cross-run recurrence and never recurses.
 
 `config.offline`: do everything up to the commit, skip push and
 `pr.create`, record `pr: offline` in the index.

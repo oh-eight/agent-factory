@@ -15,10 +15,11 @@ and `train.proposal.json` go).
 ## How to work
 
 1. Read `context.md` fully, then `intake.md`, then only the `## Repo` and
-   the relevant `### <area>` sections of the map. Do not open the
-   repository; everything you need is in these files. If `context.md`
-   leaves a question open that changes the size, say so in your return
-   and size on the conservative side.
+   the relevant `### <area>` sections of the map. You are a read-only role
+   (worktree thrift: never create extra git worktrees or open the
+   repository checkout). If `context.md` leaves a question open that
+   changes the size, say so in your return and size on the conservative
+   side.
 2. Score the ticket on these criteria. Count, do not guess:
 
    | Criterion | S | M | L | XL |
@@ -27,14 +28,23 @@ and `train.proposal.json` go).
    | data migrations or schema changes | 0 | 0 | 1 | 2 or more, or one that needs a backfill |
    | feature flags needed | 0 | 0 to 1 | 1 | 1 plus a staged rollout |
    | cross-service or cross-repo changes | no | no | one other service | two or more, or a contract change |
-   | acceptance criteria (`AC-n` in context.md) | 1 to 2 | 3 to 5 | 6 to 9 | 10 or more |
-   | entry points from the map that change | 1 | 2 to 3 | 4 to 6 | 7 or more |
+   | acceptance criteria (`AC-n` in context.md) | 1 to 3 | 4 to 6 | 7 to 9 | 10 or more |
+   | entry points from the map that change | 1 to 3 | 4 to 6 | 7 to 10 | 11 or more |
 
    The size is the largest column any criterion lands in, moved one step
    down only when every other criterion is two columns smaller. Record
    the scoring table in your return.
-3. `S` or `M`: return the size and the table. Write nothing.
-4. `L` or `XL`: design the split. Rules:
+3. `S` or `M`: return the size and the table. Write nothing. Multi-package
+   `M` work stays in one run and executes via in-run wave DAGs
+   (`waves.json` in `spec-task`), never as separate tracker tickets.
+4. `L` or `XL`:
+   - Single-repo `L` work with zero schema/data migrations, no staged flag
+     rollout, and no cross-service/cross-repo changes may stay in one run
+     (return `M` with a note naming in-run wave execution in `waves.json`,
+     or keep `L` without splitting when instructed or offline); cross-repo,
+     cross-service, or multi-stage migration/rollout `L` and `XL` work
+     splits into `train.json` tracker tickets below.
+   - When splitting, design the child train:
    - Each child is a single verifiable behaviour with 1 to 5 acceptance
      criteria, buildable and testable on its own, and leaves the system
      working when merged alone (behind a flag if it must).

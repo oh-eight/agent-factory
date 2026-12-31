@@ -1313,3 +1313,116 @@ patch:
 +  "factory_version": 2,
    "harness": "claude-code",
    "repo": {"path": "$HOME/work/repo", "remote": "owner/repo", "base": "main", "base_sha": null},
+
+=== clock-fields-ok
+args: status.json
+exit: 0
+stdout:
+
+patch:
+--- status.json
++++ status.json
+@@ -5,4 +5,9 @@
+   "stage": "prepare",
+   "round": 1,
++  "improvement_for": null,
++  "rigor": "lean",
++  "steps": {"mutation": true},
++  "gate_instruction_cursor": 0,
++  "escalation_instruction_cursor": 2,
+   "harness": "claude-code",
+   "repo": {"path": "$HOME/work/repo", "remote": "owner/repo", "base": "main", "base_sha": null},
+
+=== rigor-null
+args: status.json
+exit: 0
+stdout:
+
+patch:
+--- status.json
++++ status.json
+@@ -5,4 +5,5 @@
+   "stage": "prepare",
+   "round": 1,
++  "rigor": null,
+   "harness": "claude-code",
+   "repo": {"path": "$HOME/work/repo", "remote": "owner/repo", "base": "main", "base_sha": null},
+
+=== rigor-unknown
+args: status.json
+exit: 1
+stdout:
+rigor: unknown value "medium"
+patch:
+--- status.json
++++ status.json
+@@ -5,4 +5,5 @@
+   "stage": "prepare",
+   "round": 1,
++  "rigor": "medium",
+   "harness": "claude-code",
+   "repo": {"path": "$HOME/work/repo", "remote": "owner/repo", "base": "main", "base_sha": null},
+
+=== steps-not-object
+args: status.json
+exit: 1
+stdout:
+steps: want object, got array
+patch:
+--- status.json
++++ status.json
+@@ -5,4 +5,5 @@
+   "stage": "prepare",
+   "round": 1,
++  "steps": [],
+   "harness": "claude-code",
+   "repo": {"path": "$HOME/work/repo", "remote": "owner/repo", "base": "main", "base_sha": null},
+
+=== cursors-wrong
+args: status.json
+exit: 1
+stdout:
+gate_instruction_cursor: want integer >= 0, got -1
+escalation_instruction_cursor: want integer >= 0, got string
+patch:
+--- status.json
++++ status.json
+@@ -5,4 +5,6 @@
+   "stage": "prepare",
+   "round": 1,
++  "gate_instruction_cursor": -1,
++  "escalation_instruction_cursor": "1",
+   "harness": "claude-code",
+   "repo": {"path": "$HOME/work/repo", "remote": "owner/repo", "base": "main", "base_sha": null},
+
+=== costs-window-ok
+args: status.json
+exit: 0
+stdout:
+
+patch:
+--- status.json
++++ status.json
+@@ -24,4 +24,4 @@
+   "gaps": [],
+   "lock": {"owner": null, "since": null},
+-  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
++  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0, "by_isolation": {"subagent": 1}, "cost_usd": 1.5, "tokens_in": 10, "baseline_rounds": 2, "baseline_cost_usd": 0.5},
+   "history": [{"ts": "…", "event": "created from /factory"}]
+
+=== costs-window-wrong
+args: status.json
+exit: 1
+stdout:
+costs.by_isolation: want object, got array
+costs.cost_usd: want number >= 0, got -1
+costs.baseline_spawns: want number >= 0, got string
+patch:
+--- status.json
++++ status.json
+@@ -24,4 +24,4 @@
+   "gaps": [],
+   "lock": {"owner": null, "since": null},
+-  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
++  "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0, "by_isolation": [], "cost_usd": -1, "baseline_spawns": "3"},
+   "history": [{"ts": "…", "event": "created from /factory"}]

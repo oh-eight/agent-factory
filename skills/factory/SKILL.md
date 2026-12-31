@@ -79,8 +79,11 @@ name of this skill: set it to `"/factory"`, set `_heartbeat.json` `loop` to
 `none` so the next stage that needs the heartbeat starts it under the new
 name, and print one line asking the user to stop any loop or cron entry
 still running `/intake-oss tick`.
-If a capability call later fails with an unknown-tool error, rerun discovery
-for that capability only and update the profile.
+If an existing `profile.md` predates `subsession:` / `## session` (or its
+`harness:` differs from the active session), rerun discovery for `## Harness`
+and `## session` in place without asking bootstrap questions. If a capability
+call later fails with an unknown-tool error, rerun discovery for that
+capability only and update the profile.
 
 ### 1. Grammar
 
@@ -88,7 +91,7 @@ for that capability only and update the profile.
 
 | Argument | Action |
 |---|---|
-| nothing | `pipeline dashboard` (renders `_dashboard.md`, prints it, resumes what is resumable) |
+| nothing | `pipeline dashboard` (its `scripts/dashboard.py --home "$FACTORY_HOME"`: writes `_dashboard.md` and `_dashboard.html`, prints Markdown, resumes `resumable` runs) |
 | `tick` | `pipeline tick` |
 | `config` | print the effective config with the source of every value |
 | `config <text>` | edit one key from the sentence per `config-schema.md`; show the diff first |
@@ -259,7 +262,8 @@ error: <one line>
 
 Without `Skill`, read `pipeline/SKILL.md` (and the stage skills it names) and
 follow them inline. Without `Agent`, discovery and the classifier judgement
-run in this session. Without `AskUserQuestion`, print the question and the
+use `session.spawn` + `session.wait` when `## session` is available, else run
+in this session. Without `AskUserQuestion`, print the question and the
 recommended answer, then stop; the user's reply comes back as
 `/factory <answer>` and the reading is recomputed with it. Without a loop
 facility, print `/factory tick` and ask the user to run it every 15

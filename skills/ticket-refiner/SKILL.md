@@ -70,9 +70,18 @@ Collect two piles of text and keep them apart:
   (`$FACTORY_HOME/_repos/<owner>-<repo>.md`) when the brief or the cwd names
   a repository.
 
-Score **only the original pile** with `references/thinness.md`. Derived
-text never satisfies a check; a machine-drafted criterion is exactly the
-guess this skill exists to replace with an answer. Derived text is passed to
+Score **only the original pile** with `references/thinness.md` by running:
+
+```bash
+python3 "$SKILL_DIR/../pipeline/scripts/thinness.py" \
+  --original <original-paths...> \
+  [--repo-names "<csv>"] [--summary "<summary>"] \
+  [--level <int>] [--children-count <int>] [--mode <mode>]
+```
+
+`thinness.py` strips `## Assumptions` sections and any line tagged
+`(inferred)`, `(drafted)` or `(assumed)` before evaluating T1..T8, so
+machine-drafted text never satisfies a check. Derived text is passed to
 the gap-analyst so its options can reuse good guesses. Then:
 
 | Condition | Action |
@@ -125,8 +134,17 @@ when given (epic-intake passes the remaining `refine.epic_rounds`), else
 3. Record the answer in `R/refine/transcript.md` as `Q<n>:` / `A<n>:`,
    with `(guess accepted)` when the recommended option was picked and
    `(free text)` when Other was used.
-4. Re-score with `thinness.md` using the answers. Stop when every blocking
-   check passes and at least three observable acceptance criteria exist,
+4. Re-score with `thinness.py` passing `--transcript "$R/refine/transcript.md"`
+   alongside `--original`:
+
+   ```bash
+   python3 "$SKILL_DIR/../pipeline/scripts/thinness.py" \
+     --original <original-paths...> --transcript "$R/refine/transcript.md" \
+     [--repo-names "<csv>"] [--summary "<summary>"] [--level <int>] [--mode <mode>]
+   ```
+
+   Stop when `ready` is `true` (every blocking check passes and
+   `ac_count >= 3`),
    when the human picks `Enough`, or when the cap is reached. On the cap,
    the remaining blocking questions become `## Open questions` with the
    guess marked `(assumed)`.

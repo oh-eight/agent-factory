@@ -306,6 +306,7 @@ def main(argv=None):
            "cleanup": {"scratch_removed": True, "status_unchanged": True, "head_unchanged": True}}
 
     def save():
+        os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
         tmp = a.out + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(res, fh, indent=1)
@@ -328,6 +329,7 @@ def main(argv=None):
         res["minutes"] = round((time.time() - started) / 60.0, 1)
         save()
         if a.md and exit_code in (0, 1, 2):
+            os.makedirs(os.path.dirname(os.path.abspath(a.md)), exist_ok=True)
             with open(a.md + ".tmp", "w", encoding="utf-8") as fh:
                 fh.write(markdown(a, res))
             os.replace(a.md + ".tmp", a.md)

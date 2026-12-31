@@ -24,6 +24,24 @@ interview exists to replace guesses with answers.
 `blocking_failed` non-empty → interview under `refine.mode: auto`. Only
 advisory failures → no interview; they become `## Assumptions` lines.
 
+## Mechanical scorer (`../pipeline/scripts/thinness.py`)
+
+Run the scorer instead of judging T1..T8 by eye:
+
+```bash
+python3 ../pipeline/scripts/thinness.py --original <paths...> \
+  [--transcript <path>] [--repo-names <csv>] [--summary <text>] \
+  [--level <int>] [--children-count <int>] [--mode <mode>] [--out <path>]
+```
+
+It strips `## Assumptions` sections and lines containing `(inferred)`,
+`(drafted)` or `(assumed)` before scoring, ignores interviewer `Q<n>:` lines
+and boilerplate `Enough` stops in `transcript.md`, and prints JSON with
+`ready`, `blocking_failed`, `advisory_failed`, `ac_count`, `word_count` and
+per-check `{name, kind, passed, evidence}`. Without `--transcript`, `ready`
+is true when `blocking_failed` is empty; with `--transcript`, `ready` also
+requires `ac_count >= 3`.
+
 ## Re-scoring after answers
 
 Apply the same checks to the original text plus the transcript. An answer

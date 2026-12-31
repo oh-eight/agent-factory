@@ -24,7 +24,7 @@ machine has. `/factory` writes that profile by discovery on first run.
 ```bash
 git clone <this repo> ~/projects/agent-factory
 cd ~/projects/agent-factory
-git checkout v0.3.0     # optional: pin a release (see Releases below)
+git checkout v0.4.0     # optional: pin a release (see Releases below)
 ./install.sh            # symlinks skills/* into every harness found
 ./install.sh --check    # version, and what is linked where
 ./install.sh --version
@@ -144,15 +144,105 @@ same answer every run:
 
 | Script | Does |
 |---|---|
-| `spec.py` | spec lint, intent-check diff, claim statuses |
-| `baseline.py` | runs every claim's `check:` at a head |
-| `report.py` | plans a round (full or delta), merges persona reports, lints, triages, writes the verdict, the ledger and the lane |
-| `mutate.py` | mechanical mutants on the lines a change added, in scratch worktrees |
-| `costs.py` | `costs.json` rows, the round checkpoint, time by stage and role |
-| `valve.sh` | whether a round that did not come back CLEAN escalates: rounds, repeats, decisions, budgets |
+| `clock.py` | deterministic stage decisions, atomic transitions, external PR resync, event-driven burst stepping, pending-CI rebase hold-off, owner-merge waivers, merge-queue stale retry, and single-window or staged multi-environment soak settlement |
+| `thinness.py` | scores human-written ticket text on checks `T1` through `T8` after stripping machine-derived lines |
+| `waves.py` | validates and schedules in-run wave DAGs (`waves.json`), seeds wave branches (`seed-wave`), topologically consolidates wave commits (`consolidate`), filters sibling-package and pre-PR false positives (`filter-findings`), and prunes transient worktrees |
+| `spec.py` | spec lint, freeze check, intent-check diff, and claim status stamping |
+| `baseline.py` | runs every claim's `check:` command at `HEAD` or `--red-at` the base commit |
+| `mutate.py` | runs mechanical mutants on added lines inside scratch worktrees |
+| `report.py` | plans full or delta verification rounds by rigor tier, merges persona reports, lints, triages, and writes the verdict, ledger, and lane |
+| `split_pr.py` | parses `CODEOWNERS` and `OWNERS`, pairs tests with source files, materialises stacked slice branches (`slices.json`), and picks minimal covering reviewers |
+| `costs.py` | records `costs.json` rows (`subagent`, `subsession`, `same-session`), USD spend, round checkpoints, and post-escalation budget rebasing |
+| `pain_points.py` | extracts normalised pain-point fingerprints across runs, excludes self-improvement runs (`improvement_for`), and gates `learner` `retrospector` spawns at zero model tokens |
+| `dashboard.py` | renders `_dashboard.md` and the zero-token Interactive State Lattice (`_dashboard.html`) with rollout and pain-point summaries from `$FACTORY_HOME` |
 | `check-status.sh` | `status.json` fields, types and enums, after every stage write |
 | `light.py` | whether a run is on the light path, and the moment it turns full |
 | `version.py` | the factory version; stamps each run with it and stops a run whose version changed incompatibly |
+
+### Deterministic clock, shipping resilience, and staged rollouts
+
+`clock.py decide` evaluates state files, git merge-bases (holding off `rebase`
+while CI is `pending` or `retry` for the active head), build role artefacts,
+verification verdicts, the valve (rounds, repeats, decisions, budgets, with
+a per-run raise capped at twice the configured value), post-`pr.ready_at` green CI logs,
+owner-merge approval waivers (`config.pr_require_approvals: false` with
+`steps.request_reviewers: false`, or round instruction `waive approvals`),
+per-head merge-queue deduplication with stale retry (`clock.py
+mark-merge-requested`, `config.merge_stale_seconds`), external-merge
+self-healing from `stopped`, `gated`, and `escalated`, stacked slice merge
+order, and `verification/soak.json` or staged multi-environment rollout timers
+(`sentinel.environments` updated via `clock.py sentinel-update`, including
+periodic upstream `recheck` passes while downstream environments bake). With
+`config.burst` on (the default), `clock.py burst --apply` chains pure
+transitions immediately so a run moves straight through `intake`, `prepare`,
+`spec`, `verify`, and `pr` without waiting for a 15-minute `tick`. The
+heartbeat watches external waits only (CI, human review, merge queues, deploy
+and soak windows, gates, dispatch slots, and chat).
+
+### Mechanical thinness, rigor tiers, USD budgets, and learner pain-point gate
+
+Before a round starts, `thinness.py` checks only human-written brief and
+source text (ignoring `(inferred)` and `(drafted)` lines) so vague asks trigger
+`ticket-refiner` rather than burning a build round.
+
+`config.rigor` (`auto`, `lean`, `standard`, `strict`) scales verification depth
+and optional steps to the change: `auto` maps small tickets without security
+claims to `lean`, large or security-flagged work to `strict`, and the rest to
+`standard`. A ticket on the light path is `lean` but keeps its mechanical
+mutation run, and turns `standard` when it outgrows its size. `costs.py` tracks active wall minutes, isolated spawns, tokens, and
+`cost_usd` (`budget.max_cost_usd` caps spend per window). Resuming an
+`escalated` run with `<front door> <KEY> go` runs `costs.py rebase`, which
+snapshots `baseline_*` counters on `status.json.costs` so the resumed run gets
+a fresh budget window while keeping lifetime totals intact.
+
+At `learn`, `pain_points.py` (`config.learner.only_on_pain_points`, default
+`true`) strips volatile tokens (UUIDs, timestamps, issue and PR references,
+commit SHAs, pass ratios, durations), scores strong signals and cross-run
+recurrences across `$FACTORY_HOME`, and skips `retrospector` with zero model
+spawns on clean first-round runs or self-improvement follow-ups
+(`improvement_for`).
+
+### In-run wave DAGs and stacked PR splitting
+
+When a single ticket spans several independent areas, `spec-writer` emits
+package groups and `waves.py normalise` wires `parallel_group` onto
+`depends_on`, rejects cycles, intra-wave file overlaps, oversized packages, and
+deferred test-only waves, and writes `waves.json`. During step 5, `waves.py
+seed-wave` seeds each package branch (`<branch>-wave-<id>`) from settled
+`depends_on` ancestors, and `waves.py consolidate` folds completed wave
+branches onto the target branch in min-heap topological order through
+worktree-free `git merge-tree --write-tree` (with a temporary `GIT_INDEX_FILE`
+fallback), checks against silent file reversions, and writes
+`consolidation-conflicts.json` (exit `2`) for `builder` (`mode: consolidate`)
+on conflict. Before step 9 routes findings, `waves.py filter-findings` moves
+sibling-package-only and pre-PR procedural false positives to `## Filtered out
+of scope`. `waves.py cleanup-worktrees` skips extra checkouts for read-only
+roles and removes wave and scratch worktrees as soon as each package or build
+finishes, keeping `refs/heads/*` branches intact.
+
+At the `pr` stage, `split_pr.py plan` parses repo `CODEOWNERS` and hierarchical
+`OWNERS` files (`set noparent`, `per-file`), keeps source and test files
+paired, orders slices bottom-up into `split-plan.json`, and computes a minimal
+set-cover `reviewers` list per slice. When approved, `split_pr.py apply`
+builds stacked slice commits through a temporary `GIT_INDEX_FILE` without
+touching the working tree, verifies that the tip slice tree matches the source
+branch tree byte-for-byte, and writes `slices.json`. Slices merge bottom-up.
+
+### Multi-harness isolation and state lattice
+
+Harnesses resolve role execution in `profile.md` across three tiers:
+`subagent` (Claude Code `Agent`), `subsession` (fresh zero-context child
+sessions via `session.spawn` and `session.wait` in session-capable Cursor or
+Codex workspaces), and `same-session` (sequential inline fallback when neither
+exists).
+
+Running `/factory` with no arguments (or `pipeline dashboard`) invokes
+`dashboard.py`, which writes both `_dashboard.md` and `_dashboard.html` with
+zero model tokens. `_dashboard.html` is a self-contained dark/light page with
+three sheared SVG stage plates (`PLAN`, `BUILD & VERIFY`, `SHIP`), in-run wave
+DAG nodes, stacked PR lanes with CI/sanity/review progress rings, multi-env
+rollout pills, live budget bars, and a keyboard-accessible detail drawer with
+pain-point summaries and copyable resume commands.
 
 ## State and config
 
@@ -161,9 +251,11 @@ a repository:
 
 ```
 $FACTORY_HOME/
-  config.json  profile.md  _dashboard.md  _heartbeat.json
-  _repos/      _epics/     _lessons/      _drafts/   tickets/
-  <KEY>/       status.json  run.log  intake.md  spec.md  build/  verification/  pr.md  …
+  config.json  profile.md  _dashboard.md  _dashboard.html  _heartbeat.json
+  _repos/      _epics/     _lessons/      _drafts/         tickets/
+  <KEY>/       status.json  run.log  costs.json  intake.md  spec.md
+               waves.json   split-plan.json      slices.json  pain_points.json
+               build/       verification/ (ledger.json, soak.json, …)  pr.md  …
 ```
 
 `config.json` has a default for every key (gates, budgets, personas, models,
@@ -219,7 +311,7 @@ Releases are git tags (`v0.2.0`) with a GitHub release, its notes taken from
 your clone, so the checked-out commit is the installed version:
 
 ```bash
-git fetch --tags && git checkout v0.3.0 && ./install.sh   # pin or upgrade
+git fetch --tags && git checkout v0.4.0 && ./install.sh   # pin or upgrade
 git checkout main && ./install.sh                          # follow main
 ```
 
@@ -301,7 +393,7 @@ name across all skills. Their fixtures live in
 `cases` file. Each case names its args, expected exit code and expected
 stdout, and may carry a unified diff that `tests/scripts.sh` applies to a
 fresh copy of the base files before running the script there. The header of
-`tests/fixtures/valve/cases` documents the format. Add a case, not a
+`tests/fixtures/check-status/cases` documents the format. Add a case, not a
 directory or a copy of the base files. A script without cases fails
 `tests/scripts.sh`, which `tests/lint.sh` runs too. A script must be
 executable: run `chmod +x` on it before `git add`.

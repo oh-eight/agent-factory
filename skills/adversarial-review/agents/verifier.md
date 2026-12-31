@@ -19,7 +19,7 @@ attempts per claim `type`, as `<type> <fewest>-<most>`; `default` is for
 every type not named), `selfcheck` (a command that checks the report you
 wrote; you run it, you never open the script), `catalogue` (path to
 attack-catalogue.md), `template` (path to report-template.md), `output`
-(path to write), `isolation` (`subagent | same-session`). Optional:
+(path to write), `isolation` (`subagent | subsession | same-session`). Optional:
 `relint` (rule numbers and lines that failed lint) and `draft` (your
 earlier report to complete).
 

@@ -13,9 +13,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 SCRIPTS = os.path.join(ROOT, "skills", "pipeline", "scripts")
 sys.dont_write_bytecode = True
 sys.path.insert(0, SCRIPTS)
+import dashboard  # noqa: E402
 import mutate  # noqa: E402
+import pain_points  # noqa: E402
 import report  # noqa: E402
 import spec as speclib  # noqa: E402
+import split_pr  # noqa: E402
+import waves  # noqa: E402
 
 SPEC = """# Spec: TOY-1
 round: 1
@@ -758,6 +762,72 @@ class RoundTest(Base):
         self.json("finish", 2)
         self.assertEqual(json.loads(read(os.path.join(self.v, "ledger.json")))["c1-float-crash"]["ticket"], "TOY-12")
 
+    def test_subsession_isolation_merge_downgrade_protection_and_lint(self):
+        write(os.path.join(self.run_dir, "history", "spec-round-1.md"), SPEC)
+        self.json("plan", 1)
+
+        fuzzer_sub = persona_report(
+            "fuzzer",
+            passed("C1", "fuzzer") + passed("C2", "fuzzer") + passed("C3", "fuzzer", 1)
+            + passed("C5", "fuzzer") + passed("C6", "fuzzer"),
+        ).replace("isolation: subagent", "isolation: subsession")
+        attacker_sub = persona_report(
+            "attacker",
+            passed("C1", "attacker") + passed("C2", "attacker") + passed("C3", "attacker", 1)
+            + passed("C5", "attacker") + passed("C6", "attacker"),
+        ).replace("isolation: subagent", "isolation: subsession")
+
+        write(os.path.join(self.v, "round-1-fuzzer.md"), fuzzer_sub)
+        write(os.path.join(self.v, "round-1-attacker.md"), attacker_sub)
+
+        # Both persona reports pass selfcheck under isolation: subsession.
+        self.assertEqual(self.report("selfcheck", 1, "--persona", "fuzzer"), (0, "", ""))
+        self.assertEqual(self.report("selfcheck", 1, "--persona", "attacker"), (0, "", ""))
+
+        # Explicit --isolation subsession writes isolation: subsession and passes lint.
+        m_sub = self.json("merge", 1, "--personas", "fuzzer,attacker", "--isolation", "subsession")
+        self.assertEqual((m_sub["verdict"], m_sub["isolation"]), ("CLEAN", "subsession"))
+        self.assertIn("isolation: subsession\n", read(os.path.join(self.v, "round-1.md")))
+        self.assertEqual(self.report("lint", 1), (0, "", ""))
+
+        # Default --isolation (subagent) also writes isolation: subsession when all persona reports are subsession.
+        m_auto = self.json("merge", 1, "--personas", "fuzzer,attacker")
+        self.assertEqual(m_auto["isolation"], "subsession")
+        self.assertIn("isolation: subsession\n", read(os.path.join(self.v, "round-1.md")))
+
+        # Downgrade protection: if ANY persona report carries isolation: same-session,
+        # merging with --isolation subsession OR --isolation subagent downgrades to same-session!
+        attacker_inline = attacker_sub.replace("isolation: subsession", "isolation: same-session")
+        write(os.path.join(self.v, "round-1-attacker.md"), attacker_inline)
+        for req_iso in ("subsession", "subagent"):
+            m_down = self.json("merge", 1, "--personas", "fuzzer,attacker", "--isolation", req_iso)
+            self.assertEqual(m_down["isolation"], "same-session", req_iso)
+            self.assertIn("isolation: same-session\n", read(os.path.join(self.v, "round-1.md")))
+            self.assertEqual(self.report("lint", 1), (0, "", ""))
+
+        # Invalid isolation values are rejected by merge CLI, selfcheck, and lint (R1 isolation <value>).
+        bad_cli_code, _, _ = self.report("merge", 1, "--personas", "fuzzer", "--isolation", "bogus")
+        self.assertNotEqual(bad_cli_code, 0)
+
+        write(os.path.join(self.v, "round-1-fuzzer.md"), fuzzer_sub.replace("isolation: subsession", "isolation: bogus"))
+        sc_code, sc_out, _ = self.report("selfcheck", 1, "--persona", "fuzzer")
+        self.assertEqual(sc_code, 1)
+        self.assertIn("R1 isolation bogus", sc_out)
+
+        write(
+            os.path.join(self.v, "round-1-fuzzer.md"),
+            fuzzer_sub.replace("isolation: subsession", "isolation: subagent | subsession | same-session"),
+        )
+        sc_tmpl_code, sc_tmpl_out, _ = self.report("selfcheck", 1, "--persona", "fuzzer")
+        self.assertEqual(sc_tmpl_code, 1)
+        self.assertIn("R1 isolation subagent | subsession | same-session", sc_tmpl_out)
+
+        merged_path = os.path.join(self.v, "round-1.md")
+        write(merged_path, read(merged_path).replace("isolation: same-session", "isolation: bogus"))
+        l_code, l_out, _ = self.report("lint", 1)
+        self.assertEqual(l_code, 1)
+        self.assertIn("R1 isolation bogus", l_out)
+
 
 class PartitionTest(Base):
     def test_a_full_round_gives_each_claim_to_the_personas_for_its_type(self):
@@ -1370,6 +1440,5467 @@ class CostsTest(Base):
         self.assertIn("slow: round 2 took 90 min, target 60", out)
         self.assertEqual(checkpoint("2026-01-01T01:50:00Z", "--inner", "4")[0], 1, "--inner still overrides")
 
+    def test_add_cost_usd_and_tokens_updates_rows_status_and_summary(self):
+        write(os.path.join(self.run_dir, "status.json"),
+              json.dumps({"key": "TOY-1", "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0}}))
+        code, out1, err1 = run_script(
+            "costs.py", "add", "--run", self.run_dir, "--stage", "spec", "--role", "builder", "--model", "opus",
+            "--started", "2026-01-01T00:00:00Z", "--ended", "2026-01-01T00:10:00Z",
+            "--cost-usd", "0.1", "--tokens-in", "1200", "--tokens-out", "350",
+        )
+        self.assertEqual(code, 0, out1 + err1)
+        code, out2, err2 = run_script(
+            "costs.py", "add", "--run", self.run_dir, "--stage", "verify", "--role", "verifier",
+            "--started", "2026-01-01T00:10:00Z", "--ended", "2026-01-01T00:25:00Z",
+            "--cost-usd", "0.2", "--tokens-in", "800", "--tokens-out", "150",
+        )
+        self.assertEqual(code, 0, out2 + err2)
+        rows = json.loads(read(os.path.join(self.run_dir, "costs.json")))
+        self.assertEqual(len(rows), 2)
+        self.assertEqual((rows[0]["cost_usd"], rows[0]["tokens_in"], rows[0]["tokens_out"]), (0.1, 1200, 350))
+        self.assertEqual((rows[1]["cost_usd"], rows[1]["tokens_in"], rows[1]["tokens_out"]), (0.2, 800, 150))
+        status = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        self.assertEqual(
+            (status["costs"]["spawns"], status["costs"]["cost_usd"],
+             status["costs"]["tokens_in"], status["costs"]["tokens_out"]),
+            (2, 0.3, 2000, 500),
+        )
+        code, summary, err = run_script("costs.py", "summary", "--run", self.run_dir)
+        self.assertEqual(code, 0, summary + err)
+        self.assertIn("builder", summary)
+        self.assertIn("cost $0.10", summary)
+        self.assertIn("tokens 1200 in / 350 out", summary)
+        self.assertIn("verifier", summary)
+        self.assertIn("15.0", summary)
+        self.assertIn("cost $0.20", summary)
+        self.assertIn("total: rows 2  minutes 25.0  cost $0.30  tokens 2000 in / 500 out", summary)
+
+    def test_checkpoint_enforces_max_cost_usd_when_positive_and_ignores_zero(self):
+        import contextlib
+        import io
+        import costs
+
+        write(os.path.join(self.run_dir, "status.json"),
+              json.dumps({"key": "TOY-1", "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0}}))
+        write(os.path.join(self.run_dir, "run.log"), "2026-01-01T00:00:00Z spec start round=1\n")
+        for role, amt in (("builder", "0.1"), ("qa", "0.2")):
+            run_script("costs.py", "add", "--run", self.run_dir, "--stage", "spec", "--role", role,
+                       "--started", "2026-01-01T00:01:00Z", "--ended", "2026-01-01T00:05:00Z",
+                       "--cost-usd", amt)
+
+        real_now = costs.now
+
+        def run_cp():
+            costs.now = lambda: "2026-01-01T00:10:00Z"
+            buf = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf):
+                    rc = costs.main(["checkpoint", "--run", self.run_dir, "--round", "1"])
+            finally:
+                costs.now = real_now
+            return rc, buf.getvalue()
+
+        # max_cost_usd == 0 (disabled): reports cost=$0.30 and exits 0 even with huge spend.
+        self.configure({"budget": {"max_cost_usd": 0}})
+        rc, out = run_cp()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("cost=$0.30\n", out)
+        self.assertNotIn("over:", out)
+
+        # Exact float boundary 0.1 + 0.2 == 0.30 against max_cost_usd: 0.30 must NOT trip!
+        self.configure({"budget": {"max_cost_usd": 0.3}})
+        rc, out = run_cp()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("cost=$0.30/$0.30", out)
+        self.assertNotIn("over:", out)
+
+        # Exceeding max_cost_usd trips exit 1 with over: cost_usd.
+        run_script("costs.py", "add", "--run", self.run_dir, "--stage", "verify", "--role", "verifier",
+                   "--started", "2026-01-01T00:06:00Z", "--ended", "2026-01-01T00:08:00Z",
+                   "--cost-usd", "0.05")
+        rc, out = run_cp()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("cost=$0.35/$0.30", out)
+        self.assertIn("over: cost_usd", out)
+
+    def test_rebase_preserves_lifetime_totals_and_opens_fresh_budget_window_with_clock(self):
+        import contextlib
+        import io
+        import costs
+
+        self.configure({"budget": {
+            "max_rounds": 2, "max_inner_passes": 2, "max_agent_spawns": 2,
+            "max_wall_minutes": 30, "max_cost_usd": 1.0,
+        }})
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({
+            "key": "TOY-1", "stage": "verify", "round": 2, "lane": "fix",
+            "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
+            "history": [{"ts": "2026-01-01T00:00:00Z", "event": "created"}],
+        }))
+        write(os.path.join(self.run_dir, "run.log"), "2026-01-01T00:00:00Z prepare start round=1\n")
+        for role, s, e, amt in (
+            ("builder", "2026-01-01T00:00:00Z", "2026-01-01T00:20:00Z", "0.60"),
+            ("verifier", "2026-01-01T00:20:00Z", "2026-01-01T00:35:00Z", "0.50"),
+        ):
+            run_script("costs.py", "add", "--run", self.run_dir, "--stage", "verify", "--role", role,
+                       "--started", s, "--ended", e, "--cost-usd", amt)
+        b2 = os.path.join(self.run_dir, "build", "round-2")
+        write(os.path.join(b2, "builder-fix-1.md"), "# Fix\n\n## Decisions needed\n- none\n")
+        write(os.path.join(b2, "summary.md"), "# Summary\noutcome: complete\n")
+        write(os.path.join(self.v, "round-1.md"),
+              "# Verification round 1 - TOY-1\nverdict: FINDINGS\nstarted: 2026-01-01T00:15:00Z  finished: 2026-01-01T00:20:00Z\n\n## Claims\n")
+        write(os.path.join(self.v, "round-2.md"),
+              "# Verification round 2 - TOY-1\nverdict: FINDINGS\nstarted: 2026-01-01T00:30:00Z  finished: 2026-01-01T00:35:00Z\n\n## Claims\n")
+
+        real_now = costs.now
+
+        def call_costs(at, argv):
+            costs.now = lambda: at
+            buf = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf):
+                    rc = costs.main(argv)
+            finally:
+                costs.now = real_now
+            return rc, buf.getvalue()
+
+        # Before rebase: round 2 exceeds wall (35 > 30) and cost_usd ($1.10 > $1.00), and clock.py escalates.
+        rc, cp_before = call_costs("2026-01-01T00:35:00Z", ["checkpoint", "--run", self.run_dir, "--round", "2"])
+        self.assertEqual(rc, 1, cp_before)
+        self.assertIn("over: wall, cost_usd", cp_before)
+
+        _, dec_raw, _ = run_script("clock.py", "decide", "--run", self.run_dir)
+        dec_before = json.loads(dec_raw)
+        self.assertEqual((dec_before["action"], dec_before["valve_tripped"]), ("escalate", True))
+
+        # Run escalates at 00:35, waits 3 hours for human, then rebases at 03:35!
+        with open(os.path.join(self.run_dir, "run.log"), "a", encoding="utf-8") as fh:
+            fh.write("2026-01-01T00:35:00Z escalated valve=budget\n")
+        rc, reb_out = call_costs("2026-01-01T03:35:00Z", ["rebase", "--run", self.run_dir])
+        self.assertEqual(rc, 0, reb_out)
+        reb = json.loads(reb_out)
+        self.assertEqual(reb, {
+            "baseline_spawns": 2,
+            "baseline_wall_minutes": 35,
+            "baseline_cost_usd": 1.1,
+            "baseline_rounds": 2,
+        })
+        st = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        self.assertEqual(
+            (st["costs"]["spawns"], st["costs"]["wall_minutes"], st["costs"]["cost_usd"], st["costs"]["by_stage"]),
+            (2, 35, 1.1, {"verify": 2}),
+        )
+        self.assertIn("costs rebased spawns=2 wall=35min cost=$1.10 round=2",
+                      read(os.path.join(self.run_dir, "run.log")))
+
+        # Resume into round 3: 1 spawn, 10 active minutes, $0.40 -> within fresh window!
+        with open(os.path.join(self.run_dir, "run.log"), "a", encoding="utf-8") as fh:
+            fh.write("2026-01-01T03:35:00Z spec start round=3\n")
+        st["round"] = 3
+        st["stage"] = "verify"
+        st["lane"] = "fix"
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(st))
+        b3 = os.path.join(self.run_dir, "build", "round-3")
+        write(os.path.join(b3, "builder-fix-1.md"), "# Fix\n\n## Decisions needed\n- none\n")
+        write(os.path.join(b3, "summary.md"), "# Summary\noutcome: complete\n")
+        write(os.path.join(self.v, "round-3.md"),
+              "# Verification round 3 - TOY-1\nverdict: FINDINGS\nstarted: 2026-01-01T03:40:00Z  finished: 2026-01-01T03:45:00Z\n\n## Claims\n")
+        run_script("costs.py", "add", "--run", self.run_dir, "--stage", "spec", "--role", "builder",
+                   "--started", "2026-01-01T03:35:00Z", "--ended", "2026-01-01T03:45:00Z", "--cost-usd", "0.40")
+
+        rc, cp_after = call_costs("2026-01-01T03:45:00Z", ["checkpoint", "--run", self.run_dir, "--round", "3"])
+        self.assertEqual(rc, 0, cp_after)
+        self.assertIn("checkpoint round=3 spawns=1/2 wall=10/30min inner=1/2 round_wall=10/60min cost=$0.40/$1.00",
+                      cp_after)
+        _, dec_raw, _ = run_script("clock.py", "decide", "--run", self.run_dir)
+        dec_after = json.loads(dec_raw)
+        self.assertEqual((dec_after["action"], dec_after["valve_tripped"]), ("next_round", False))
+
+        rc, sum_out = call_costs("2026-01-01T03:45:00Z", ["summary", "--run", self.run_dir])
+        self.assertEqual(rc, 0, sum_out)
+        self.assertIn("total: rows 3  minutes 45.0  cost $1.50  (window: spawns 1  wall 10min  cost $0.40)", sum_out)
+
+        # Now exceed max_cost_usd inside the new window ($0.40 + $0.75 = $1.15 > $1.00) -> trips again!
+        run_script("costs.py", "add", "--run", self.run_dir, "--stage", "verify", "--role", "verifier",
+                   "--started", "2026-01-01T03:45:00Z", "--ended", "2026-01-01T03:50:00Z", "--cost-usd", "0.75")
+        rc, cp_over = call_costs("2026-01-01T03:50:00Z", ["checkpoint", "--run", self.run_dir, "--round", "3"])
+        self.assertEqual(rc, 1, cp_over)
+        self.assertIn("over: cost_usd", cp_over)
+        _, dec_raw, _ = run_script("clock.py", "decide", "--run", self.run_dir)
+        dec_over = json.loads(dec_raw)
+        self.assertEqual((dec_over["action"], dec_over["valve_tripped"]), ("escalate", True))
+        self.assertTrue(any("cost_usd 1.15 > 1.00" in b for b in dec_over["blockers"]))
+
+    def test_subsession_isolation_counts_spawns_checkpoint_and_summary(self):
+        import contextlib
+        import io
+        import costs
+
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({
+            "key": "TOY-1", "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
+        }))
+        write(os.path.join(self.run_dir, "run.log"), "2026-01-01T00:00:00Z spec start round=1\n")
+
+        # 1. --subsession records isolation: subsession and increments spawns.
+        c1, out1, err1 = run_script(
+            "costs.py", "add", "--run", self.run_dir, "--stage", "spec", "--role", "builder", "--model", "opus",
+            "--started", "2026-01-01T00:00:00Z", "--ended", "2026-01-01T00:12:00Z",
+            "--subsession", "--cost-usd", "0.25", "--tokens-in", "1000", "--tokens-out", "200",
+        )
+        self.assertEqual(c1, 0, out1 + err1)
+        self.assertEqual(json.loads(out1)["isolation"], "subsession")
+
+        # 2. Explicit --isolation subsession wins even if --same-session is also passed.
+        c2, out2, err2 = run_script(
+            "costs.py", "add", "--run", self.run_dir, "--stage", "verify", "--role", "verifier:fuzzer",
+            "--started", "2026-01-01T00:12:00Z", "--ended", "2026-01-01T00:20:00Z",
+            "--isolation", "subsession", "--same-session", "--cost-usd", "0.15",
+            "--tokens-in", "600", "--tokens-out", "100",
+        )
+        self.assertEqual(c2, 0, out2 + err2)
+        self.assertEqual(json.loads(out2)["isolation"], "subsession")
+
+        # 3. Default subagent row + --same-session inline row + explicit --isolation same-session overriding --subsession.
+        run_script(
+            "costs.py", "add", "--run", self.run_dir, "--stage", "verify", "--role", "verifier:attacker",
+            "--started", "2026-01-01T00:20:00Z", "--ended", "2026-01-01T00:26:00Z", "--cost-usd", "0.10",
+        )
+        run_script(
+            "costs.py", "add", "--run", self.run_dir, "--stage", "verify", "--role", "merge",
+            "--started", "2026-01-01T00:26:00Z", "--ended", "2026-01-01T00:27:00Z", "--same-session",
+        )
+        c5, out5, _ = run_script(
+            "costs.py", "add", "--run", self.run_dir, "--stage", "nurse", "--role", "triage",
+            "--started", "2026-01-01T00:27:00Z", "--ended", "2026-01-01T00:28:00Z",
+            "--isolation", "same-session", "--subsession",
+        )
+        self.assertEqual((c5, json.loads(out5)["isolation"]), (0, "same-session"))
+
+        # Invalid --isolation rejected by argparse.
+        bad_rc, _, _ = run_script(
+            "costs.py", "add", "--run", self.run_dir, "--stage", "spec", "--role", "qa",
+            "--started", "2026-01-01T00:28:00Z", "--isolation", "bogus",
+        )
+        self.assertNotEqual(bad_rc, 0)
+
+        rows = json.loads(read(os.path.join(self.run_dir, "costs.json")))
+        self.assertEqual([r["isolation"] for r in rows],
+                         ["subsession", "subsession", "subagent", "same-session", "same-session"])
+        st = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        self.assertEqual(st["costs"]["spawns"], 3, "2 subsession + 1 subagent = 3 isolated spawns")
+        self.assertEqual(st["costs"]["by_isolation"], {"subsession": 2, "subagent": 1, "same-session": 2})
+
+        # Checkpoint counts both subagent and subsession rows from costs.json even if status.costs.spawns was 0!
+        st_zero = dict(st, costs={"spawns": 0, "by_stage": {}, "wall_minutes": 0})
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(st_zero))
+        real_now = costs.now
+
+        def run_cp(max_spawns):
+            self.configure({"budget": {"max_agent_spawns": max_spawns}})
+            costs.now = lambda: "2026-01-01T00:30:00Z"
+            buf = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf):
+                    rc = costs.main(["checkpoint", "--run", self.run_dir, "--round", "1"])
+            finally:
+                costs.now = real_now
+            return rc, buf.getvalue()
+
+        rc_ok, out_ok = run_cp(3)
+        self.assertEqual(rc_ok, 0, out_ok)
+        self.assertIn("spawns=3/3", out_ok)
+
+        rc_over, out_over = run_cp(2)
+        self.assertEqual(rc_over, 1, out_over)
+        self.assertIn("spawns=3/2", out_over)
+        self.assertIn("over: spawns", out_over)
+
+        # Summary includes by isolation breakdown alongside stage, role, and total.
+        s_rc, summary, s_err = run_script("costs.py", "summary", "--run", self.run_dir)
+        self.assertEqual(s_rc, 0, summary + s_err)
+        self.assertIn("by isolation:\n", summary)
+        self.assertIn("subsession         rows   2  minutes   20.0  cost $0.40  tokens 1600 in / 300 out", summary)
+        self.assertIn("subagent           rows   1  minutes    6.0  cost $0.10  tokens 0 in / 0 out", summary)
+        self.assertIn("same-session       rows   2  minutes    2.0  cost $0.00  tokens 0 in / 0 out", summary)
+        self.assertIn("total: rows 5  minutes 28.0  cost $0.50  tokens 1600 in / 300 out", summary)
+
+
+class ClockTest(Base):
+    def write_status(self, **overrides):
+        base = {
+            "key": "TOY-1",
+            "profile": "discovered",
+            "mode": "code",
+            "epic": None,
+            "stage": "prepare",
+            "round": 1,
+            "lane": None,
+            "repo": {"path": None, "remote": "owner/repo", "base": "main", "base_sha": None},
+            "branch": {"name": "feat-toy-1", "pushed_sha": "abc12345"},
+            "ticket": {"url": "https://example.test/TOY-1", "summary": "Add sum cli", "size": "S"},
+            "children": [],
+            "pr": {"number": None, "url": None, "draft": True, "ready_at": None, "merged_sha": None},
+            "nurse": {"done": False, "passes": 0, "last_head": None, "retries": {}, "blocked": None},
+            "review": {"last_seen": None, "open_items": 0},
+            "sanity": {"verdict": None, "head": None, "body_hash": None, "checked_at": None},
+            "sentinel": {"live_at": None, "window_end": None, "passes": 0},
+            "gates": ["merge"],
+            "pending_gate": None,
+            "overrides": {},
+            "instructions": [],
+            "gaps": [],
+            "lock": {"owner": None, "since": None},
+            "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
+            "history": [{"ts": "2026-01-01T00:00:00Z", "event": "created"}],
+        }
+        base.update(overrides)
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(base, indent=2) + "\n")
+        return base
+
+    def clock(self, subcmd, *args, env=None):
+        run_env = os.environ.copy()
+        if env:
+            run_env.update(env)
+        r = subprocess.run(
+            [sys.executable, "-B", os.path.join(SCRIPTS, "clock.py"), subcmd, "--run", self.run_dir] + list(args),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, env=run_env,
+        )
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return json.loads(r.stdout)
+
+    def write_complete_build(self, n=1, outcome="complete", decisions="- none\n"):
+        b = os.path.join(self.run_dir, "build", "round-%d" % n)
+        if n == 1:
+            write(os.path.join(b, "intent-checks.md"), "### IC-1: adds integers\n")
+        write(os.path.join(b, "intent-gaps.md"), "# Intent gaps\n")
+        write(os.path.join(b, "spec-critique.md"), "# Critique\n")
+        write(os.path.join(b, "builder.md"),
+              "# Builder\n\n## Claims\n| C1 | done | abc | ok |\n\n## Decisions needed\n" + decisions)
+        write(os.path.join(b, "summary.md"), "# Summary\noutcome: %s\n" % outcome)
+
+    def write_verdict(self, n, verdict, finished="2026-01-01T01:00:00Z"):
+        write(
+            os.path.join(self.v, "round-%d.md" % n),
+            "# Verification round %d - TOY-1\nverdict: %s\nstarted: 2026-01-01T00:50:00Z  finished: %s\n\n## Claims\n"
+            % (n, verdict, finished),
+        )
+
+    def test_role_artifact_guard_and_spec_gate_and_fix_lane(self):
+        # Missing role artifacts in round 1 block verify and spec advance.
+        self.write_status(stage="verify", round=1, gates=["spec", "merge"])
+        b1 = os.path.join(self.run_dir, "build", "round-1")
+        write(os.path.join(b1, "builder.md"), "# Builder\n\n## Decisions needed\n- none\n")
+        dec = self.clock("decide")
+        self.assertEqual((dec["action"], dec["next_stage"]), ("run_spec", "spec"))
+        self.assertEqual(dec["blockers"], ["intent-checks.md", "intent-gaps.md", "spec-critique.md", "summary.md"])
+
+        # Round 1 intent-checks in $RUN/intent/checks-round-1.md satisfies pre-builder spec gate.
+        os.remove(os.path.join(b1, "builder.md"))
+        self.write_status(stage="spec", round=1, gates=["spec", "merge"])
+        write(os.path.join(self.run_dir, "intent", "checks-round-1.md"), "### IC-1: ok\n")
+        write(os.path.join(b1, "intent-gaps.md"), "# Gaps\n")
+        write(os.path.join(b1, "spec-critique.md"), "# Critique\n")
+        dec = self.clock("decide")
+        self.assertEqual((dec["action"], dec["gate"], dec["next_stage"]), ("open_gate", "spec", "gated"))
+
+        # Once gate spec is approved in history, spec proceeds to run_spec, then advances to verify when complete.
+        self.write_status(
+            stage="spec", round=1, gates=["spec", "merge"],
+            history=[{"ts": "2026-01-01T00:05:00Z", "event": "gate spec go"}],
+        )
+        self.assertEqual(self.clock("decide")["action"], "run_spec")
+        write(os.path.join(b1, "builder.md"), "# Builder\n\n## Decisions needed\n\n")
+        write(os.path.join(b1, "summary.md"), "# Summary\noutcome: complete\n")
+        dec = self.clock("decide")
+        self.assertEqual((dec["action"], dec["next_stage"], dec["lane"]), ("advance", "verify", None))
+
+        # Rerouted and blocked outcomes on summary.md.
+        write(os.path.join(b1, "summary.md"), "# Summary\noutcome: rerouted\n")
+        dec = self.clock("decide")
+        self.assertEqual((dec["action"], dec["next_stage"], dec["lane"]), ("reroute_prepare", "prepare", "spec"))
+        write(os.path.join(b1, "summary.md"), "# Summary\noutcome: blocked\n")
+        dec = self.clock("decide")
+        self.assertEqual((dec["action"], dec["next_stage"], dec["valve_tripped"]), ("escalate", "escalated", True))
+
+        # Fix lane in round 2 only requires summary.md and builder-fix-1.md (or builder.md).
+        self.write_status(stage="verify", round=2, lane="fix")
+        b2 = os.path.join(self.run_dir, "build", "round-2")
+        write(os.path.join(b2, "builder-fix-1.md"), "# Fix 1\n\n## Decisions needed\n- none\n")
+        write(os.path.join(b2, "summary.md"), "# Summary\noutcome: complete\n")
+        dec = self.clock("decide")
+        self.assertEqual((dec["action"], dec["next_stage"]), ("run_verify", "verify"))
+
+    def test_all_valve_triggers_and_baseline_rebasing(self):
+        self.configure({"budget": {
+            "max_rounds": 3, "max_inner_passes": 2, "max_agent_spawns": 10,
+            "max_wall_minutes": 60, "max_cost_usd": 5.0,
+        }})
+
+        # 1. Builder Decisions needed trips valve immediately.
+        self.write_status(stage="spec", round=1)
+        self.write_complete_build(1, decisions="- C2: exit code 1 vs 2 on empty string\n")
+        dec = self.clock("decide")
+        self.assertEqual((dec["action"], dec["next_stage"], dec["valve_tripped"]), ("escalate", "escalated", True))
+        self.assertIn("decisions needed", dec["reason"])
+
+        # Reset builder decisions to none.
+        self.write_complete_build(1, decisions="- none\n")
+
+        # 2. max_rounds on non-CLEAN verdict, while CLEAN on round max_rounds still advances!
+        self.write_status(stage="verify", round=3)
+        self.write_verdict(3, "CLEAN")
+        self.assertEqual(self.clock("decide")["next_stage"], "pr")
+        self.write_verdict(3, "FINDINGS")
+        dec = self.clock("decide")
+        self.assertEqual((dec["action"], dec["valve_tripped"]), ("escalate", True))
+        self.assertTrue(any("max_rounds" in b for b in dec["blockers"]))
+
+        # 3. Consecutive open fingerprint in ledger.json ([1, 2]).
+        self.write_status(stage="verify", round=2)
+        self.write_verdict(1, "FINDINGS")
+        self.write_verdict(2, "FINDINGS")
+        write(os.path.join(self.v, "ledger.json"), json.dumps({
+            "c2-word-accepted": {"claim": "C2", "rounds": [1, 2], "status": "open", "ticket": None},
+        }))
+        dec = self.clock("decide")
+        self.assertEqual((dec["action"], dec["valve_tripped"]), ("escalate", True))
+        self.assertTrue(any("c2-word-accepted" in b for b in dec["blockers"]))
+        os.remove(os.path.join(self.v, "ledger.json"))
+
+        # 4. Two consecutive BLOCKED rounds.
+        self.write_verdict(1, "BLOCKED")
+        self.write_verdict(2, "BLOCKED")
+        dec = self.clock("decide")
+        self.assertEqual((dec["action"], dec["valve_tripped"]), ("escalate", True))
+        self.assertTrue(any("BLOCKED" in b for b in dec["blockers"]))
+
+        # 5. Two consecutive INVALID rounds (single INVALID routes to verify, second escalates).
+        self.write_verdict(1, "FINDINGS")
+        self.write_verdict(2, "INVALID")
+        dec = self.clock("decide")
+        self.assertEqual((dec["action"], dec["next_stage"], dec["lane"]), ("next_round", "verify", "verify"))
+        self.write_verdict(1, "INVALID")
+        dec = self.clock("decide")
+        self.assertEqual((dec["action"], dec["valve_tripped"]), ("escalate", True))
+        self.assertTrue(any("INVALID" in b for b in dec["blockers"]))
+
+        # 6. Spawns, wall_minutes, inner_passes, and max_cost_usd budgets + baseline rebasing!
+        self.write_verdict(1, "FINDINGS")
+        self.write_verdict(2, "FINDINGS")
+        self.write_verdict(3, "FINDINGS")
+        self.write_verdict(4, "FINDINGS")
+        b4 = os.path.join(self.run_dir, "build", "round-4")
+        for k in (1, 2, 3):
+            write(os.path.join(b4, "builder-fix-%d.md" % k), "# Fix\n")
+        write(os.path.join(b4, "summary.md"), "# Summary\noutcome: complete\n")
+        self.write_status(
+            stage="verify", round=4, lane="fix",
+            costs={"spawns": 15, "wall_minutes": 90, "cost_usd": 7.5},
+        )
+        dec = self.clock("decide")
+        self.assertEqual((dec["action"], dec["valve_tripped"]), ("escalate", True))
+        joined = " | ".join(dec["blockers"])
+        self.assertIn("max_rounds", joined)
+        self.assertIn("spawns 15 > 10", joined)
+        self.assertIn("wall_minutes 90 > 60", joined)
+        self.assertIn("inner_passes 3 > 2", joined)
+        self.assertIn("cost_usd 7.50 > 5.00", joined)
+
+        # With baseline_* fields set after an escalation resume (and inner passes within cap), decide stays untripped!
+        os.remove(os.path.join(b4, "builder-fix-3.md"))
+        self.write_status(
+            stage="verify", round=4, lane="fix",
+            costs={
+                "spawns": 15, "baseline_spawns": 10,
+                "wall_minutes": 90, "baseline_wall_minutes": 50,
+                "cost_usd": 7.5, "baseline_cost_usd": 4.0,
+                "baseline_rounds": 3,
+            },
+        )
+        dec = self.clock("decide")
+        self.assertEqual((dec["action"], dec["next_stage"], dec["lane"], dec["valve_tripped"]),
+                         ("next_round", "spec", "fix", False))
+
+    def test_verify_routing_across_lanes(self):
+        # Pending report -> run_verify
+        self.write_status(stage="verify", round=1)
+        self.write_verdict(1, "CLEAN", finished="pending")
+        self.assertEqual(self.clock("decide")["action"], "run_verify")
+
+        # CLEAN -> pr
+        self.write_verdict(1, "CLEAN")
+        dec = self.clock("decide")
+        self.assertEqual((dec["action"], dec["next_stage"], dec["lane"]), ("advance", "pr", None))
+
+        # FINDINGS + fix -> spec
+        self.write_status(stage="verify", round=1, lane="fix")
+        self.write_verdict(1, "FINDINGS")
+        dec = self.clock("decide")
+        self.assertEqual((dec["action"], dec["next_stage"], dec["lane"]), ("next_round", "spec", "fix"))
+
+        # INVALID + verify -> verify
+        self.write_status(stage="verify", round=1, lane="verify")
+        self.write_verdict(1, "INVALID")
+        dec = self.clock("decide")
+        self.assertEqual((dec["action"], dec["next_stage"], dec["lane"]), ("next_round", "verify", "verify"))
+
+        # FINDINGS + spec -> prepare
+        self.write_status(stage="verify", round=1, lane="spec")
+        self.write_verdict(1, "FINDINGS")
+        dec = self.clock("decide")
+        self.assertEqual((dec["action"], dec["next_stage"], dec["lane"]), ("next_round", "prepare", "spec"))
+
+    def test_nurse_draft_promotion_and_post_ready_green_and_approvals(self):
+        # Draft PR that is green + sanity MATCH + 0 open review items -> promote_draft
+        self.write_status(
+            stage="nurse",
+            pr={"number": 42, "url": "https://example.test/pull/42", "draft": True, "ready_at": None, "merged_sha": None},
+            nurse={"done": True, "passes": 1, "last_head": "abc12345", "retries": {}, "blocked": None},
+            sanity={"verdict": "MATCH", "head": "abc12345", "body_hash": "h", "checked_at": "2026-01-01T01:00:00Z"},
+            review={"last_seen": None, "open_items": 0},
+        )
+        dec = self.clock("decide")
+        self.assertEqual((dec["action"], dec["next_stage"]), ("promote_draft", "nurse"))
+
+        # Ready PR with a green build-nurse pass BEFORE pr.ready_at is rejected!
+        write(
+            os.path.join(self.run_dir, "nurse", "log.md"),
+            "2026-01-01T01:00:00Z pass=1 head=abc1234 green\n",
+        )
+        self.write_status(
+            stage="nurse",
+            pr={"number": 42, "url": "https://example.test/pull/42", "draft": False,
+                "ready_at": "2026-01-01T01:05:00Z", "merged_sha": None},
+            nurse={"done": True, "passes": 1, "last_head": "abc12345", "retries": {}, "blocked": None},
+            sanity={"verdict": "MATCH", "head": "abc12345", "body_hash": "h", "checked_at": "2026-01-01T01:00:00Z"},
+            review={"last_seen": None, "open_items": 0},
+            gates=["merge"],
+        )
+        dec = self.clock("decide", "--approvals", "1", "--required-approvals", "1")
+        self.assertEqual(dec["action"], "wait_nurse")
+        self.assertIn("no green build-nurse pass for current head after pr.ready_at", dec["blockers"])
+
+        # Add a green pass strictly AFTER pr.ready_at, first with missing approvals, then with approvals met.
+        write(
+            os.path.join(self.run_dir, "nurse", "log.md"),
+            "2026-01-01T01:00:00Z pass=1 head=abc1234 green\n"
+            "2026-01-01T01:10:00Z pass=2 head=abc1234 GREEN\n",
+        )
+        dec = self.clock("decide", "--approvals", "0", "--required-approvals", "1")
+        self.assertEqual((dec["action"], dec["blockers"]), ("wait_nurse", ["approvals 0/1"]))
+
+        dec = self.clock("decide", "--approvals", "1", "--required-approvals", "1")
+        self.assertEqual((dec["action"], dec["gate"], dec["next_stage"]), ("open_gate", "merge", "gated"))
+
+        # With merge gate already approved (or gates=[]), returns action: merge.
+        self.write_status(
+            stage="nurse",
+            pr={"number": 42, "url": "https://example.test/pull/42", "draft": False,
+                "ready_at": "2026-01-01T01:05:00Z", "merged_sha": None},
+            nurse={"done": True, "passes": 2, "last_head": "abc12345", "retries": {}, "blocked": None},
+            sanity={"verdict": "MATCH", "head": "abc12345", "body_hash": "h", "checked_at": "2026-01-01T01:00:00Z"},
+            review={"last_seen": None, "open_items": 0, "approvals": 2, "required_approvals": 1},
+            gates=["merge"],
+            history=[{"ts": "2026-01-01T01:12:00Z", "event": "gate merge go"}],
+        )
+        dec = self.clock("decide")
+        self.assertEqual((dec["action"], dec["next_stage"]), ("merge", "merge"))
+
+    def test_real_git_rebase_and_stacked_predecessor_merge(self):
+        origin = os.path.join(self.tmp, "origin.git")
+        os.makedirs(origin)
+        git(origin, "init", "--bare", "-q")
+
+        fake_home = os.path.join(self.tmp, "fakehome")
+        repo = os.path.join(fake_home, "work", "repo")
+        os.makedirs(repo)
+        git(repo, "init", "-q")
+        git(repo, "checkout", "-q", "-b", "main")
+        git(repo, "remote", "add", "origin", origin)
+        write(os.path.join(repo, "a.txt"), "base\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "base")
+        git(repo, "push", "-q", "-u", "origin", "main")
+
+        # Create slice 1 branch and slice 2 stacked on slice 1.
+        git(repo, "checkout", "-q", "-b", "feat-s1")
+        write(os.path.join(repo, "s1.txt"), "slice 1\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "s1")
+        git(repo, "push", "-q", "-u", "origin", "feat-s1")
+
+        git(repo, "checkout", "-q", "-b", "feat-s2")
+        write(os.path.join(repo, "s2.txt"), "slice 2\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "s2")
+
+        # Literal $HOME path expansion on status.repo.path; up-to-date stack needs no rebase.
+        write(os.path.join(self.run_dir, "slices.json"), json.dumps({"slices": [
+            {"id": "S1", "branch": "feat-s1", "base_branch": "main", "state": "open"},
+            {"id": "S2", "branch": "feat-s2", "base_branch": "feat-s1", "state": "open"},
+        ]}))
+        self.write_status(
+            stage="verify",
+            repo={"path": "$HOME/work/repo", "remote": "owner/repo", "base": "feat-s1", "base_sha": None},
+            branch={"name": "feat-s2", "pushed_sha": None},
+        )
+        dec = self.clock("decide", env={"HOME": fake_home})
+        self.assertEqual(dec["action"], "run_verify")
+
+        # Predecessor feat-s1 advances on origin -> child feat-s2 must rebase onto origin/feat-s1.
+        git(repo, "checkout", "-q", "feat-s1")
+        write(os.path.join(repo, "s1.txt"), "slice 1 updated\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "s1 fix")
+        git(repo, "push", "-q", "origin", "feat-s1")
+        git(repo, "checkout", "-q", "feat-s2")
+
+        dec = self.clock("decide", env={"HOME": fake_home})
+        self.assertEqual((dec["action"], dec["rebase_target"]), ("rebase", "origin/feat-s1"))
+
+        # Rebase feat-s2 onto origin/feat-s1 -> clean again.
+        git(repo, "rebase", "-q", "origin/feat-s1")
+        self.assertEqual(self.clock("decide", env={"HOME": fake_home})["action"], "run_verify")
+
+        # Now S1 squash-merges into main on origin, and train.json / slices.json marks S1 merged!
+        git(repo, "checkout", "-q", "main")
+        write(os.path.join(repo, "s1.txt"), "slice 1 squashed\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "squash merge s1")
+        git(repo, "push", "-q", "origin", "main")
+        git(repo, "checkout", "-q", "feat-s2")
+
+        os.remove(os.path.join(self.run_dir, "slices.json"))
+        epic_dir = os.path.join(self.tmp, "home", "EPIC-1")
+        write(os.path.join(epic_dir, "train.json"), json.dumps({
+            "parent": "EPIC-1",
+            "children": [
+                {"key": "TOY-0", "base_branch": "main", "state": "merged"},
+                {"key": "TOY-1", "base_branch": "feat-s1", "state": "running"},
+            ],
+        }))
+        self.write_status(
+            stage="nurse", epic="EPIC-1",
+            repo={"path": "$HOME/work/repo", "remote": "owner/repo", "base": "feat-s1", "base_sha": None},
+            branch={"name": "feat-s2", "pushed_sha": None},
+            pr={"number": 10, "url": "https://example.test/pull/10", "draft": True, "ready_at": None, "merged_sha": None},
+        )
+        dec = self.clock("decide", env={"HOME": fake_home})
+        self.assertEqual((dec["action"], dec["rebase_target"], dec["next_stage"]),
+                         ("rebase", "origin/main", "nurse"))
+
+    def test_soak_settlement_transition_dedup_resync_and_burst(self):
+        # Soak waiting then elapsed, plus anomaly detection.
+        self.write_status(
+            stage="sentinel",
+            pr={"number": 7, "url": "https://example.test/pull/7", "draft": False,
+                "ready_at": "2026-01-01T00:00:00Z", "merged_sha": "deadbeef"},
+            sentinel={"live_at": "2026-01-01T02:00:00Z", "window_end": None, "passes": 1},
+        )
+        write(os.path.join(self.v, "soak.json"), json.dumps({
+            "wait_minutes": 30, "started_at": "2026-01-01T02:00:00Z", "settled": False, "settled_at": None,
+        }))
+        dec = self.clock("decide", "--now", "2026-01-01T02:12:00Z")
+        self.assertEqual((dec["action"], dec["soak"]),
+                         ("wait_soak", {"settled": False, "remaining_minutes": 18}))
+
+        dec = self.clock("decide", "--now", "2026-01-01T02:30:00Z")
+        self.assertEqual((dec["action"], dec["next_stage"], dec["soak"]["settled"]), ("advance", "learn", True))
+
+        # Dry-run burst from sentinel -> learn -> run_learn leaves status.json and soak.json untouched.
+        burst_dry = self.clock("burst", "--now", "2026-01-01T02:35:00Z")
+        self.assertEqual([s["kind"] for s in burst_dry["steps"]], ["transition", "execute"])
+        self.assertEqual([s["action"] for s in burst_dry["steps"]], ["advance", "run_learn"])
+        self.assertEqual((burst_dry["final_stage"], burst_dry["stopped_on"], burst_dry["applied"]),
+                         ("learn", "run_learn", False))
+        self.assertEqual(json.loads(read(os.path.join(self.run_dir, "status.json")))["stage"], "sentinel")
+        self.assertFalse(json.loads(read(os.path.join(self.v, "soak.json")))["settled"])
+
+        # Anomaly overrides soak settlement.
+        write(os.path.join(self.run_dir, "sentinel", "anomaly-1.md"), "# Anomaly 1\n")
+        self.assertEqual(self.clock("decide", "--now", "2026-01-01T02:35:00Z")["action"], "incident")
+        os.remove(os.path.join(self.run_dir, "sentinel", "anomaly-1.md"))
+
+        # Burst --apply advances sentinel -> learn and stamps soak.json settled: true!
+        burst_applied = self.clock("burst", "--apply", "--now", "2026-01-01T02:35:00Z")
+        self.assertEqual((burst_applied["final_stage"], burst_applied["stopped_on"], burst_applied["applied"]),
+                         ("learn", "run_learn", True))
+        soak_after = json.loads(read(os.path.join(self.v, "soak.json")))
+        self.assertEqual((soak_after["settled"], soak_after["settled_at"]), (True, "2026-01-01T02:35:00Z"))
+
+        # Transition: real UTC timestamp and consecutive history deduplication.
+        t1 = self.clock("transition", "--to", "done", "--event", "learn done")
+        self.assertRegex(t1["ts"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        hist_len = len(json.loads(read(os.path.join(self.run_dir, "status.json")))["history"])
+        self.clock("transition", "--to", "done", "--event", "learn done")
+        self.assertEqual(len(json.loads(read(os.path.join(self.run_dir, "status.json")))["history"]), hist_len,
+                         "duplicate consecutive history event is skipped")
+        self.assertIn("done learn done", read(os.path.join(self.run_dir, "run.log")))
+
+        # Burst chaining verify CLEAN -> pr -> create_pr.
+        self.write_status(stage="verify", round=1, gates=["merge"])
+        self.write_verdict(1, "CLEAN")
+        b_pr = self.clock("burst", "--apply", "--now", "2026-01-01T03:00:00Z")
+        self.assertEqual([s["action"] for s in b_pr["steps"]], ["advance", "create_pr"])
+        self.assertEqual((b_pr["final_stage"], b_pr["stopped_on"]), ("pr", "create_pr"))
+
+        # Resync adopts an externally opened PR from gated(pr) / escalated without losing history!
+        self.write_status(
+            stage="gated", pending_gate="pr",
+            branch={"name": "feat-toy-1", "pushed_sha": None},
+            history=[
+                {"ts": "2026-01-01T00:00:00Z", "event": "created"},
+                {"ts": "2026-01-01T03:01:00Z", "event": "gated pending_gate=pr from pr"},
+            ],
+        )
+        pr_json = os.path.join(self.tmp, "pr.json")
+        write(pr_json, json.dumps({
+            "number": 99,
+            "url": "https://example.test/pull/99",
+            "headRefOid": "cafebabe1234",
+            "baseRefName": "main",
+            "isDraft": False,
+            "state": "OPEN",
+        }))
+        rs = self.clock("resync", "--pr-json", pr_json, "--now", "2026-01-01T03:05:00Z")
+        self.assertEqual((rs["stage"], rs["pending_gate"], rs["pushed_sha"]), ("nurse", None, "cafebabe1234"))
+        st = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        self.assertEqual(st["pr"]["ready_at"], "2026-01-01T03:05:00Z")
+        self.assertEqual(st["nurse"]["last_head"], "cafebabe1234")
+        self.assertEqual(len(st["history"]), 3, "prior history preserved plus resync event")
+        self.assertTrue(os.path.exists(os.path.join(self.run_dir, "pr.md")))
+
+    def test_parked_stages_modes_train_and_invalid_burst(self):
+        # Stopped waits until a reopen/go instruction arrives.
+        self.write_status(stage="stopped", history=[{"ts": "2026-01-01T00:00:00Z", "event": "stopped by user"}])
+        self.assertEqual(self.clock("decide")["action"], "none")
+        self.write_status(
+            stage="stopped",
+            instructions=["go"],
+            history=[{"ts": "2026-01-01T00:00:00Z", "event": "stopped by user"}],
+        )
+        self.assertEqual((self.clock("decide")["action"], self.clock("decide")["next_stage"]), ("resume", "prepare"))
+
+        # Escalated waits until a new unapplied instruction arrives.
+        self.write_status(
+            stage="escalated",
+            instructions=["old answer"],
+            history=[{"ts": "2026-01-01T00:00:00Z", "event": "applied: old answer"}],
+        )
+        self.assertEqual(self.clock("decide")["action"], "wait_human")
+        self.write_status(
+            stage="escalated",
+            instructions=["old answer", "use option B"],
+            history=[{"ts": "2026-01-01T00:00:00Z", "event": "applied: old answer"}],
+        )
+        dec = self.clock("decide")
+        self.assertEqual((dec["action"], dec["next_stage"], dec["lane"]),
+                         ("resume_from_escalation", "prepare", "spec"))
+
+        # Non-code mode (research) before and after research.md exists.
+        self.write_status(mode="research", stage="prepare")
+        self.assertEqual((self.clock("decide")["action"], self.clock("decide")["next_stage"]),
+                         ("run_mode", "prepare"))
+        write(os.path.join(self.run_dir, "research.md"), "# Research\n")
+        self.assertEqual((self.clock("decide")["action"], self.clock("decide")["next_stage"]),
+                         ("run_mode", "done"))
+
+        # Train dispatch, escalation, and completion in prepare.
+        self.write_status(mode="code", stage="prepare")
+        tpath = os.path.join(self.run_dir, "train.json")
+        write(tpath, json.dumps({"parent": "TOY-1", "children": [{"key": "TOY-2", "state": "pending"}]}))
+        self.assertEqual(self.clock("decide")["action"], "dispatch_train")
+        write(tpath, json.dumps({"parent": "TOY-1", "children": [{"key": "TOY-2", "state": "escalated"}]}))
+        self.assertEqual(self.clock("decide")["action"], "escalate")
+        write(tpath, json.dumps({"parent": "TOY-1", "children": [{"key": "TOY-2", "state": "done"}]}))
+        self.assertEqual((self.clock("decide")["action"], self.clock("decide")["next_stage"]), ("advance", "done"))
+        os.remove(tpath)
+
+        # Burst on INVALID round copies spec.md to history/spec-round-2.md and stops at run_verify.
+        self.write_status(stage="verify", round=1)
+        self.write_verdict(1, "INVALID")
+        b = self.clock("burst", "--apply", "--now", "2026-01-01T04:00:00Z")
+        self.assertEqual([s["action"] for s in b["steps"]], ["next_round", "run_verify"])
+        self.assertEqual((b["final_stage"], b["round"], b["stopped_on"]), ("verify", 2, "run_verify"))
+        self.assertTrue(os.path.exists(os.path.join(self.run_dir, "history", "spec-round-2.md")))
+
+    def test_event_driven_burst_progression_next_commands_and_config_burst_toggle(self):
+        # 1. intake -> prepare -> run_prepare when context.md is not yet built.
+        self.configure({})
+        self.write_status(stage="intake", round=1, gates=["merge"])
+        b0 = self.clock("burst", "--apply", "--now", "2026-01-01T00:01:00Z")
+        self.assertEqual([s["action"] for s in b0["steps"]], ["advance", "run_prepare"])
+        self.assertEqual(
+            (b0["final_stage"], b0["stopped_on"], b0["handler"], b0["next_command"], b0["waiting"], b0["burst_enabled"]),
+            ("prepare", "run_prepare", "prepare", "prepare TOY-1", False, True),
+        )
+        self.assertEqual(b0["steps"][-1]["next_command"], "prepare TOY-1")
+
+        # 2. Multi-step burst across intake -> prepare -> spec -> verify -> pr -> create_pr!
+        write(os.path.join(self.run_dir, "context.md"), "# Context\n")
+        self.write_complete_build(1)
+        self.write_verdict(1, "CLEAN")
+        self.write_status(stage="intake", round=1, gates=["merge"])
+        b_chain = self.clock("burst", "--apply", "--now", "2026-01-01T01:05:00Z")
+        self.assertEqual(
+            [(s["kind"], s["stage"], s["action"], s["next_stage"]) for s in b_chain["steps"]],
+            [
+                ("transition", "intake", "advance", "prepare"),
+                ("transition", "prepare", "advance", "spec"),
+                ("transition", "spec", "advance", "verify"),
+                ("transition", "verify", "advance", "pr"),
+                ("execute", "pr", "create_pr", "nurse"),
+            ],
+        )
+        self.assertEqual(
+            (b_chain["final_stage"], b_chain["stopped_on"], b_chain["handler"], b_chain["next_command"], b_chain["waiting"]),
+            ("pr", "create_pr", "pr", "pr TOY-1", False),
+        )
+
+        # 3. verify FINDINGS on fix lane -> round 2 spec -> run_spec (spec-task TOY-1).
+        self.write_status(stage="verify", round=1, lane="fix", gates=["merge"])
+        self.write_verdict(1, "FINDINGS")
+        b_fix = self.clock("burst", "--apply", "--now", "2026-01-01T01:10:00Z")
+        self.assertEqual([s["action"] for s in b_fix["steps"]], ["next_round", "run_spec"])
+        self.assertEqual(
+            (b_fix["final_stage"], b_fix["round"], b_fix["handler"], b_fix["next_command"]),
+            ("spec", 2, "spec-task", "spec-task TOY-1"),
+        )
+
+        # 4. nurse waiting vs draft promotion ready.
+        self.write_status(
+            stage="nurse",
+            pr={"number": 42, "url": "https://example.test/pull/42", "draft": True, "ready_at": None, "merged_sha": None},
+            nurse={"done": False, "passes": 0, "last_head": "abc12345", "retries": {}, "blocked": None},
+        )
+        b_wait = self.clock("burst", "--apply", "--now", "2026-01-01T01:15:00Z")
+        self.assertEqual(
+            (b_wait["stopped_on"], b_wait["waiting"], b_wait["handler"], b_wait["next_command"]),
+            ("wait_nurse", True, None, None),
+        )
+
+        self.write_status(
+            stage="nurse",
+            pr={"number": 42, "url": "https://example.test/pull/42", "draft": True, "ready_at": None, "merged_sha": None},
+            nurse={"done": True, "passes": 1, "last_head": "abc12345", "retries": {}, "blocked": None},
+            sanity={"verdict": "MATCH", "head": "abc12345", "body_hash": "h", "checked_at": "2026-01-01T01:16:00Z"},
+            review={"last_seen": None, "open_items": 0},
+        )
+        b_prom = self.clock("burst", "--apply", "--now", "2026-01-01T01:17:00Z")
+        self.assertEqual(
+            (b_prom["stopped_on"], b_prom["handler"], b_prom["next_command"], b_prom["waiting"]),
+            ("promote_draft", "promote_draft", "promote_draft TOY-1", False),
+        )
+
+        # 5. Merged PR + elapsed soak bursts nurse -> sentinel -> learn -> run_learn, then learn -> done -> none.
+        write(os.path.join(self.v, "soak.json"), json.dumps({
+            "wait_minutes": 15, "started_at": "2026-01-01T02:00:00Z", "settled": False, "settled_at": None,
+        }))
+        self.write_status(
+            stage="nurse",
+            pr={"number": 42, "url": "https://example.test/pull/42", "draft": False,
+                "ready_at": "2026-01-01T01:20:00Z", "merged_sha": "deadbeef"},
+            sentinel={"live_at": "2026-01-01T02:00:00Z", "window_end": None, "passes": 1},
+        )
+        b_soak = self.clock("burst", "--apply", "--now", "2026-01-01T02:20:00Z")
+        self.assertEqual([s["action"] for s in b_soak["steps"]], ["advance", "advance", "run_learn"])
+        self.assertEqual(
+            (b_soak["final_stage"], b_soak["stopped_on"], b_soak["handler"], b_soak["next_command"], b_soak["waiting"]),
+            ("learn", "run_learn", "learner", "learner TOY-1", False),
+        )
+        self.assertTrue(json.loads(read(os.path.join(self.v, "soak.json")))["settled"])
+
+        self.clock("transition", "--to", "done", "--event", "learn done", "--now", "2026-01-01T02:22:00Z")
+        b_done = self.clock("burst", "--apply", "--now", "2026-01-01T02:23:00Z")
+        self.assertEqual((b_done["final_stage"], b_done["stopped_on"], b_done["waiting"]), ("done", "none", True))
+
+        # 6. config.burst = false stops after a single decide step unless --force-burst is given.
+        self.configure({"burst": False})
+        self.write_verdict(1, "CLEAN")
+        self.write_status(stage="intake", round=1, gates=["merge"])
+        b_off = self.clock("burst", "--apply", "--now", "2026-01-01T03:00:00Z")
+        self.assertFalse(b_off["burst_enabled"])
+        self.assertEqual(len(b_off["steps"]), 1)
+        self.assertEqual(
+            (b_off["steps"][0]["action"], b_off["final_stage"], b_off["stopped_on"]),
+            ("advance", "prepare", "burst_disabled"),
+        )
+
+        b_forced = self.clock("burst", "--apply", "--force-burst", "--now", "2026-01-01T03:01:00Z")
+        self.assertFalse(b_forced["burst_enabled"], "still reports config.burst=false truthfully")
+        self.assertEqual(
+            (b_forced["final_stage"], b_forced["stopped_on"], b_forced["handler"], b_forced["next_command"]),
+            ("pr", "create_pr", "pr", "pr TOY-1"),
+        )
+
+
+class ThinnessTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="factory-thinness-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def score(self, *args):
+        code, out, err = run_script("thinness.py", *args)
+        self.assertEqual(code, 0, out + err)
+        return json.loads(out)
+
+    def test_thin_brief_fails_and_strips_derived_lines_and_assumptions(self):
+        brief = os.path.join(self.tmp, "intake.md")
+        write(
+            brief,
+            "# Brief\n"
+            "make uploads faster\n\n"
+            "## Acceptance criteria\n"
+            "- AC-1: A 50 MB file uploads in under 5 s on web/uploader.ts (inferred)\n"
+            "- AC-2: Uploads over 2 GB return HTTP 413 (drafted)\n"
+            "- AC-3: Zero-byte uploads exit 2 (assumed)\n\n"
+            "## Assumptions\n"
+            "A user can upload 50 MB in under 5 s through web/uploader.ts with 0 errors and "
+            "this paragraph has more than forty words so that machine assumptions would pass "
+            "every single check if the scorer failed to strip them before evaluating the human text.\n",
+        )
+        res = self.score("--original", brief)
+        self.assertFalse(res["ready"])
+        self.assertEqual(res["ac_count"], 0)
+        self.assertEqual(res["word_count"], 3)
+        self.assertEqual(res["blocking_failed"], ["T1", "T2"])
+        self.assertEqual(res["advisory_failed"], ["T3", "T4", "T6"])
+
+        # Unverifiable fluff criteria are rejected by T2 too.
+        fluff = os.path.join(self.tmp, "fluff.md")
+        write(
+            fluff,
+            "# Refactor upload code\n\n"
+            "## Acceptance criteria\n"
+            "- code is clean\n"
+            "- is refactored\n"
+            "- handles errors well\n"
+            "- is tested\n",
+        )
+        r_fluff = self.score("--original", fluff)
+        self.assertFalse(r_fluff["ready"])
+        self.assertEqual(r_fluff["ac_count"], 0)
+        self.assertIn("T2", r_fluff["blocking_failed"])
+        self.assertIn("T4", r_fluff["advisory_failed"])
+
+    def test_concrete_bug_report_passes_blocking_checks(self):
+        bug = os.path.join(self.tmp, "bug.md")
+        write(
+            bug,
+            "# Reject non-integer input in src/calc.py\n\n"
+            "Running `python3 src/calc.py abc` crashes with an unhandled ValueError traceback "
+            "instead of printing a usage error for CLI callers.\n\n"
+            "Steps to reproduce: run `python3 src/calc.py abc` from a clean checkout.\n"
+            "Observed: exits 1 with a Python traceback.\n"
+            "Expected: prints an error line to stderr and exits 2.\n",
+        )
+        res = self.score("--original", bug)
+        self.assertTrue(res["ready"])
+        self.assertEqual(res["blocking_failed"], [])
+        self.assertEqual(res["advisory_failed"], [])
+        self.assertGreaterEqual(res["ac_count"], 1)
+
+    def test_decision_markers_and_transcript_rescoring(self):
+        brief = os.path.join(self.tmp, "choice.md")
+        write(
+            brief,
+            "# Limit upload payload size\n"
+            "Should we reject oversized payloads at the gateway or in the worker? Max limit is TBD.\n",
+        )
+        r0 = self.score("--original", brief)
+        self.assertFalse(r0["ready"])
+        self.assertIn("T5", r0["blocking_failed"])
+
+        # Transcript Q<n>: lines have question marks and "or", which must NOT fail T5!
+        # With only 2 ACs + an "Enough" stop line, ready is still False (needs >= 3 ACs with --transcript).
+        tx = os.path.join(self.tmp, "transcript.md")
+        write(
+            tx,
+            "Q1: Should we enforce the limit at the gateway or in the worker, and what limit?\n"
+            "A1: Reject at upload-gateway; uploads over 100 MB are refused with HTTP 413. (guess accepted)\n\n"
+            "Q2: What should happen on a 0-byte file?\n"
+            "A2: A 0-byte upload returns HTTP 400 and writes nothing to storage.\n\n"
+            "Q3: Anything else?\n"
+            "A3: Enough, write it up with your best guesses\n",
+        )
+        r1 = self.score("--original", brief, "--transcript", tx)
+        self.assertTrue(r1["checks"]["T5"]["passed"], r1["checks"]["T5"]["evidence"])
+        self.assertEqual(r1["ac_count"], 2)
+        self.assertFalse(r1["ready"], "with --transcript, ready requires at least 3 valid ACs")
+
+        # Add a third observable AC answer and write --out atomically.
+        write(
+            tx,
+            read(tx) + "\nQ4: How fast must valid uploads complete?\n"
+            "A4: A 50 MB upload returns HTTP 201 in under 3 s.\n",
+        )
+        out_path = os.path.join(self.tmp, "scored.json")
+        r2 = self.score("--original", brief, "--transcript", tx, "--out", out_path)
+        self.assertTrue(r2["ready"])
+        self.assertEqual(r2["blocking_failed"], [])
+        self.assertGreaterEqual(r2["ac_count"], 3)
+        self.assertEqual(json.loads(read(out_path))["ready"], True)
+
+    def test_repo_names_t6_container_t7_and_oversized_t8(self):
+        # --repo-names satisfies T6 when the brief names that repo/component.
+        b = os.path.join(self.tmp, "surface.md")
+        write(b, "# Cap batch size in billing-ledger\nBatch imports above 500 rows return HTTP 400.\n")
+        self.assertFalse(self.score("--original", b)["checks"]["T6"]["passed"])
+        self.assertTrue(self.score("--original", b, "--repo-names", "org/billing-ledger,auth")["checks"]["T6"]["passed"])
+
+        # --level 1 thin container with 0 children fails T7; passes once children exist.
+        c = os.path.join(self.tmp, "epic.md")
+        write(c, "# Billing overhaul\nShip new billing.\n")
+        r_thin_epic = self.score("--original", c, "--level", "1", "--children-count", "0")
+        self.assertIn("T7", r_thin_epic["blocking_failed"])
+        r_has_kids = self.score("--original", c, "--level", "1", "--children-count", "3")
+        self.assertNotIn("T7", r_has_kids["blocking_failed"])
+
+        # T8 fails on multi-surface, schema migration + backfill, and > 9 ACs.
+        big = os.path.join(self.tmp, "big.md")
+        acs = "\n".join("- AC-%d: Endpoint /api/v%d returns HTTP 200 in under 50ms." % (i, i) for i in range(1, 12))
+        write(
+            big,
+            "# Add tiered quotas across frontend, backend API and CLI\n"
+            "Run a postgres schema migration and backfill existing rows behind a feature flag with a 7-day bake, "
+            "updating the React modal, REST API handler, and CLI subcommand.\n\n"
+            "## Acceptance criteria\n" + acs + "\n",
+        )
+        r_big = self.score("--original", big)
+        self.assertIn("T8", r_big["advisory_failed"])
+        self.assertIn("acceptance criteria", r_big["checks"]["T8"]["evidence"])
+        self.assertIn("migration", r_big["checks"]["T8"]["evidence"])
+        self.assertIn("3+ surfaces", r_big["checks"]["T8"]["evidence"])
+
+    def test_research_mode_and_inline_transcript_format(self):
+        rfile = os.path.join(self.tmp, "research.md")
+        write(
+            rfile,
+            "# Compare queue backends for webhook-worker\n"
+            "Which queue backend keeps p99 delivery latency under 200ms? "
+            "Publish a table of throughput and cost tradeoffs in a comment on the ticket.\n",
+        )
+        res = self.score("--original", rfile, "--mode", "research")
+        self.assertTrue(res["ready"])
+        self.assertEqual(res["blocking_failed"], [])
+
+        # Single-line Q<n>: ... / A<n>: ... transcript format.
+        thin = os.path.join(self.tmp, "thin.md")
+        write(thin, "make uploads faster\n")
+        tx = os.path.join(self.tmp, "inline-tx.md")
+        write(
+            tx,
+            "Q1: Target latency? / A1: Browser uploads of 50 MB finish in under 5 s.\n"
+            "Q2: Max size? / A2: Files over 2 GB are refused with HTTP 413.\n"
+            "Q3: Empty files? / A3: Zero-byte uploads return HTTP 400.\n",
+        )
+        r_tx = self.score("--original", thin, "--transcript", tx)
+        self.assertTrue(r_tx["ready"])
+        self.assertEqual(r_tx["ac_count"], 3)
+
+
+class RigorTest(Base):
+    def write_ticket_status(self, size="M", **extra):
+        doc = {
+            "key": "TOY-1",
+            "stage": "verify",
+            "round": 1,
+            "ticket": {"url": "https://example.test/TOY-1", "summary": "Toy", "size": size},
+            "overrides": {},
+        }
+        doc.update(extra)
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(doc))
+
+    def test_auto_small_without_security_resolves_to_lean(self):
+        self.configure({})
+        self.write_ticket_status(size="S")
+        plan = self.json("plan", 1)
+        self.assertEqual(plan["rigor"], "lean")
+        self.assertEqual(plan["personas"], {"fuzzer": ["C1", "C2", "C3", "C5", "C6"]})
+        self.assertEqual(plan["attempts"], {
+            "default": [1, 2], "functional": [1, 2], "perf": [1, 2], "compat": [1, 2], "ux": [1, 2],
+        })
+        self.assertFalse(plan["steps"]["mutation"])
+        self.assertEqual(plan["rigor_settings"], {
+            "burn_in_runs": 2,
+            "mutation": False,
+            "mandatory_auditor": False,
+            "mandatory_red_at": False,
+        })
+
+        # Single-attempt fuzzer report satisfies selfcheck, merge and lint under lean rigor.
+        fuzzer_lean = persona_report(
+            "fuzzer",
+            passed("C1", "fuzzer", 1) + passed("C2", "fuzzer", 1) + passed("C3", "fuzzer", 1)
+            + passed("C5", "fuzzer", 1) + passed("C6", "fuzzer", 1),
+        )
+        write(os.path.join(self.v, "round-1-fuzzer.md"), fuzzer_lean)
+        self.assertEqual(self.report("selfcheck", 1, "--persona", "fuzzer"), (0, "", ""))
+        self.assertEqual(self.json("merge", 1, "--personas", "fuzzer")["verdict"], "CLEAN")
+        self.assertEqual(self.report("lint", 1), (0, "", ""))
+
+        # Explicit steps.mutation=True keeps mutation enabled in lean; UX-only spec selects stranger.
+        self.configure({"steps": {"mutation": True}, "burn_in_runs": 1})
+        plan_mut = self.json("plan", 1)
+        self.assertTrue(plan_mut["steps"]["mutation"])
+        self.assertEqual((plan_mut["rigor_settings"]["mutation"], plan_mut["rigor_settings"]["burn_in_runs"]), (True, 1))
+
+        ux_spec = (
+            "# Spec: TOY-1\nround: 1\n\n## Scope\nUI only.\n\n## How to run\n- setup: none\n- test: true\n\n"
+            "## Entry points\n- app.tsx\n\n## Claims\n### C1: readable layout\n- type: ux\n- verify: inspect\n"
+            "- expect: clean\n- bounds: 80 cols\n- check: none\n- source: AC-1\n- status: built\n"
+        )
+        write(os.path.join(self.run_dir, "spec.md"), ux_spec)
+        self.configure({})
+        self.assertEqual(self.json("plan", 1)["personas"], {"stranger": ["C1"]})
+
+        # Compact M ticket (<= 4 live non-security claims, no waves.json) also resolves auto -> lean,
+        # while waves.json keeps M on standard.
+        self.write_ticket_status(size="M")
+        self.assertEqual(self.json("plan", 1)["rigor"], "lean")
+        write(os.path.join(self.run_dir, "waves.json"), json.dumps({"packages": [{"id": "P1"}]}))
+        self.assertEqual(self.json("plan", 1)["rigor"], "standard")
+
+    def test_auto_small_with_security_resolves_to_standard_or_strict_with_strict_security(self):
+        sec = SPEC + (
+            "\n### C7: blocks path traversal\n- type: security\n- verify: `python3 calc.py ../etc`\n"
+            "- expect: exit 2\n- bounds: relative paths\n- check: ! python3 calc.py ../etc\n"
+            "- source: AC-4\n- status: built\n"
+        )
+        write(os.path.join(self.run_dir, "spec.md"), sec)
+        self.configure({})
+        self.write_ticket_status(size="S")
+        plan_std = self.json("plan", 1)
+        self.assertEqual(plan_std["rigor"], "standard")
+        self.assertEqual(plan_std["personas"], {
+            "fuzzer": ["C1", "C2", "C5", "C6", "C7"],
+            "attacker": ["C2", "C7"],
+            "stranger": ["C3"],
+        })
+        self.assertEqual((plan_std["rigor_settings"]["mutation"], plan_std["rigor_settings"]["burn_in_runs"]), (True, 5))
+
+        # strict_security: True upgrades S + security claim to strict!
+        self.configure({"strict_security": True})
+        plan_strict = self.json("plan", 1)
+        self.assertEqual(plan_strict["rigor"], "strict")
+
+    def test_auto_large_with_security_resolves_to_strict_and_unpartitions_security_and_negative(self):
+        # L without security claim stays standard.
+        self.configure({})
+        self.write_ticket_status(size="L")
+        self.assertEqual(self.json("plan", 1)["rigor"], "standard")
+
+        # L with security claim upgrades auto to strict.
+        sec = SPEC + (
+            "\n### C7: rejects shell metacharacters\n- type: security\n- verify: `python3 calc.py ';id'`\n"
+            "- expect: exit 2\n- bounds: untrusted argv\n- check: ! python3 calc.py ';id'\n"
+            "- source: AC-4\n- status: built\n"
+        )
+        write(os.path.join(self.run_dir, "spec.md"), sec)
+        plan = self.json("plan", 1)
+        self.assertEqual(plan["rigor"], "strict")
+        # Both C2 (negative) and C7 (security) go to ALL configured personas (fuzzer, attacker, stranger)!
+        self.assertEqual(plan["personas"], {
+            "fuzzer": ["C1", "C2", "C5", "C6", "C7"],
+            "attacker": ["C2", "C7"],
+            "stranger": ["C2", "C3", "C7"],
+        })
+        self.assertEqual(plan["attempts"], {
+            "default": [3, 6], "functional": [3, 6], "perf": [3, 6], "compat": [3, 6], "ux": [1, 2],
+        })
+        self.assertEqual(plan["rigor_settings"], {
+            "burn_in_runs": 5,
+            "mutation": True,
+            "mandatory_auditor": True,
+            "mandatory_red_at": True,
+        })
+
+        # Strict delta round sends negative (C2) as well as security targets to both retest and attacker.
+        write(os.path.join(self.run_dir, "spec.md"), SPEC)
+        self.configure({"rigor": "strict", "verify": {"partition": False}})
+        self.round_one()
+        self.json("triage", 1, "--offline")
+        self.json("finish", 1)
+        self.configure({"rigor": "strict"})
+        write(os.path.join(self.v, "baseline-round-2.json"), json.dumps(
+            {"head": HEAD_2, "results": {c: {"exit": 0} for c in ("C1", "C2", "C5", "C6")}, "none": ["C3"]}))
+        delta_plan = self.json("plan", 2)
+        self.assertEqual((delta_plan["rigor"], delta_plan["scope"]), ("strict", "delta"))
+        self.assertEqual(delta_plan["personas"], {"retest": ["C2", "C3"], "attacker": ["C2"]})
+
+    def test_explicit_rigor_precedence_and_step_toggles_including_clock_sentinel(self):
+        # Precedence: config.rigor < status.rigor < status.overrides.rigor < --rigor CLI flag.
+        self.configure({
+            "rigor": "lean",
+            "mutation": False,
+            "steps": {"ux": False, "sentinel": False, "split_pr": True, "request_reviewers": True},
+        })
+        self.write_ticket_status(size="M")
+        p1 = self.json("plan", 1)
+        self.assertEqual(p1["rigor"], "lean")
+        self.assertEqual(dict(p1["steps"]), {
+            "mutation": False, "ux": False, "sentinel": False, "split_pr": True, "request_reviewers": True,
+        })
+
+        self.write_ticket_status(size="M", rigor="standard")
+        self.assertEqual(self.json("plan", 1)["rigor"], "standard")
+
+        self.write_ticket_status(size="M", rigor="standard", overrides={"rigor": "strict"})
+        p3 = self.json("plan", 1)
+        self.assertEqual(p3["rigor"], "strict")
+        self.assertFalse(p3["steps"]["mutation"], "config.mutation=False disables mutation in strict too")
+
+        p4 = self.json("plan", 1, "--rigor", "lean")
+        self.assertEqual(p4["rigor"], "lean")
+
+        # clock.py respects steps.sentinel=False when advancing out of merge (and resyncing a merged PR).
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({
+            "key": "TOY-1", "mode": "code", "stage": "merge", "round": 1, "gates": [],
+            "pr": {"number": 5, "url": "https://example.test/pull/5", "draft": False,
+                   "ready_at": "2026-01-01T00:00:00Z", "merged_sha": "deadbeef"},
+            "history": [],
+        }))
+        _, dec_out, _ = run_script("clock.py", "decide", "--run", self.run_dir)
+        dec = json.loads(dec_out)
+        self.assertEqual((dec["action"], dec["next_stage"]), ("advance", "learn"))
+
+
+class WavesTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="factory-waves-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.fhome = os.path.join(self.tmp, "home")
+        self.run_dir = os.path.join(self.fhome, "TOY-1")
+        os.makedirs(self.run_dir, exist_ok=True)
+        write(os.path.join(self.run_dir, "spec.md"), SPEC)
+
+    def waves_cmd(self, *args):
+        return run_script("waves.py", *args)
+
+    def waves_json(self, *args):
+        code, out, err = self.waves_cmd(*args)
+        self.assertEqual(code, 0, out + err)
+        return json.loads(out)
+
+    def test_normalise_wires_parallel_groups_skips_skipped_and_accepts_array_and_alias(self):
+        raw_path = os.path.join(self.run_dir, "waves.raw.json")
+        out_path = os.path.join(self.run_dir, "waves.json")
+        raw = {
+            "packages": [
+                {
+                    "id": "P1",
+                    "title": "Parser module",
+                    "summary": "Parse integer args",
+                    "parallel_group": 0,
+                    "depends_on": [],
+                    "files": ["./src/parser.py", "tests/test_parser.py"],
+                    "claims": ["C1"],
+                    "status": "pending",
+                },
+                {
+                    "id": "P2",
+                    "title": "Validator module",
+                    "summary": "Reject non-integers",
+                    "parallel_group": 0,
+                    "depends_on": [],
+                    "files": ["src/validator.py", "tests/test_validator.py"],
+                    "claims": ["C2"],
+                    "status": "pending",
+                },
+                {
+                    "id": "P0_SKIP",
+                    "title": "Skipped legacy shim",
+                    "summary": "No longer needed",
+                    "parallel_group": 0,
+                    "depends_on": [],
+                    "files": ["src/parser.py"],
+                    "claims": ["C4"],
+                    "status": "skipped",
+                },
+                {
+                    "id": "P3",
+                    "title": "CLI entrypoint",
+                    "summary": "Wire parser and validator",
+                    "parallel_group": 1,
+                    "depends_on": ["P1"],
+                    "files": ["src/cli.py", "tests/test_cli.py"],
+                    "claims": ["C5"],
+                },
+                {
+                    "id": "P4",
+                    "title": "Output formatter",
+                    "summary": "Format output cleanly",
+                    "parallel_group": 2,
+                    "depends_on": [],
+                    "files": ["src/fmt.py", "tests/test_fmt.py"],
+                    "claims": ["C6"],
+                },
+            ]
+        }
+        write(raw_path, json.dumps(raw))
+        res = self.waves_json("normalise", "--in", raw_path, "--out", out_path, "--spec", os.path.join(self.run_dir, "spec.md"))
+        self.assertEqual((res["ok"], res["packages"], res["groups"]), (True, 5, [0, 1, 2]))
+
+        doc = json.loads(read(out_path))
+        self.assertEqual(doc["max_files_per_package"], 15)
+        by_id = {p["id"]: p for p in doc["packages"]}
+        self.assertEqual(by_id["P1"]["files"], ["src/parser.py", "tests/test_parser.py"])
+        self.assertEqual(by_id["P1"]["depends_on"], [])
+        # P3 (group 1) mechanically depends on P1 and P2, skipping P0_SKIP!
+        self.assertEqual(by_id["P3"]["depends_on"], ["P1", "P2"])
+        # P4 (group 2) mechanically depends on P3 (group 1)!
+        self.assertEqual(by_id["P4"]["depends_on"], ["P3"])
+        self.assertIsNone(by_id["P4"]["branch"])
+        self.assertIsNone(by_id["P4"]["task_handle"])
+        self.assertIsNone(by_id["P4"]["pr_number"])
+
+        # When group 1 consists solely of skipped packages, group 2 falls back to group 0!
+        raw_gap = [
+            {"id": "P1", "parallel_group": 0, "files": ["src/a.py", "tests/test_a.py"], "claims": ["C1"]},
+            {"id": "P2", "parallel_group": 1, "files": ["src/b.py"], "status": "skipped"},
+            {"id": "P3", "parallel_group": 2, "files": ["src/c.py", "tests/test_c.py"], "claims": ["C2"]},
+        ]
+        gap_in = os.path.join(self.tmp, "gap.json")
+        gap_out = os.path.join(self.tmp, "gap.out.json")
+        write(gap_in, json.dumps(raw_gap))
+        self.waves_json("normalize", "--in", gap_in, "--out", gap_out, "--spec", os.path.join(self.run_dir, "spec.md"))
+        gap_doc = json.loads(read(gap_out))
+        gap_by_id = {p["id"]: p for p in gap_doc["packages"]}
+        self.assertEqual(gap_by_id["P3"]["depends_on"], ["P1"])
+
+    def test_normalise_rejects_cycles_overlaps_max_files_deferred_tests_and_unknown_claims(self):
+        spec_path = os.path.join(self.run_dir, "spec.md")
+
+        # 1. Dependency cycle (P1 -> P2 -> P1) rejected without writing --out.
+        cyc_in = os.path.join(self.tmp, "cyc.json")
+        cyc_out = os.path.join(self.tmp, "cyc.out.json")
+        write(cyc_in, json.dumps([
+            {"id": "P1", "parallel_group": 0, "depends_on": ["P2"], "files": ["src/a.py", "tests/test_a.py"]},
+            {"id": "P2", "parallel_group": 0, "depends_on": ["P1"], "files": ["src/b.py", "tests/test_b.py"]},
+        ]))
+        code, out, _ = self.waves_cmd("normalise", "--in", cyc_in, "--out", cyc_out)
+        self.assertEqual(code, 1)
+        self.assertIn("CYCLE: P1 -> P2 -> P1", out)
+        self.assertFalse(os.path.exists(cyc_out))
+
+        # Cross-group backward dependency + mechanical cycle also rejected.
+        write(cyc_in, json.dumps([
+            {"id": "P1", "parallel_group": 0, "depends_on": ["P2"], "files": ["src/a.py", "tests/test_a.py"]},
+            {"id": "P2", "parallel_group": 1, "depends_on": [], "files": ["src/b.py", "tests/test_b.py"]},
+        ]))
+        code, out, _ = self.waves_cmd("normalise", "--in", cyc_in, "--out", cyc_out)
+        self.assertEqual(code, 1)
+        self.assertIn("BACKWARD_GROUP_DEP", out)
+        self.assertIn("CYCLE:", out)
+
+        # 2. Same-group file overlap fails OVERLAP, while sequential groups (0 and 1) succeed!
+        ov_in = os.path.join(self.tmp, "ov.json")
+        ov_out = os.path.join(self.tmp, "ov.out.json")
+        write(ov_in, json.dumps([
+            {"id": "P1", "parallel_group": 0, "files": ["src/shared.py", "tests/test_p1.py"], "claims": ["C1"]},
+            {"id": "P2", "parallel_group": 0, "files": ["src/shared.py", "tests/test_p2.py"], "claims": ["C2"]},
+        ]))
+        code, out, _ = self.waves_cmd("normalise", "--in", ov_in, "--out", ov_out, "--spec", spec_path)
+        self.assertEqual(code, 1)
+        self.assertIn("OVERLAP parallel_group=0 file=src/shared.py packages=P1,P2", out)
+
+        # Sequential parallel_group 0 -> 1 touching src/shared.py is valid!
+        write(ov_in, json.dumps([
+            {"id": "P1", "parallel_group": 0, "files": ["src/shared.py", "tests/test_p1.py"], "claims": ["C1"]},
+            {"id": "P2", "parallel_group": 1, "files": ["src/shared.py", "tests/test_p2.py"], "claims": ["C2"]},
+        ]))
+        seq_res = self.waves_json("normalise", "--in", ov_in, "--out", ov_out, "--spec", spec_path)
+        self.assertTrue(seq_res["ok"])
+
+        # 3. MAX_FILES check via --max-files and via config.json.
+        mf_in = os.path.join(self.tmp, "mf.json")
+        mf_out = os.path.join(self.run_dir, "mf.out.json")
+        write(mf_in, json.dumps([
+            {"id": "P1", "parallel_group": 0, "files": ["src/a.py", "src/b.py", "src/c.py", "tests/test_a.py"], "claims": ["C1"]},
+        ]))
+        code, out, _ = self.waves_cmd("normalise", "--in", mf_in, "--out", mf_out, "--max-files", "3", "--spec", spec_path)
+        self.assertEqual(code, 1)
+        self.assertIn("MAX_FILES P1: 4 > 3", out)
+
+        write(os.path.join(self.fhome, "config.json"), json.dumps({"max_files_per_package": 2}))
+        code, out, _ = self.waves_cmd("normalise", "--in", mf_in, "--out", mf_out, "--spec", spec_path)
+        self.assertEqual(code, 1)
+        self.assertIn("MAX_FILES P1: 4 > 2", out)
+        os.remove(os.path.join(self.fhome, "config.json"))
+
+        # 4. DEFERRED_TESTS check: (a) stem match on untested earlier source wave, and (b) split claim ID.
+        dt_in = os.path.join(self.tmp, "dt.json")
+        dt_out = os.path.join(self.tmp, "dt.out.json")
+        write(dt_in, json.dumps([
+            {"id": "P1", "parallel_group": 0, "files": ["src/parser.py"], "claims": []},
+            {"id": "P2", "parallel_group": 1, "files": ["tests/test_parser.py"], "claims": []},
+        ]))
+        code, out, _ = self.waves_cmd("normalise", "--in", dt_in, "--out", dt_out)
+        self.assertEqual(code, 1)
+        self.assertIn("DEFERRED_TESTS P2", out)
+
+        write(dt_in, json.dumps([
+            {"id": "P1", "parallel_group": 0, "files": ["src/calc.py"], "claims": ["C1"]},
+            {"id": "P2", "parallel_group": 1, "files": ["spec/integration_suite.rb"], "claims": ["C1"]},
+        ]))
+        code, out, _ = self.waves_cmd("normalise", "--in", dt_in, "--out", dt_out, "--spec", spec_path)
+        self.assertEqual(code, 1)
+        self.assertIn("DEFERRED_TESTS P2", out)
+
+        # 5. UNKNOWN_CLAIM check for nonexistent C99 and removed claim C4; plus path traversal check.
+        uc_in = os.path.join(self.tmp, "uc.json")
+        uc_out = os.path.join(self.run_dir, "uc.out.json")
+        write(uc_in, json.dumps([
+            {"id": "P1", "parallel_group": 0, "files": ["src/calc.py", "tests/test_calc.py"], "claims": ["C1", "C4", "C99"]},
+        ]))
+        code, out, _ = self.waves_cmd("normalise", "--in", uc_in, "--out", uc_out)
+        self.assertEqual(code, 1)
+        self.assertIn("UNKNOWN_CLAIM P1: C4", out)
+        self.assertIn("UNKNOWN_CLAIM P1: C99", out)
+
+        bad_path_in = os.path.join(self.tmp, "badpath.json")
+        write(bad_path_in, json.dumps([
+            {"id": "P1", "parallel_group": 0, "files": ["../outside.py"]},
+        ]))
+        code, out, _ = self.waves_cmd("normalise", "--in", bad_path_in, "--out", uc_out)
+        self.assertEqual(code, 1)
+        self.assertIn("INVALID_FILE P1", out)
+
+    def test_next_mark_and_clock_readiness_integration(self):
+        raw_in = os.path.join(self.run_dir, "waves.raw.json")
+        waves_out = os.path.join(self.run_dir, "waves.json")
+        write(raw_in, json.dumps([
+            {"id": "P1", "parallel_group": 0, "files": ["src/a.py", "tests/test_a.py"], "claims": ["C1"]},
+            {"id": "P2", "parallel_group": 0, "files": ["src/b.py", "tests/test_b.py"], "claims": ["C2"]},
+            {"id": "P3", "parallel_group": 1, "files": ["src/c.py", "tests/test_c.py"], "claims": ["C5"]},
+            {"id": "P4", "parallel_group": 1, "files": ["src/d.py", "tests/test_d.py"], "claims": ["C6"]},
+        ]))
+        self.waves_json("normalise", "--in", raw_in, "--out", waves_out)
+
+        # Wave 0 is ready in parallel; wave 1 is blocked_pending.
+        n0 = self.waves_json("next", "--run", self.run_dir)
+        self.assertEqual(n0["ready_ids"], ["P1", "P2"])
+        self.assertEqual(n0["blocked_pending"], ["P3", "P4"])
+        self.assertFalse(n0["all_done"])
+
+        # Mark P1 done and P2 running -> wave 1 still blocked until P2 finishes!
+        m1 = self.waves_json("mark", "--run", self.run_dir, "--package", "P1",
+                             "--status", "done", "--branch", "wave-p1", "--handle", "h-1", "--pr", "12")
+        self.assertEqual((m1["status"], m1["branch"], m1["task_handle"], m1["pr_number"]),
+                         ("done", "wave-p1", "h-1", 12))
+        self.waves_json("mark", "--run", self.run_dir, "--package", "P2", "--status", "running", "--branch", "wave-p2")
+
+        n1 = self.waves_json("next", "--run", self.run_dir)
+        self.assertEqual(n1["ready_ids"], [])
+        self.assertEqual(n1["done"], ["P1"])
+        self.assertEqual(n1["running"], ["P2"])
+        self.assertEqual(n1["blocked_pending"], ["P3", "P4"])
+        self.assertFalse(n1["all_done"])
+
+        # Verify clock.py holds spec stage while waves.json still has incomplete packages!
+        bdir = os.path.join(self.run_dir, "build", "round-1")
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({
+            "key": "TOY-1", "mode": "code", "stage": "spec", "round": 1, "gates": [], "history": [],
+        }))
+        for req in ("intent-checks.md", "intent-gaps.md", "spec-critique.md", "builder.md"):
+            write(os.path.join(bdir, req), "# " + req + "\n")
+        write(os.path.join(bdir, "summary.md"), "# Summary\noutcome: complete\n")
+        _, dec_incomplete, _ = run_script("clock.py", "decide", "--run", self.run_dir)
+        dec_inc = json.loads(dec_incomplete)
+        self.assertEqual(dec_inc["action"], "run_spec")
+        self.assertTrue(any("waves.json incomplete" in b for b in dec_inc["blockers"]))
+
+        # Mark P2 skipped -> wave 1 (P3 and P4) unlocks in parallel!
+        self.waves_json("mark", "--run", self.run_dir, "--package", "P2", "--status", "skipped")
+        n2 = self.waves_json("next", "--run", self.run_dir)
+        self.assertEqual(n2["ready_ids"], ["P3", "P4"])
+        self.assertEqual(n2["skipped"], ["P2"])
+        self.assertEqual(n2["blocked_pending"], [])
+
+        # Mark P3 and P4 done -> all_done is True, and clock.py advances spec -> verify!
+        self.waves_json("mark", "--run", self.run_dir, "--package", "P3", "--status", "done")
+        self.waves_json("mark", "--run", self.run_dir, "--package", "P4", "--status", "done")
+        n3 = self.waves_json("next", "--run", self.run_dir)
+        self.assertEqual((n3["ready_ids"], n3["done"], n3["skipped"], n3["all_done"]),
+                         ([], ["P1", "P3", "P4"], ["P2"], True))
+
+        _, dec_complete, _ = run_script("clock.py", "decide", "--run", self.run_dir)
+        dec_ok = json.loads(dec_complete)
+        self.assertEqual((dec_ok["action"], dec_ok["next_stage"]), ("advance", "verify"))
+
+        # Wave builder report builder-P1.md with Decisions needed trips clock.py escalate!
+        write(os.path.join(bdir, "builder-P1.md"), "# Builder P1\n\n## Decisions needed\n- C1: pick A or B\n")
+        _, dec_esc_out, _ = run_script("clock.py", "decide", "--run", self.run_dir)
+        dec_esc = json.loads(dec_esc_out)
+        self.assertEqual((dec_esc["action"], dec_esc["valve_tripped"]), ("escalate", True))
+
+    def test_cleanup_worktrees_thrift_done_wave_and_post_build_stage_sweep(self):
+        repo = os.path.join(self.tmp, "repo")
+        os.makedirs(repo, exist_ok=True)
+        git(repo, "init", "-q", "-b", "main")
+        write(os.path.join(repo, "calc.py"), "print(0)\n")
+        git(repo, "add", "calc.py")
+        git(repo, "commit", "-q", "-m", "initial")
+
+        # 1. Verify READ_ONLY_ROLES report role_needs_worktree: False; mutating roles report True.
+        for rname in waves.READ_ONLY_ROLES:
+            res = self.waves_json("cleanup-worktrees", "--run", self.run_dir, "--repo", repo, "--role", rname)
+            self.assertFalse(res["role_needs_worktree"], rname)
+        for rname in ("builder", "qa", "mutation-auditor", "verifier"):
+            res = self.waves_json("cleanup-worktrees", "--run", self.run_dir, "--repo", repo, "--role", rname)
+            self.assertTrue(res["role_needs_worktree"], rname)
+
+        # 2. Materialize real git worktrees for wave P1, wave P2, verifier, mutant, and red-check.
+        wt_p1 = os.path.join(self.run_dir, "waves", "wt-P1")
+        wt_p2 = os.path.join(self.run_dir, "waves", "wt-P2")
+        wt_ver = os.path.join(self.run_dir, "verification", "wt-round-1-fuzzer")
+        wt_mut = os.path.join(self.run_dir, "build", "round-1", "mutants", "mut-wt-1")
+        wt_red = os.path.join(self.run_dir, "build", "round-1", "red", "red-wt-1")
+        mutate_json = os.path.join(self.run_dir, "build", "round-1", "mutants", "mutate.json")
+        os.makedirs(os.path.dirname(wt_p1), exist_ok=True)
+        os.makedirs(os.path.dirname(wt_ver), exist_ok=True)
+        os.makedirs(os.path.dirname(wt_mut), exist_ok=True)
+        os.makedirs(os.path.dirname(wt_red), exist_ok=True)
+
+        git(repo, "worktree", "add", "-q", "-b", "wave-p1", wt_p1, "main")
+        git(repo, "worktree", "add", "-q", "-b", "wave-p2", wt_p2, "main")
+        git(repo, "worktree", "add", "-q", "--detach", wt_ver, "main")
+        write(wt_ver + ".status", "")
+        git(repo, "worktree", "add", "-q", "--detach", wt_mut, "main")
+        write(mutate_json, json.dumps({"killed": 3, "survived": 0}))
+        git(repo, "worktree", "add", "-q", "--detach", wt_red, "main")
+
+        # Seed waves.json: P1 done, P2 running; status.json in stage "spec".
+        raw_in = os.path.join(self.run_dir, "waves.raw.json")
+        waves_out = os.path.join(self.run_dir, "waves.json")
+        write(raw_in, json.dumps([
+            {"id": "P1", "parallel_group": 0, "files": ["src/a.py", "tests/test_a.py"],
+             "claims": ["C1"], "status": "done", "branch": "wave-p1"},
+            {"id": "P2", "parallel_group": 0, "files": ["src/b.py", "tests/test_b.py"],
+             "claims": ["C2"], "status": "running", "branch": "wave-p2"},
+        ]))
+        self.waves_json("normalise", "--in", raw_in, "--out", waves_out)
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({
+            "key": "TOY-1", "mode": "code", "stage": "spec", "round": 1,
+        }))
+
+        # Dry-run lists wt-P1 without deleting it.
+        dry = self.waves_json("cleanup-worktrees", "--run", self.run_dir, "--repo", repo, "--dry-run")
+        self.assertEqual(dry["removed"], [wt_p1])
+        self.assertTrue(os.path.isdir(wt_p1))
+
+        # Active spec cleanup removes wt-P1 (done), keeps wt-P2 (running) and scratch worktrees,
+        # and keeps git branch wave-p1 alive in refs/heads/*!
+        c_spec = self.waves_json("cleanup-worktrees", "--run", self.run_dir, "--repo", repo)
+        self.assertEqual(c_spec["removed"], [wt_p1])
+        self.assertFalse(os.path.exists(wt_p1))
+        self.assertTrue(os.path.isdir(wt_p2))
+        self.assertTrue(os.path.isdir(wt_ver))
+        self.assertTrue(os.path.isdir(wt_mut))
+        self.assertTrue(os.path.isdir(wt_red))
+        self.assertEqual(c_spec["kept_branches"], ["main", "wave-p1", "wave-p2"])
+        self.assertTrue(git_out(repo, "rev-parse", "--verify", "refs/heads/wave-p1").strip())
+
+        # 3. Transition status.json to stage "pr": sweeps ALL remaining <RUN> worktrees,
+        # preserves mutate.json, main repo, and all refs/heads/* branches!
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({
+            "key": "TOY-1", "mode": "code", "stage": "pr", "round": 1,
+        }))
+        c_pr = self.waves_json("cleanup-worktrees", "--run", self.run_dir, "--repo", repo)
+        self.assertEqual(sorted(c_pr["removed"]), sorted([wt_p2, wt_ver, wt_mut, wt_red]))
+        for gone in (wt_p1, wt_p2, wt_ver, wt_ver + ".status", wt_mut, wt_red):
+            self.assertFalse(os.path.exists(gone), gone)
+        self.assertTrue(os.path.isfile(mutate_json), "mutate.json artifact must never be deleted")
+        self.assertTrue(os.path.isdir(repo), "main repo must never be deleted")
+        self.assertEqual(c_pr["kept_branches"], ["main", "wave-p1", "wave-p2"])
+
+        # Confirm `stopped` and `done` stages also sweep any newly created worktrees under <RUN>
+        # while wave-p1 / wave-p2 remain re-checkoutable on demand!
+        for terminal_stage in ("stopped", "done"):
+            wt_extra = os.path.join(self.run_dir, "waves", "wt-extra-" + terminal_stage)
+            git(repo, "worktree", "add", "-q", "--detach", wt_extra, "wave-p1")
+            write(os.path.join(self.run_dir, "status.json"), json.dumps({
+                "key": "TOY-1", "mode": "code", "stage": terminal_stage, "round": 1,
+            }))
+            c_term = self.waves_json("cleanup-worktrees", "--run", self.run_dir, "--repo", repo)
+            self.assertEqual(c_term["removed"], [wt_extra])
+            self.assertFalse(os.path.exists(wt_extra))
+            self.assertEqual(c_term["kept_branches"], ["main", "wave-p1", "wave-p2"])
+
+    def test_consolidate_parallel_and_dependent_waves_separate_and_checked_out_branch(self):
+        repo = os.path.join(self.tmp, "cons-repo")
+        os.makedirs(repo, exist_ok=True)
+        git(repo, "init", "-q", "-b", "main")
+        write(os.path.join(repo, "README.md"), "# Toy\n")
+        write(os.path.join(repo, "legacy.txt"), "obsolete\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "initial main")
+        base_sha = git_out(repo, "rev-parse", "HEAD").strip()
+
+        target = "feat-waves-1"
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({
+            "key": "TOY-1",
+            "mode": "code",
+            "stage": "spec",
+            "round": 1,
+            "repo": {"path": repo, "base": "main"},
+            "branch": {"name": target},
+        }))
+
+        raw_in = os.path.join(self.run_dir, "waves.raw.json")
+        waves_out = os.path.join(self.run_dir, "waves.json")
+        write(raw_in, json.dumps([
+            {"id": "P1", "title": "Core module", "parallel_group": 0,
+             "files": ["core/a.py", "tests/test_a.py"], "claims": ["C1"]},
+            {"id": "P2", "title": "CLI runner", "parallel_group": 0,
+             "files": ["cli/b.py", "tests/test_b.py", "legacy.txt"], "claims": ["C2"]},
+            {"id": "P0_SKIP", "title": "Skipped pkg", "parallel_group": 0,
+             "files": ["core/skip.py"], "claims": ["C5"], "status": "skipped"},
+            {"id": "P3", "title": "App integration", "parallel_group": 1, "depends_on": ["P1", "P2"],
+             "files": ["app/c.py", "tests/test_c.py", "core/a.py"], "claims": ["C6"]},
+        ]))
+        self.waves_json("normalise", "--in", raw_in, "--out", waves_out, "--spec", os.path.join(self.run_dir, "spec.md"))
+
+        # Wave 0: seed P1 and P2 in isolated worktrees.
+        wt_p1 = os.path.join(self.run_dir, "waves", "wt-P1")
+        wt_p2 = os.path.join(self.run_dir, "waves", "wt-P2")
+        s1 = self.waves_json("seed-wave", "--run", self.run_dir, "--repo", repo, "--package", "P1", "--worktree", wt_p1)
+        s2 = self.waves_json("seed-wave", "--run", self.run_dir, "--repo", repo, "--package", "P2", "--worktree", wt_p2)
+        self.assertEqual((s1["branch"], s2["branch"]), (target + "-wave-P1", target + "-wave-P2"))
+
+        write(os.path.join(wt_p1, "core", "a.py"), "VALUE = 1\n")
+        write(os.path.join(wt_p1, "tests", "test_a.py"), "def test_a():\n    assert True\n")
+        git(wt_p1, "add", "-A")
+        git(wt_p1, "commit", "-q", "-m", "TOY-1: build P1")
+        p1_sha = git_out(wt_p1, "rev-parse", "HEAD").strip()
+
+        cli_b = os.path.join(wt_p2, "cli", "b.py")
+        write(cli_b, "#!/usr/bin/env python3\nprint('cli')\n")
+        os.chmod(cli_b, 0o755)
+        write(os.path.join(wt_p2, "tests", "test_b.py"), "def test_b():\n    assert True\n")
+        git(wt_p2, "rm", "-q", "legacy.txt")
+        git(wt_p2, "add", "-A")
+        git(wt_p2, "commit", "-q", "-m", "TOY-1: build P2")
+        p2_sha = git_out(wt_p2, "rev-parse", "HEAD").strip()
+
+        self.waves_json("mark", "--run", self.run_dir, "--package", "P1", "--status", "done", "--branch", s1["branch"])
+        self.waves_json("mark", "--run", self.run_dir, "--package", "P2", "--status", "done", "--branch", s2["branch"])
+
+        # Consolidating before P3 finishes must exit 1 naming incomplete P3.
+        inc_code, inc_out, inc_err = self.waves_cmd("consolidate", "--run", self.run_dir, "--repo", repo)
+        self.assertEqual(inc_code, 1)
+        self.assertIn("P3", inc_out + inc_err)
+
+        # Also verify seed-wave on P3 merges P1 + P2 cleanly without touching main repo.
+        wt_p3_seeded = os.path.join(self.run_dir, "waves", "wt-P3-seed-check")
+        s3_seed = self.waves_json(
+            "seed-wave", "--run", self.run_dir, "--repo", repo,
+            "--package", "P3", "--branch", target + "-seed-check", "--worktree", wt_p3_seeded,
+        )
+        self.assertEqual(s3_seed["seeded_from"], ["P1", "P2"])
+        self.assertTrue(os.path.isfile(os.path.join(wt_p3_seeded, "core", "a.py")))
+        self.assertTrue(os.access(os.path.join(wt_p3_seeded, "cli", "b.py"), os.X_OK))
+        self.assertFalse(os.path.exists(os.path.join(wt_p3_seeded, "legacy.txt")))
+
+        # Branch P3 directly from P1 ONLY (harder DAG case: P2 is NOT in P3's git ancestry!)
+        # and evolve core/a.py on top of P1!
+        wt_p3 = os.path.join(self.run_dir, "waves", "wt-P3")
+        git(repo, "worktree", "add", "-q", "-B", target + "-wave-P3", wt_p3, p1_sha)
+        write(os.path.join(wt_p3, "core", "a.py"), "VALUE = 1\nEVOLVED_BY_P3 = True\n")
+        write(os.path.join(wt_p3, "app", "c.py"), "from core.a import VALUE, EVOLVED_BY_P3\n")
+        write(os.path.join(wt_p3, "tests", "test_c.py"), "def test_c():\n    assert True\n")
+        git(wt_p3, "add", "-A")
+        git(wt_p3, "commit", "-q", "-m", "TOY-1: build P3 on P1")
+        p3_sha = git_out(wt_p3, "rev-parse", "HEAD").strip()
+        self.waves_json("mark", "--run", self.run_dir, "--package", "P3", "--status", "done", "--branch", target + "-wave-P3")
+
+        # Verify the Git < 2.38 index fallback produces the exact same merged tree too!
+        t12_fb, c12_fb, _, _ = waves.merge_commits_plumbing(repo, p1_sha, p2_sha, force_index_fallback=True)
+        self.assertEqual(c12_fb, [])
+        c12_commit = waves.commit_tree_plumbing(repo, t12_fb, [p1_sha, p2_sha], "fb-12")
+        t123_fb, c123_fb, _, _ = waves.merge_commits_plumbing(repo, c12_commit, p3_sha, force_index_fallback=True)
+        self.assertEqual(c123_fb, [])
+
+        # Run consolidate while `main` (a separate branch!) is checked out in `repo`.
+        write(os.path.join(repo, "untracked_local_note.txt"), "keep untouched\n")
+        cons = self.waves_json("consolidate", "--run", self.run_dir, "--repo", repo)
+        self.assertTrue(cons["ok"])
+        self.assertEqual(cons["target_branch"], target)
+        self.assertEqual(cons["order"], ["P1", "P2", "P3"])
+        self.assertEqual(cons["base_sha"], base_sha)
+        self.assertGreaterEqual(cons["files_verified"], 6)
+        self.assertTrue(os.path.isfile(os.path.join(repo, "untracked_local_note.txt")))
+        os.remove(os.path.join(repo, "untracked_local_note.txt"))
+        self.assertEqual(git_out(repo, "rev-parse", "--abbrev-ref", "HEAD").strip(), "main")
+
+        # Wave worktrees were pruned while wave branches stay in refs/heads/*.
+        for wt_gone in (wt_p1, wt_p2, wt_p3):
+            self.assertFalse(os.path.exists(wt_gone), wt_gone)
+        git(repo, "worktree", "remove", "--force", wt_p3_seeded)
+
+        # Verify target branch tree matches both merge-tree and index fallback byte-for-byte!
+        target_tree = git_out(repo, "rev-parse", "refs/heads/" + target + "^{tree}").strip()
+        self.assertEqual(target_tree, t123_fb)
+        entries = waves.read_tree_entries(repo, target_tree)
+        self.assertNotIn("legacy.txt", entries)
+        self.assertEqual(entries["cli/b.py"][0], "100755")
+        self.assertIn("app/c.py", entries)
+        self.assertIn("tests/test_a.py", entries)
+        self.assertIn("tests/test_b.py", entries)
+        self.assertIn("tests/test_c.py", entries)
+        a_text = git_out(repo, "show", "refs/heads/" + target + ":core/a.py")
+        self.assertIn("EVOLVED_BY_P3 = True", a_text)
+
+        # Re-running consolidate is SHA-idempotent.
+        cons_again = self.waves_json("consolidate", "--run", self.run_dir, "--repo", repo)
+        self.assertEqual(cons_again["head_sha"], cons["head_sha"])
+
+        # Now test when `<target-branch>` itself is checked out in `repo`!
+        target_co = "feat-checked-out"
+        git(repo, "checkout", "-q", "-b", target_co, "main")
+        # Dirty checked-out target branch is refused (exit 1) without losing local modifications.
+        write(os.path.join(repo, "README.md"), "# Dirty edit\n")
+        dirty_rc, dirty_out, dirty_err = self.waves_cmd(
+            "consolidate", "--run", self.run_dir, "--repo", repo, "--target-branch", target_co
+        )
+        self.assertEqual(dirty_rc, 1)
+        self.assertIn("uncommitted", dirty_out + dirty_err)
+        self.assertEqual(read(os.path.join(repo, "README.md")), "# Dirty edit\n")
+
+        # Clean checked-out target branch fast-forwards index + working tree cleanly!
+        git(repo, "checkout", "-q", "--", "README.md")
+        self.assertEqual(git_out(repo, "status", "--porcelain").strip(), "")
+        cons_co = self.waves_json(
+            "consolidate", "--run", self.run_dir, "--repo", repo, "--target-branch", target_co
+        )
+        self.assertEqual(git_out(repo, "rev-parse", "HEAD^{tree}").strip(), target_tree)
+        self.assertEqual(git_out(repo, "status", "--porcelain").strip(), "")
+        self.assertFalse(os.path.exists(os.path.join(repo, "legacy.txt")))
+        self.assertTrue(os.access(os.path.join(repo, "cli", "b.py"), os.X_OK))
+        self.assertIn("EVOLVED_BY_P3 = True", read(os.path.join(repo, "core", "a.py")))
+        self.assertEqual(cons_co["order"], ["P1", "P2", "P3"])
+
+    def test_consolidate_conflict_detection_writes_conflicts_json_and_keeps_repo_clean(self):
+        repo = os.path.join(self.tmp, "conflict-repo")
+        os.makedirs(repo, exist_ok=True)
+        git(repo, "init", "-q", "-b", "main")
+        write(os.path.join(repo, "shared", "common.py"), "MODE = 'base'\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "initial")
+        main_sha = git_out(repo, "rev-parse", "HEAD").strip()
+
+        target = "feat-conflict"
+        git(repo, "checkout", "-q", "-b", target, "main")
+
+        # P1 and P2 both edit the same line of undeclared shared/common.py differently.
+        git(repo, "checkout", "-q", "-b", target + "-wave-P1", "main")
+        write(os.path.join(repo, "core", "p1.py"), "X = 1\n")
+        write(os.path.join(repo, "shared", "common.py"), "MODE = 'from_p1'\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "P1 edit")
+        p1_sha = git_out(repo, "rev-parse", "HEAD").strip()
+
+        git(repo, "checkout", "-q", "-b", target + "-wave-P2", "main")
+        write(os.path.join(repo, "cli", "p2.py"), "Y = 2\n")
+        write(os.path.join(repo, "shared", "common.py"), "MODE = 'from_p2'\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "P2 conflicting edit")
+        p2_sha = git_out(repo, "rev-parse", "HEAD").strip()
+
+        # Check out target branch cleanly in main repo before running consolidate!
+        git(repo, "checkout", "-q", target)
+        self.assertEqual(git_out(repo, "status", "--porcelain").strip(), "")
+
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({
+            "key": "TOY-1", "mode": "code", "stage": "spec", "round": 1,
+            "repo": {"path": repo, "base": "main"},
+            "branch": {"name": target},
+        }))
+        write(os.path.join(self.run_dir, "waves.json"), json.dumps({
+            "max_files_per_package": 15,
+            "packages": [
+                {"id": "P1", "title": "Core", "parallel_group": 0, "depends_on": [],
+                 "files": ["core/p1.py"], "claims": ["C1"], "status": "done", "branch": target + "-wave-P1"},
+                {"id": "P2", "title": "CLI", "parallel_group": 0, "depends_on": [],
+                 "files": ["cli/p2.py"], "claims": ["C2"], "status": "done", "branch": target + "-wave-P2"},
+            ],
+        }))
+
+        rc, out, err = self.waves_cmd("consolidate", "--run", self.run_dir, "--repo", repo)
+        self.assertEqual(rc, 2, out + err)
+        summary = json.loads(out)
+        cpath = os.path.join(self.run_dir, "build", "round-1", "consolidation-conflicts.json")
+        self.assertTrue(os.path.isfile(cpath))
+        cdoc = json.loads(read(cpath))
+        self.assertEqual(cdoc["round"], 1)
+        self.assertEqual(cdoc["reason"], "merge_conflict")
+        self.assertEqual(cdoc["target_branch"], target)
+        self.assertEqual(cdoc["base_sha"], main_sha)
+        self.assertEqual(cdoc["failed_package"], "P2")
+        self.assertEqual(cdoc["conflicting_packages"], ["P1", "P2"])
+        self.assertEqual(cdoc["conflicting_files"], ["shared/common.py"])
+        self.assertEqual(cdoc["partial_head_sha"], p1_sha)
+        self.assertEqual(cdoc["theirs_sha"], p2_sha)
+        self.assertEqual(cdoc["merge_base_sha"], main_sha)
+        self.assertEqual(summary["conflicting_files"], ["shared/common.py"])
+
+        # Main repo working tree and index must remain 100% clean, and target ref untouched!
+        self.assertEqual(git_out(repo, "status", "--porcelain").strip(), "")
+        self.assertEqual(git_out(repo, "rev-parse", "refs/heads/" + target).strip(), main_sha)
+
+        # Also confirm index fallback detects the exact same conflict cleanly.
+        fb_tree, fb_conf, fb_mb, _ = waves.merge_commits_plumbing(repo, p1_sha, p2_sha, force_index_fallback=True)
+        self.assertIsNone(fb_tree)
+        self.assertEqual(fb_conf, ["shared/common.py"])
+        self.assertEqual(fb_mb, main_sha)
+
+        # Confirm builder-consolidate.md counts toward max_inner_passes in clock.py and costs.py!
+        import clock
+        import costs
+        write(os.path.join(self.run_dir, "build", "round-1", "builder-consolidate.md"), "# Builder consolidate\n")
+        write(os.path.join(self.run_dir, "build", "round-1", "builder-fix-1.md"), "# Builder fix 1\n")
+        self.assertEqual(clock.inner_passes_count(self.run_dir, 1), 2)
+        self.assertEqual(costs.inner_passes(self.run_dir, 1), 2)
+
+    def test_consolidate_no_silent_reversion_guard_and_min_heap_tie_breaking(self):
+        # 1. Verify min-heap topological ordering breaks ties by (parallel_group, original_index, id)
+        # and preserves transitive ordering across skipped intermediate packages!
+        pkgs_for_sort = [
+            {"id": "P10", "parallel_group": 0, "depends_on": [], "status": "done"},
+            {"id": "P2", "parallel_group": 0, "depends_on": [], "status": "done"},
+            {"id": "P_SKIP", "parallel_group": 1, "depends_on": ["P2"], "status": "skipped"},
+            {"id": "P3", "parallel_group": 0, "depends_on": ["P_SKIP"], "status": "done"},
+        ]
+        ordered = waves.topological_order_packages(pkgs_for_sort)
+        # P10 (idx 0) comes before P2 (idx 1), and P3 waits for P2 via transitive skipped P_SKIP!
+        self.assertEqual([p["id"] for p in ordered], ["P10", "P2", "P3"])
+
+        # 2. Verify mechanical no-silent-reversion guard catches when a non-dependent wave
+        # accidentally overwrites/reverts an earlier wave's file back to base!
+        repo = os.path.join(self.tmp, "reversion-repo")
+        os.makedirs(repo, exist_ok=True)
+        git(repo, "init", "-q", "-b", "main")
+        write(os.path.join(repo, "core", "a.py"), "LINE_TOP = 'base'\nLINE_MID = 0\nLINE_BOT = 'base'\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "initial base")
+
+        target = "feat-rev"
+        # P1 updates core/a.py.
+        git(repo, "checkout", "-q", "-b", target + "-wave-P1", "main")
+        write(os.path.join(repo, "core", "a.py"), "LINE_TOP = 'p1_updated'\nLINE_MID = 0\nLINE_BOT = 'base'\n")
+        write(os.path.join(repo, "tests", "test_a.py"), "def test_a():\n    assert True\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "P1 updates core/a.py")
+        p1_sha = git_out(repo, "rev-parse", "HEAD").strip()
+
+        # P2 (non-dependent, parallel_group=0, depends_on=[]) accidentally forked from P1
+        # and reverted core/a.py back to `main`'s blob while adding cli/b.py!
+        # Git's 3-way merge sees P1 as ancestor of P2 so Git merges with 0 textual conflicts!
+        git(repo, "checkout", "-q", "-b", target + "-wave-P2-bad", p1_sha)
+        write(os.path.join(repo, "core", "a.py"), "LINE_TOP = 'base'\nLINE_MID = 0\nLINE_BOT = 'base'\n")
+        write(os.path.join(repo, "cli", "b.py"), "B = 1\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "P2 adds cli/b.py but accidentally reverts core/a.py")
+
+        git(repo, "checkout", "-q", "main")
+        rev_run = os.path.join(self.fhome, "REV-1")
+        os.makedirs(rev_run, exist_ok=True)
+        write(os.path.join(rev_run, "status.json"), json.dumps({
+            "key": "REV-1", "mode": "code", "stage": "spec", "round": 1,
+            "repo": {"path": repo, "base": "main"},
+            "branch": {"name": target},
+        }))
+        write(os.path.join(rev_run, "waves.json"), json.dumps({
+            "max_files_per_package": 15,
+            "packages": [
+                {"id": "P1", "title": "Core", "parallel_group": 0, "depends_on": [],
+                 "files": ["core/a.py", "tests/test_a.py"], "claims": ["C1"],
+                 "status": "done", "branch": target + "-wave-P1"},
+                {"id": "P2", "title": "CLI", "parallel_group": 0, "depends_on": [],
+                 "files": ["cli/b.py"], "claims": ["C2"],
+                 "status": "done", "branch": target + "-wave-P2-bad"},
+            ],
+        }))
+
+        rc_rev, out_rev, _ = self.waves_cmd("consolidate", "--run", rev_run, "--repo", repo)
+        self.assertEqual(rc_rev, 2, out_rev)
+        rev_doc = json.loads(read(os.path.join(rev_run, "build", "round-1", "consolidation-conflicts.json")))
+        self.assertEqual(rev_doc["reason"], "silent_reversion")
+        self.assertEqual(rev_doc["failed_package"], "P2")
+        self.assertEqual(rev_doc["conflicting_packages"], ["P1", "P2"])
+        self.assertEqual(rev_doc["conflicting_files"], ["core/a.py"])
+        self.assertEqual(git_out(repo, "status", "--porcelain").strip(), "")
+        # Target branch must NOT have been created on silent reversion!
+        rc_ref, _, _ = waves.git_run(repo, "rev-parse", "--verify", "--quiet", "refs/heads/" + target)
+        self.assertNotEqual(rc_ref, 0)
+
+        # 3. Even when P2 DOES depend on P1, silently reverting an UNDECLARED file back to base is caught!
+        write(os.path.join(rev_run, "waves.json"), json.dumps({
+            "max_files_per_package": 15,
+            "packages": [
+                {"id": "P1", "title": "Core", "parallel_group": 0, "depends_on": [],
+                 "files": ["core/a.py", "tests/test_a.py"], "claims": ["C1"],
+                 "status": "done", "branch": target + "-wave-P1"},
+                {"id": "P2", "title": "CLI", "parallel_group": 1, "depends_on": ["P1"],
+                 "files": ["cli/b.py"], "claims": ["C2"],
+                 "status": "done", "branch": target + "-wave-P2-bad"},
+            ],
+        }))
+        rc_undec, _, _ = self.waves_cmd("consolidate", "--run", rev_run, "--repo", repo)
+        self.assertEqual(rc_undec, 2)
+
+        # 4. When dependent wave P3 (`depends_on: ["P1"]`) intentionally evolves core/a.py
+        # (both when branched from P1 AND when branched from main on a non-conflicting hunk!),
+        # consolidation PASSES cleanly!
+        git(repo, "checkout", "-q", "-b", target + "-wave-P3-from-main", "main")
+        write(os.path.join(repo, "core", "a.py"), "LINE_TOP = 'base'\nLINE_MID = 0\nLINE_BOT = 'p3_evolved'\n")
+        write(os.path.join(repo, "cli", "b.py"), "B = 2\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "P3 evolves bottom hunk of core/a.py")
+        git(repo, "checkout", "-q", "main")
+
+        write(os.path.join(rev_run, "waves.json"), json.dumps({
+            "max_files_per_package": 15,
+            "packages": [
+                {"id": "P1", "title": "Core", "parallel_group": 0, "depends_on": [],
+                 "files": ["core/a.py", "tests/test_a.py"], "claims": ["C1"],
+                 "status": "done", "branch": target + "-wave-P1"},
+                {"id": "P3", "title": "CLI + evolve", "parallel_group": 1, "depends_on": ["P1"],
+                 "files": ["core/a.py", "cli/b.py"], "claims": ["C2"],
+                 "status": "done", "branch": target + "-wave-P3-from-main"},
+            ],
+        }))
+        ok_evol = self.waves_json("consolidate", "--run", rev_run, "--repo", repo)
+        self.assertTrue(ok_evol["ok"])
+        merged_a = git_out(repo, "show", "refs/heads/" + target + ":core/a.py")
+        self.assertIn("LINE_TOP = 'p1_updated'", merged_a)
+        self.assertIn("LINE_BOT = 'p3_evolved'", merged_a)
+
+        # 5. Prior-round commits on target-branch ahead of `main` are preserved in Round 2 consolidation!
+        git(repo, "checkout", "-q", target)
+        write(os.path.join(repo, "round1_note.py"), "ROUND_1 = True\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "Round 1 commit on target")
+        r1_head = git_out(repo, "rev-parse", "HEAD").strip()
+
+        git(repo, "checkout", "-q", "-b", target + "-r2-wave-P1", r1_head)
+        write(os.path.join(repo, "r2_mod.py"), "ROUND_2 = 1\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "R2 P1")
+        git(repo, "checkout", "-q", "main")
+
+        write(os.path.join(rev_run, "status.json"), json.dumps({
+            "key": "REV-1", "mode": "code", "stage": "spec", "round": 2,
+            "repo": {"path": repo, "base": "main"},
+            "branch": {"name": target},
+        }))
+        write(os.path.join(rev_run, "waves.json"), json.dumps({
+            "max_files_per_package": 15,
+            "packages": [
+                {"id": "P1", "title": "R2 mod", "parallel_group": 0, "depends_on": [],
+                 "files": ["r2_mod.py"], "claims": ["C1"],
+                 "status": "done", "branch": target + "-r2-wave-P1"},
+            ],
+        }))
+        ok_r2 = self.waves_json("consolidate", "--run", rev_run, "--repo", repo)
+        self.assertTrue(ok_r2["ok"])
+        r2_entries = waves.read_tree_entries(repo, "refs/heads/" + target + "^{tree}")
+        self.assertIn("round1_note.py", r2_entries)
+        self.assertIn("r2_mod.py", r2_entries)
+
+        # 6. Handle commit_sha-only packages, zero-divergence wave branches, and --keep-worktrees!
+        git(repo, "checkout", "-q", "--detach", "main")
+        write(os.path.join(repo, "detached_pkg.py"), "DETACHED = 1\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "Detached commit_sha package")
+        det_sha = git_out(repo, "rev-parse", "HEAD").strip()
+        git(repo, "checkout", "-q", "main")
+        git(repo, "branch", "-f", "noop-wave", "main")
+        wt_keep = os.path.join(rev_run, "waves", "wt-P_NOOP")
+        git(repo, "worktree", "add", "-q", "--detach", wt_keep, "main")
+
+        write(os.path.join(rev_run, "waves.json"), json.dumps({
+            "max_files_per_package": 15,
+            "packages": [
+                {"id": "P_SHA", "title": "Detached sha", "parallel_group": 0, "depends_on": [],
+                 "files": ["detached_pkg.py"], "claims": ["C1"],
+                 "status": "done", "branch": None, "commit_sha": det_sha},
+                {"id": "P_NOOP", "title": "No divergence", "parallel_group": 0, "depends_on": [],
+                 "files": [], "claims": ["C2"],
+                 "status": "done", "branch": "noop-wave"},
+            ],
+        }))
+        ok_keep = self.waves_json(
+            "consolidate", "--run", rev_run, "--repo", repo,
+            "--target-branch", "feat-sha-noop", "--keep-worktrees",
+        )
+        self.assertTrue(ok_keep["ok"])
+        self.assertEqual(ok_keep["removed_worktrees"], [])
+        self.assertTrue(os.path.isdir(wt_keep))
+        self.assertIn("detached_pkg.py", waves.read_tree_entries(repo, "refs/heads/feat-sha-noop^{tree}"))
+
+
+class SplitPrTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="factory-split-pr-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.fhome = os.path.join(self.tmp, "home")
+        self.run_dir = os.path.join(self.fhome, "TOY-1")
+        os.makedirs(self.run_dir, exist_ok=True)
+
+    def init_repo(self, name="repo"):
+        repo = os.path.join(self.tmp, name)
+        os.makedirs(repo, exist_ok=True)
+        git(repo, "init", "-q", "-b", "main")
+        return repo
+
+    def split_cmd(self, *args):
+        return run_script("split_pr.py", *args)
+
+    def split_json(self, *args):
+        code, out, err = self.split_cmd(*args)
+        self.assertEqual(code, 0, out + err)
+        return json.loads(out)
+
+    def clock_json(self, subcmd, *args):
+        code, out, err = run_script("clock.py", subcmd, "--run", self.run_dir, *args)
+        self.assertEqual(code, 0, out + err)
+        return json.loads(out)
+
+    def test_codeowners_and_hierarchical_owners_parsing(self):
+        repo = self.init_repo("owners-repo")
+        write(
+            os.path.join(repo, ".github", "CODEOWNERS"),
+            "# Global fallback\n"
+            "* @default-team\n"
+            "*.sql @dba-team\n"
+            "/Makefile @build-team\n"
+            "docs/ @docs-team\n"
+            "docs/getting\\ started.md @docs-writers\n"
+            "single/*.py @single-seg\n"
+            "**/deep/*.py @deep-team\n"
+            "a/**/b @ab-team\n"
+            "[Platform]\n"
+            "/src/core/ @core-team @Alice\n"
+            "/src/core/special.py @special-owner\n"
+            "^[OptionalSection] @sec-default\n"
+            "/src/opt/file.py\n"
+            "[Generated]\n"
+            "/src/generated/\n",
+        )
+        # Root OWNERS, nested YAML OWNERS, and isolated OWNERS with set noparent + per-file.
+        write(os.path.join(repo, "OWNERS"), "@root-owner\n")
+        write(
+            os.path.join(repo, "src", "core", "OWNERS"),
+            "owners:\n  - @core-owner\napprovers:\n  - alice\nreviewers:\n  - @core-reviewer\n"
+            "labels:\n  - area/core\nper-file hotfix.py=@hotfix-lead, @core-team\n",
+        )
+        write(
+            os.path.join(repo, "src", "isolated", "OWNERS"),
+            "set noparent\n@iso-team\nuser@example.com\nper-file secret.py=set noparent\nper-file secret.py=@sec-lead\n",
+        )
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "seed owner files")
+        head_sha = git_out(repo, "rev-parse", "HEAD").strip()
+
+        resolver = split_pr.RepoOwnerResolver(repo, head_sha)
+        self.assertEqual(resolver.codeowners_path, ".github/CODEOWNERS")
+
+        def owners_of(path):
+            keys, _ = resolver.resolve_file(path)
+            return resolver.registry.display_list(keys)
+
+        # Anchored `/Makefile` matches root Makefile, while `sub/Makefile` falls back to `*`.
+        self.assertEqual(owners_of("Makefile"), ["@root-owner", "@build-team"])
+        self.assertEqual(owners_of("sub/Makefile"), ["@root-owner", "@default-team"])
+
+        # Extension, unanchored `docs/`, escaped spaces, `**/deep`, and `a/**/b`.
+        self.assertEqual(owners_of("db/query.sql"), ["@root-owner", "@dba-team"])
+        self.assertEqual(owners_of("docs/guide.md"), ["@root-owner", "@docs-team"])
+        self.assertEqual(owners_of("sub/docs/guide.md"), ["@root-owner", "@docs-team"])
+        self.assertEqual(owners_of("docs/getting started.md"), ["@root-owner", "@docs-writers"])
+        self.assertEqual(owners_of("single/top.py"), ["@root-owner", "@single-seg"])
+        self.assertEqual(owners_of("single/nested/top.py"), ["@root-owner", "@default-team"])
+        self.assertEqual(owners_of("x/y/deep/mod.py"), ["@root-owner", "@deep-team"])
+        self.assertEqual(owners_of("a/b/item.txt"), ["@root-owner", "@ab-team"])
+        self.assertEqual(owners_of("a/x/y/b/item.txt"), ["@root-owner", "@ab-team"])
+
+        # Last-match-wins override + empty-owner rule clearing CODEOWNERS ownership!
+        # Also verifies case-insensitive deduplication (`alice` in OWNERS + `@Alice` in CODEOWNERS -> `@Alice`)
+        # and ignores non-owner YAML sections like `labels:`.
+        self.assertEqual(
+            owners_of("src/core/engine.py"),
+            ["@core-owner", "@Alice", "@core-reviewer", "@root-owner", "@core-team"],
+        )
+        self.assertEqual(
+            owners_of("src/core/special.py"),
+            ["@core-owner", "@Alice", "@core-reviewer", "@root-owner", "@special-owner"],
+        )
+        # per-file rule in src/core/OWNERS takes top precedence before directory owners!
+        self.assertEqual(
+            owners_of("src/core/hotfix.py")[0:2],
+            ["@hotfix-lead", "@core-team"],
+        )
+        # GitLab section default owner vs empty-owner reset rule under section without defaults.
+        self.assertEqual(owners_of("src/opt/file.py"), ["@root-owner", "@sec-default"])
+        self.assertEqual(
+            owners_of("src/generated/out.py"),
+            ["@root-owner"],
+            "empty-owner CODEOWNERS rule clears @default-team while keeping root OWNERS",
+        )
+
+        # `set noparent` in src/isolated/OWNERS blocks walking up to root OWNERS!
+        # Note src/isolated/app.py still gets `* @default-team` from CODEOWNERS after OWNERS.
+        self.assertEqual(
+            owners_of("src/isolated/app.py"),
+            ["@iso-team", "user@example.com", "@default-team"],
+        )
+        # `per-file secret.py=set noparent` restricts OWNERS to per-file owners only!
+        self.assertEqual(
+            owners_of("src/isolated/secret.py"),
+            ["@sec-lead", "@default-team"],
+        )
+
+    def test_plan_test_pairing_needs_split_max_files_and_minimal_set_cover_reviewers(self):
+        repo = self.init_repo("plan-repo")
+        write(
+            os.path.join(repo, ".github", "CODEOWNERS"),
+            "/src/core/ @core-team\n"
+            "/src/api/ @api-team\n"
+            "/src/ui/ @ui-team\n"
+            "/tests/ @qa-team\n",
+        )
+        write(os.path.join(repo, "README.md"), "# Toy\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "initial")
+
+        # 1. Small single-owner change with separate `src/` and `tests/` paths:
+        # `tests/test_foo.py` pairs with `src/core/foo.py` -> 1 atomic unit, needs_split: False!
+        git(repo, "checkout", "-q", "-b", "feat-small")
+        write(os.path.join(repo, "src", "core", "foo.py"), "def foo():\n    return 1\n")
+        write(os.path.join(repo, "tests", "test_foo.py"), "def test_foo():\n    assert True\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "add foo and test")
+
+        plan_small_path = os.path.join(self.run_dir, "split-plan-small.json")
+        res_small = self.split_json("plan", "--repo", repo, "--base", "main", "--out", plan_small_path)
+        self.assertFalse(res_small["needs_split"])
+        self.assertEqual(res_small["slices"], 1)
+        plan_small = json.loads(read(plan_small_path))
+        self.assertEqual(len(plan_small["slices"]), 1)
+        self.assertEqual(plan_small["slices"][0]["files"], ["src/core/foo.py", "tests/test_foo.py"])
+        self.assertEqual(plan_small["slices"][0]["reviewers"], ["@core-team", "@qa-team"])
+
+        # 2. Disjoint owner groups (@core-team, @api-team, @ui-team) -> needs_split: True,
+        # ordered bottom-up (core -> api -> ui), with tests co-located alongside their source files!
+        git(repo, "checkout", "-q", "-b", "feat-disjoint", "main")
+        write(os.path.join(repo, "src", "ui", "view.tsx"), "export const View = () => null;\n")
+        write(os.path.join(repo, "tests", "test_view.tsx"), "test('view', () => {});\n")
+        write(os.path.join(repo, "src", "api", "handler.py"), "def handle():\n    return 200\n")
+        write(os.path.join(repo, "tests", "test_handler.py"), "def test_handle():\n    pass\n")
+        write(os.path.join(repo, "src", "core", "model.py"), "class Model:\n    pass\n")
+        write(os.path.join(repo, "tests", "fixtures", "model_fixture.json"), "{}\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "multi-layer change")
+
+        plan_disj_path = os.path.join(self.run_dir, "split-plan-disjoint.json")
+        res_disj = self.split_json("plan", "--repo", repo, "--base", "main", "--out", plan_disj_path)
+        self.assertTrue(res_disj["needs_split"])
+        plan_disj = json.loads(read(plan_disj_path))
+        self.assertEqual([s["id"] for s in plan_disj["slices"]], ["S1", "S2", "S3"])
+        self.assertEqual([s["base_slice"] for s in plan_disj["slices"]], [None, "S1", "S2"])
+        # S1 is foundational (core + model_fixture), S2 is middle (api + test_handler), S3 is surface (ui + test_view)!
+        self.assertEqual(plan_disj["slices"][0]["files"], ["src/core/model.py", "tests/fixtures/model_fixture.json"])
+        self.assertEqual(plan_disj["slices"][1]["files"], ["src/api/handler.py", "tests/test_handler.py"])
+        self.assertEqual(plan_disj["slices"][2]["files"], ["src/ui/view.tsx", "tests/test_view.tsx"])
+
+        # 3. Single owner exceeding --max-files -> needs_split: True, keeping source+test pairs intact!
+        git(repo, "checkout", "-q", "-b", "feat-many", "main")
+        for idx in (1, 2, 3):
+            write(os.path.join(repo, "src", "core", "m%d.py" % idx), "X = %d\n" % idx)
+            write(os.path.join(repo, "src", "core", "test_m%d.py" % idx), "assert True\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "6 files in core")
+
+        plan_many_path = os.path.join(self.run_dir, "split-plan-many.json")
+        plan_many_res = self.split_json(
+            "plan", "--repo", repo, "--base", "main", "--max-files", "4", "--out", plan_many_path
+        )
+        self.assertTrue(plan_many_res["needs_split"])
+        plan_many = json.loads(read(plan_many_path))
+        self.assertEqual(len(plan_many["slices"]), 2)
+        self.assertLessEqual(len(plan_many["slices"][0]["files"]), 4)
+        self.assertLessEqual(len(plan_many["slices"][1]["files"]), 4)
+        # Every m<k>.py and test_m<k>.py must live in the same slice!
+        for idx in (1, 2, 3):
+            src_f = "src/core/m%d.py" % idx
+            tst_f = "src/core/test_m%d.py" % idx
+            containing = [s["id"] for s in plan_many["slices"] if src_f in s["files"] or tst_f in s["files"]]
+            self.assertEqual(len(containing), 1, "pair %d split across slices: %r" % (idx, containing))
+
+        # 4. Minimal set-cover `reviewers` picks `@alice` alone when `@alice` co-owns all files
+        # alongside distinct secondary owners (`@bob`, `@charlie`, `@dave`)!
+        git(repo, "checkout", "-q", "-b", "feat-setcover", "main")
+        write(
+            os.path.join(repo, ".github", "CODEOWNERS"),
+            "/pkg/a.py @bob @alice\n"
+            "/pkg/b.py @charlie @alice\n"
+            "/pkg/c.py @dave @alice\n"
+            ".github/CODEOWNERS @alice\n",
+        )
+        write(os.path.join(repo, "pkg", "a.py"), "A = 1\n")
+        write(os.path.join(repo, "pkg", "b.py"), "B = 2\n")
+        write(os.path.join(repo, "pkg", "c.py"), "C = 3\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "co-owned files")
+
+        plan_cov_path = os.path.join(self.run_dir, "split-plan-cov.json")
+        self.split_json("plan", "--repo", repo, "--base", "main", "--out", plan_cov_path)
+        plan_cov = json.loads(read(plan_cov_path))
+        self.assertFalse(plan_cov["needs_split"], "overlapping co-owner @alice means non-disjoint owners")
+        self.assertEqual(plan_cov["reviewers"], ["@alice"])
+        self.assertEqual(plan_cov["slices"][0]["reviewers"], ["@alice"])
+        self.assertEqual(set(plan_cov["owners"]), {"@alice", "@bob", "@charlie", "@dave"})
+
+    def test_apply_stacked_branches_byte_identical_tip_executable_mode_deletion_and_render_stack(self):
+        repo = self.init_repo("apply-repo")
+        write(
+            os.path.join(repo, ".github", "CODEOWNERS"),
+            "/src/core/ @core-team\n"
+            "/scripts/ @ops-team\n"
+            "/ui/ @ui-team\n",
+        )
+        write(os.path.join(repo, "src", "core", "config.py"), "VERSION = 1\n")
+        write(os.path.join(repo, "ui", "legacy_widget.tsx"), "export const Legacy = 1;\n")
+        write(os.path.join(repo, "ui", "app.tsx"), "export const App = 1;\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "base commit")
+        main_sha = git_out(repo, "rev-parse", "main").strip()
+
+        # Build multi-slice branch: modify core + test, add 0755 executable script, modify ui + delete legacy_widget.tsx.
+        git(repo, "checkout", "-q", "-b", "feat-stack")
+        write(os.path.join(repo, "src", "core", "config.py"), "VERSION = 2\n")
+        write(os.path.join(repo, "src", "core", "test_config.py"), "from .config import VERSION\nassert VERSION == 2\n")
+        script_path = os.path.join(repo, "scripts", "health_check.sh")
+        write(script_path, "#!/usr/bin/env bash\necho ok\n")
+        os.chmod(script_path, 0o755)
+        write(os.path.join(repo, "ui", "app.tsx"), "export const App = 2;\n")
+        os.remove(os.path.join(repo, "ui", "legacy_widget.tsx"))
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "full feature across 3 owner layers")
+        source_head = git_out(repo, "rev-parse", "feat-stack").strip()
+        source_tree = git_out(repo, "rev-parse", "feat-stack^{tree}").strip()
+
+        plan_path = os.path.join(self.run_dir, "split-plan.json")
+        slices_path = os.path.join(self.run_dir, "slices.json")
+        plan_res = self.split_json("plan", "--repo", repo, "--base", "main", "--head", "feat-stack", "--out", plan_path)
+        self.assertTrue(plan_res["needs_split"])
+        self.assertEqual(plan_res["slices"], 3)
+
+        # Tampered plan missing a file must fail without creating slice branches!
+        bad_plan_path = os.path.join(self.tmp, "bad-plan.json")
+        bad_plan = json.loads(read(plan_path))
+        bad_plan["slices"][0]["files"].pop()
+        write(bad_plan_path, json.dumps(bad_plan))
+        bad_code, _, bad_err = self.split_cmd(
+            "apply", "--repo", repo, "--base", "main", "--source-branch", "feat-stack",
+            "--plan", bad_plan_path, "--out", os.path.join(self.tmp, "bad-slices.json"),
+        )
+        self.assertNotEqual(bad_code, 0)
+        self.assertIn("MISSING_FILES", bad_err)
+
+        # Apply valid 3-slice plan while feat-stack is checked out in `repo`.
+        apply_res = self.split_json(
+            "apply", "--repo", repo, "--base", "main",
+            "--source-branch", "feat-stack", "--plan", plan_path, "--out", slices_path,
+        )
+        self.assertTrue(apply_res["verified_identical"])
+
+        # Working tree and checked-out branch of `repo` are completely undisturbed!
+        self.assertEqual(git_out(repo, "status", "--porcelain"), "")
+        self.assertEqual(git_out(repo, "rev-parse", "--abbrev-ref", "HEAD").strip(), "feat-stack")
+
+        slices_doc = json.loads(read(slices_path))
+        self.assertTrue(slices_doc["verified_identical"])
+        self.assertEqual(slices_doc["base"], "main")
+        self.assertEqual(slices_doc["base_sha"], main_sha)
+        self.assertEqual(slices_doc["source_head"], source_head)
+        self.assertEqual([s["branch"] for s in slices_doc["slices"]],
+                         ["feat-stack-s1", "feat-stack-s2", "feat-stack-s3"])
+        self.assertEqual([s["base_branch"] for s in slices_doc["slices"]],
+                         ["main", "feat-stack-s1", "feat-stack-s2"])
+
+        # Verify commit parentage and cumulative tree contents of s1, s2, s3!
+        s1_parent = git_out(repo, "rev-parse", "feat-stack-s1^").strip()
+        s2_parent = git_out(repo, "rev-parse", "feat-stack-s2^").strip()
+        s3_parent = git_out(repo, "rev-parse", "feat-stack-s3^").strip()
+        self.assertEqual(s1_parent, main_sha)
+        self.assertEqual(s2_parent, slices_doc["slices"][0]["head_sha"])
+        self.assertEqual(s3_parent, slices_doc["slices"][1]["head_sha"])
+
+        # s1 has ONLY slice 1 changes vs main; legacy_widget.tsx still present, script absent.
+        s1_diff = sorted(git_out(repo, "diff", "--name-only", "main..feat-stack-s1").splitlines())
+        self.assertEqual(s1_diff, ["src/core/config.py", "src/core/test_config.py"])
+        s1_ls = git_out(repo, "ls-tree", "-r", "feat-stack-s1")
+        self.assertIn("ui/legacy_widget.tsx", s1_ls)
+        self.assertNotIn("scripts/health_check.sh", s1_ls)
+
+        # s2 adds scripts/health_check.sh with 100755 executable mode preserved!
+        s2_diff = sorted(git_out(repo, "diff", "--name-only", "feat-stack-s1..feat-stack-s2").splitlines())
+        self.assertEqual(s2_diff, ["scripts/health_check.sh"])
+        s2_script_entry = git_out(repo, "ls-tree", "feat-stack-s2", "scripts/health_check.sh").strip()
+        self.assertTrue(s2_script_entry.startswith("100755 blob "), s2_script_entry)
+
+        # s3 modifies ui/app.tsx and deletes ui/legacy_widget.tsx; s3^{tree} == feat-stack^{tree}!
+        s3_tree = git_out(repo, "rev-parse", "feat-stack-s3^{tree}").strip()
+        self.assertEqual(s3_tree, source_tree, "tip slice tree must equal source-branch tree byte-for-byte")
+        self.assertNotIn("ui/legacy_widget.tsx", git_out(repo, "ls-tree", "-r", "feat-stack-s3"))
+
+        # Stamp PR numbers and states via render-stack and verify cross-linked ## Stack markdown!
+        rendered = self.split_json(
+            "render-stack", "--slices", slices_path,
+            "--set-pr", "S1=11,S2=12,S3=13",
+            "--set-state", "S1=merged",
+        )
+        for idx, sl in enumerate(rendered["slices"]):
+            body = sl["pr_body_stack"]
+            self.assertTrue(body.startswith("## Stack\n\n"))
+            self.assertIn("#11", body)
+            self.assertIn("#12", body)
+            self.assertIn("#13", body)
+            self.assertIn("(merged)", body)
+            stack_lines = [l for l in body.splitlines() if re.match(r"^\d+\.", l)]
+            self.assertEqual(len(stack_lines), 3)
+            for l_i, line in enumerate(stack_lines):
+                if l_i == idx:
+                    self.assertIn("👈 THIS PR", line)
+                else:
+                    self.assertNotIn("👈 THIS PR", line)
+
+        # Verify custom `--branch-prefix` also materializes byte-identical tip tree cleanly!
+        pref_slices_path = os.path.join(self.run_dir, "pref-slices.json")
+        pref_res = self.split_json(
+            "apply", "--repo", repo, "--base", "main",
+            "--source-branch", "feat-stack", "--plan", plan_path,
+            "--out", pref_slices_path, "--branch-prefix", "stack/",
+        )
+        self.assertTrue(pref_res["verified_identical"])
+        self.assertEqual([s["branch"] for s in pref_res["slices"]], ["stack/s1", "stack/s2", "stack/s3"])
+        self.assertEqual(git_out(repo, "rev-parse", "stack/s3^{tree}").strip(), source_tree)
+
+    def test_clock_split_gate_decline_and_bottom_up_sequential_slice_merge_blocker(self):
+        # 1. `stage: pr` with split-plan.json (needs_split=True) and "split" in gates -> open_gate(split).
+        write(os.path.join(self.run_dir, "split-plan.json"), json.dumps({
+            "needs_split": True,
+            "slices": [{"id": "S1", "files": ["a.py"]}, {"id": "S2", "files": ["b.py"]}],
+        }))
+        base_status = {
+            "key": "TOY-1",
+            "mode": "code",
+            "stage": "pr",
+            "round": 1,
+            "lane": None,
+            "branch": {"name": "feat-toy-1", "pushed_sha": "abc12345"},
+            "pr": {"number": None, "url": None, "draft": True, "ready_at": None, "merged_sha": None},
+            "nurse": {"done": True, "passes": 2, "last_head": "abc12345", "retries": {}, "blocked": None},
+            "sanity": {"verdict": "MATCH", "head": "abc12345", "body_hash": "h", "checked_at": "2026-01-01T01:00:00Z"},
+            "review": {"last_seen": None, "open_items": 0, "approvals": 1, "required_approvals": 1},
+            "gates": ["split", "merge"],
+            "pending_gate": None,
+            "instructions": [],
+            "history": [{"ts": "2026-01-01T00:00:00Z", "event": "created"}],
+        }
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(base_status))
+        dec_gate = self.clock_json("decide")
+        self.assertEqual((dec_gate["action"], dec_gate["gate"], dec_gate["next_stage"]),
+                         ("open_gate", "split", "gated"))
+
+        # Transition to gated(split), then decline via `single` instruction -> records `split declined` and create_pr!
+        self.clock_json("transition", "--to", "gated", "--pending-gate", "split")
+        gated_doc = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        gated_doc["instructions"].append("single")
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(gated_doc))
+        burst_declined = self.clock_json("burst", "--apply", "--now", "2026-01-01T00:10:00Z")
+        self.assertEqual((burst_declined["final_stage"], burst_declined["stopped_on"]), ("pr", "create_pr"))
+        after_decline = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        self.assertTrue(any(h["event"] == "split declined" for h in after_decline["history"]))
+
+        # 2. Sequential bottom-up merge ordering across slices.json in both `nurse` and `merge` stages!
+        write(os.path.join(self.run_dir, "slices.json"), json.dumps({
+            "source_branch": "feat-toy-1",
+            "base": "main",
+            "slices": [
+                {"id": "S1", "branch": "feat-toy-1-s1", "base_branch": "main", "pr_number": 101, "state": "open"},
+                {"id": "S2", "branch": "feat-toy-1-s2", "base_branch": "feat-toy-1-s1", "pr_number": 102, "state": "open"},
+            ],
+        }))
+        write(os.path.join(self.run_dir, "nurse", "log.md"), "2026-01-01T01:10:00Z pass=2 head=abc1234 green\n")
+
+        # Bottom slice S1 has no predecessor -> merge-ready!
+        s1_status = dict(base_status, stage="merge", gates=[], branch={"name": "feat-toy-1-s1", "pushed_sha": "abc12345"},
+                         pr={"number": 101, "url": "https://example.test/pull/101", "draft": False,
+                             "ready_at": "2026-01-01T01:05:00Z", "merged_sha": None})
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(s1_status))
+        self.assertEqual(self.clock_json("decide")["action"], "merge")
+
+        # Slice S2 in `nurse` while S1 is still `open` -> blocked by `predecessor slice S1 not yet merged`!
+        s2_nurse = dict(base_status, stage="nurse", gates=[], branch={"name": "feat-toy-1-s2", "pushed_sha": "abc12345"},
+                        pr={"number": 102, "url": "https://example.test/pull/102", "draft": False,
+                            "ready_at": "2026-01-01T01:05:00Z", "merged_sha": None})
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(s2_nurse))
+        dec_s2_nurse = self.clock_json("decide")
+        self.assertEqual(dec_s2_nurse["action"], "wait_nurse")
+        self.assertIn("predecessor slice S1 not yet merged", dec_s2_nurse["blockers"])
+
+        # Slice S2 in `merge` while S1 is still `open` -> blocked by `predecessor slice S1 not yet merged`!
+        s2_merge = dict(s2_nurse, stage="merge")
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(s2_merge))
+        dec_s2_merge = self.clock_json("decide")
+        self.assertEqual(dec_s2_merge["action"], "wait_nurse")
+        self.assertIn("predecessor slice S1 not yet merged", dec_s2_merge["blockers"])
+
+        # Mark S1 `merged` via split_pr.py render-stack -> S2 unblocks in both `nurse` and `merge`!
+        self.split_json("render-stack", "--slices", os.path.join(self.run_dir, "slices.json"), "--set-state", "S1=merged")
+        self.assertEqual(self.clock_json("decide")["action"], "merge")
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(s2_nurse))
+        self.assertEqual(self.clock_json("decide")["action"], "merge")
+
+
+class DashboardTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="factory-dash-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.fhome = os.path.join(self.tmp, "fhome")
+
+    def dash(self, *args):
+        return run_script("dashboard.py", "--home", self.fhome, *args)
+
+    def test_empty_factory_home_renders_clean_markdown_and_self_contained_html(self):
+        os.makedirs(self.fhome, exist_ok=True)
+        code, out, err = self.dash("--now", "2026-12-17T10:00:00Z")
+        self.assertEqual(code, 0, out + err)
+
+        md_path = os.path.join(self.fhome, "_dashboard.md")
+        html_path = os.path.join(self.fhome, "_dashboard.html")
+        self.assertTrue(os.path.isfile(md_path))
+        self.assertTrue(os.path.isfile(html_path))
+        self.assertEqual(out, read(md_path))
+        self.assertIn("# Factory — 2026-12-17T10:00:00Z", out)
+        self.assertIn("Idle.", out)
+        for heading in ("## Needs you", "## Running", "## Waiting on others", "## Epics", "## Recently done"):
+            self.assertNotIn(heading, out)
+
+        html_doc = read(html_path)
+        self.assertIn("<svg", html_doc)
+        self.assertIn("PLAN", html_doc)
+        self.assertIn("BUILD &amp; VERIFY", html_doc)
+        self.assertIn("SHIP", html_doc)
+        self.assertIsNone(re.search(r"https?://", html_doc))
+
+        jcode, jout, jerr = self.dash("--json", "--now", "2026-12-17T10:00:00Z")
+        self.assertEqual(jcode, 0, jout + jerr)
+        jdoc = json.loads(jout)
+        self.assertEqual(jdoc["resumable"], [])
+        self.assertEqual(jdoc["kpis"]["needs_you"], 0)
+
+    def test_multi_run_fixture_markdown_lattice_svg_resumable_and_xss_safety(self):
+        now_iso = "2026-12-17T12:00:00Z"
+        write(os.path.join(self.fhome, "config.json"), json.dumps({
+            "profile": "discovered",
+            "front_door": "/factory",
+            "budget": {"max_cost_usd": 5.0, "max_agent_spawns": 60, "max_wall_minutes": 240, "max_rounds": 5},
+            "pending_questions": [{"key": "default_project", "question": "Pick default project",
+                                   "resume": "/factory config default project CORE"}],
+        }))
+        write(os.path.join(self.fhome, "profile.md"), (
+            "# Profile: discovered\n"
+            "generated: 2026-12-10T00:00:00Z  by: /factory  harness: cursor\n\n"
+            "## Gaps\n"
+            "- obs: none -> deploy-sentinel skipped\n"
+        ))
+        write(os.path.join(self.fhome, "_heartbeat.json"), json.dumps({
+            "last_tick": "2026-12-17T11:55:00Z",
+            "loop": "started",
+            "last_view": "2026-12-16T00:00:00Z",
+        }))
+        write(os.path.join(self.fhome, "_lessons", "INDEX.md"), (
+            "# Lessons index\nupdated: 2026-12-17T11:00:00Z\n\n"
+            "## Applied\n"
+            "- 2026-12-17 burn_in_runs: 6 — flake caught on third pass\n"
+        ))
+        write(os.path.join(self.fhome, "_epics", "EP-1", "status.json"), json.dumps({
+            "key": "EP-1", "mode": "epic", "stage": "dispatching",
+            "ticket": {"summary": "Queue rollout"},
+        }))
+        write(os.path.join(self.fhome, "_epics", "EP-1", "graph.json"), json.dumps({
+            "epic": "EP-1",
+            "nodes": [
+                {"key": "DONE-2", "status": "done", "ready": False, "gate_on_ready": False},
+                {"key": "CORE-7", "status": "open", "ready": True, "gate_on_ready": False},
+                {"key": "EP-3", "status": "open", "ready": True, "gate_on_ready": False},
+                {"key": "EP-4", "status": "open", "ready": False, "gate_on_ready": False},
+                {"key": "EP-5", "status": "open", "ready": True, "gate_on_ready": True},
+            ],
+        }))
+
+        # Run 1 (UP-41): escalated + malicious XSS summary + rebased USD & subsession spawns + ledger + spec
+        xss_summary = 'Fix upload </script><img src=x onerror=alert(1)> & retry'
+        up_dir = os.path.join(self.fhome, "UP-41")
+        write(os.path.join(up_dir, "status.json"), json.dumps({
+            "key": "UP-41",
+            "mode": "code",
+            "stage": "escalated",
+            "round": 3,
+            "lane": "fix",
+            "ticket": {"summary": xss_summary, "size": "M"},
+            "costs": {
+                "spawns": 18,
+                "wall_minutes": 75,
+                "cost_usd": 3.40,
+                "baseline_spawns": 12,
+                "baseline_wall_minutes": 50,
+                "baseline_cost_usd": 2.15,
+                "baseline_rounds": 2,
+                "by_isolation": {"subagent": 4, "subsession": 14, "same-session": 1},
+            },
+            "instructions": [],
+            "history": [{"ts": "2026-12-17T11:30:00Z", "event": "escalated"}],
+        }))
+        write(os.path.join(up_dir, "spec.md"), SPEC)
+        write(os.path.join(up_dir, "escalation.md"), (
+            "# Escalation: UP-41\n\n## Why\nC2 failed twice.\n\n"
+            "## Unblocking question\nShould empty upload return exit 2 or 0?\n"
+        ))
+        write(os.path.join(up_dir, "verification", "ledger.json"), json.dumps({
+            "c2-empty-upload": {"claim": "C2", "rounds": [2, 3], "status": "open", "ticket": None},
+        }))
+
+        # Run 2 (CORE-7): spec with waves.json (P1 done, P2 & P3 ready in wave 1) and rigor: "strict"
+        core_dir = os.path.join(self.fhome, "CORE-7")
+        write(os.path.join(core_dir, "status.json"), json.dumps({
+            "key": "CORE-7",
+            "mode": "code",
+            "rigor": "strict",
+            "stage": "spec",
+            "round": 1,
+            "lane": None,
+            "ticket": {"summary": "Core wave refactor", "size": "L"},
+            "costs": {"spawns": 5, "wall_minutes": 18, "cost_usd": 0.95,
+                      "by_isolation": {"subagent": 2, "subsession": 3, "same-session": 0}},
+            "history": [{"ts": "2026-12-17T11:40:00Z", "event": "spec start round=1"}],
+        }))
+        write(os.path.join(core_dir, "spec.md"), SPEC)
+        write(os.path.join(core_dir, "waves.json"), json.dumps({
+            "max_files_per_package": 15,
+            "packages": [
+                {"id": "P1", "title": "Base", "parallel_group": 0, "depends_on": [],
+                 "status": "done", "files": ["src/base.py"], "claims": ["C1"]},
+                {"id": "P2", "title": "API", "parallel_group": 1, "depends_on": ["P1"],
+                 "status": "pending", "files": ["src/api.py"], "claims": ["C2"]},
+                {"id": "P3", "title": "CLI", "parallel_group": 1, "depends_on": ["P1"],
+                 "status": "pending", "files": ["src/cli.py"], "claims": ["C5"]},
+            ],
+        }))
+
+        # Run 3 (UI-19): nurse with slices.json (S1 merged #101, S2 open #102 with @ui-team), sanity MATCH
+        ui_dir = os.path.join(self.fhome, "UI-19")
+        write(os.path.join(ui_dir, "status.json"), json.dumps({
+            "key": "UI-19",
+            "mode": "code",
+            "stage": "nurse",
+            "round": 1,
+            "branch": {"name": "feat-ui-19-s2", "pushed_sha": "abc12345"},
+            "pr": {"number": 102, "draft": False, "ready_at": "2026-12-17T11:00:00Z", "merged_sha": None},
+            "nurse": {"done": True, "passes": 2, "last_head": "abc12345", "retries": {}, "blocked": None},
+            "sanity": {"verdict": "MATCH", "head": "abc12345", "body_hash": "h", "checked_at": "2026-12-17T11:05:00Z"},
+            "review": {"open_items": 0, "approvals": 0, "required_approvals": 1},
+            "gates": ["merge"],
+            "costs": {"spawns": 7, "wall_minutes": 30, "cost_usd": 1.10},
+            "history": [{"ts": "2026-12-17T11:10:00Z", "event": "nurse pass"}],
+        }))
+        write(os.path.join(ui_dir, "nurse", "log.md"), "2026-12-17T11:10:00Z pass=2 head=abc12345 green\n")
+        write(os.path.join(ui_dir, "slices.json"), json.dumps({
+            "source_branch": "feat-ui-19",
+            "base": "main",
+            "slices": [
+                {"id": "S1", "title": "Core", "branch": "feat-ui-19-s1", "base_branch": "main",
+                 "pr_number": 101, "state": "merged", "owners": ["@core-team"], "reviewers": ["@core-team"],
+                 "files": ["src/core.py"]},
+                {"id": "S2", "title": "UI", "branch": "feat-ui-19-s2", "base_branch": "feat-ui-19-s1",
+                 "pr_number": 102, "state": "open", "owners": ["@ui-team"], "reviewers": ["@ui-team"],
+                 "files": ["ui/view.tsx"]},
+            ],
+        }))
+
+        # Run 4 (DONE-2): done (even with old lock, done is never resumable) + PARK-3 with expired lock > 2h
+        done_dir = os.path.join(self.fhome, "DONE-2")
+        write(os.path.join(done_dir, "status.json"), json.dumps({
+            "key": "DONE-2",
+            "mode": "code",
+            "stage": "done",
+            "round": 2,
+            "pr": {"number": 88, "draft": False, "merged_sha": "deadbeef"},
+            "sentinel": {"passes": 3},
+            "lock": {"owner": "old-worker", "since": "2026-12-17T06:00:00Z"},
+            "costs": {"spawns": 9, "wall_minutes": 42, "cost_usd": 1.50},
+            "history": [{"ts": "2026-12-17T09:00:00Z", "event": "transition learn -> done"}],
+        }))
+        write(os.path.join(done_dir, "verification", "soak.json"), json.dumps({
+            "wait_minutes": 60, "started_at": "2026-12-17T07:30:00Z", "settled": True, "settled_at": "2026-12-17T08:30:00Z",
+        }))
+
+        park_dir = os.path.join(self.fhome, "PARK-3")
+        write(os.path.join(park_dir, "status.json"), json.dumps({
+            "key": "PARK-3",
+            "mode": "code",
+            "stage": "prepare",
+            "round": 1,
+            "ticket": {"summary": "Stalled worker run", "size": "S"},
+            "lock": {"owner": "host-1:999", "since": "2026-12-17T08:00:00Z"},
+            "costs": {"spawns": 1, "wall_minutes": 5, "cost_usd": 0.10},
+            "history": [{"ts": "2026-12-17T08:00:00Z", "event": "created"}],
+        }))
+
+        code, md_out, err = self.dash("--now", now_iso)
+        self.assertEqual(code, 0, md_out + err)
+
+        # Verify section ordering: Needs you comes first!
+        needs_pos = md_out.index("## Needs you")
+        running_pos = md_out.index("## Running")
+        waiting_pos = md_out.index("## Waiting on others")
+        epics_pos = md_out.index("## Epics")
+        done_pos = md_out.index("## Recently done")
+        self.assertLess(needs_pos, running_pos)
+        self.assertLess(running_pos, waiting_pos)
+        self.assertLess(waiting_pos, epics_pos)
+        self.assertLess(epics_pos, done_pos)
+
+        # UP-41 under Needs you with question & exact copyable resume command
+        self.assertIn("| UP-41 | escalated | Should empty upload return exit 2 or 0? | `/factory UP-41 \"<answer>\" && /factory UP-41 go` |", md_out)
+        # CORE-7 under Running with strict rigor and wave summary
+        self.assertIn("| CORE-7 | code | strict | spec | 1 | waves 1/3 done (ready: P2,P3) |", md_out)
+        # UI-19 under Waiting on others with S1/S2 stack, MATCH sanity, and @ui-team
+        self.assertIn("| UI-19 | S1:#101(merged), S2:#102(open) | green | MATCH | 0 open, @core-team @ui-team | 0/1 |", md_out)
+        # Epics, Gaps, Learned, Recently done
+        self.assertIn("| EP-1 | 1 | 1 | 1 | 1 | 1 |", md_out)
+        self.assertIn("obs: none -> deploy-sentinel skipped", md_out)
+        self.assertIn("burn_in_runs: 6", md_out)
+        self.assertIn("| DONE-2 |", md_out)
+
+        # HTML assertions: self-contained, sheared plates, wave nodes, slice lanes, budget bars, XSS escaping
+        html_doc = read(os.path.join(self.fhome, "_dashboard.html"))
+        self.assertIn("<svg", html_doc)
+        self.assertIn("PLAN", html_doc)
+        self.assertIn("BUILD &amp; VERIFY", html_doc)
+        self.assertIn("SHIP", html_doc)
+        self.assertIn('data-node="wave:P1"', html_doc)
+        self.assertIn('data-node="wave:P2"', html_doc)
+        self.assertIn('data-node="wave:P3"', html_doc)
+        self.assertIn('data-node="slice:S1"', html_doc)
+        self.assertIn('data-node="slice:S2"', html_doc)
+        self.assertIn("rebased window", html_doc)
+        self.assertIn("subsession 14", html_doc)
+        self.assertIn("Copy Resume Command", html_doc)
+        self.assertIsNone(re.search(r"https?://", html_doc))
+        self.assertNotIn("</script><img", html_doc)
+
+        m_script = re.search(
+            r'<script id="factory-lattice-data" type="application/json">(.*?)</script>',
+            html_doc,
+            re.S,
+        )
+        self.assertIsNotNone(m_script)
+        raw_payload = m_script.group(1)
+        self.assertIn("\\u003c/script\\u003e\\u003cimg src=x onerror=alert(1)\\u003e", raw_payload)
+        parsed_payload = json.loads(raw_payload)
+        up_payload = next(r for r in parsed_payload["runs"] if r["key"] == "UP-41")
+        self.assertEqual(up_payload["summary"], xss_summary)
+        self.assertEqual(up_payload["costs"]["cost_usd"], 1.25)
+        self.assertEqual(up_payload["costs"]["lifetime_cost_usd"], 3.40)
+
+        # --json resumable check: PARK-3 (expired lock) is resumable; DONE-2 and unanswered UP-41 are not
+        jcode, jout, jerr = self.dash("--json", "--now", now_iso)
+        self.assertEqual(jcode, 0, jout + jerr)
+        jdoc = json.loads(jout)
+        self.assertEqual([x["key"] for x in jdoc["resumable"]], ["PARK-3"])
+
+        # Answering UP-41 makes UP-41 resumable too, and granting UI-19 approval moves UI-19 to Needs you (gate merge)!
+        up_status = json.loads(read(os.path.join(up_dir, "status.json")))
+        up_status["instructions"].append("answer: return exit 2")
+        write(os.path.join(up_dir, "status.json"), json.dumps(up_status))
+
+        ui_status = json.loads(read(os.path.join(ui_dir, "status.json")))
+        ui_status["review"]["approvals"] = 1
+        write(os.path.join(ui_dir, "status.json"), json.dumps(ui_status))
+
+        jcode2, jout2, jerr2 = self.dash("--json", "--now", now_iso)
+        self.assertEqual(jcode2, 0, jout2 + jerr2)
+        jdoc2 = json.loads(jout2)
+        self.assertEqual(sorted(x["key"] for x in jdoc2["resumable"]), ["PARK-3", "UP-41"])
+        self.assertIn("UI-19", [x["key"] for x in jdoc2["needs_you"]])
+        ui_need = next(x for x in jdoc2["needs_you"] if x["key"] == "UI-19")
+        self.assertEqual((ui_need["waiting_on"], ui_need["resume_cmd"]), ("gate merge", "/factory UI-19 go"))
+
+
+class AuditEdgeCaseTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="factory-audit-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.fhome = os.path.join(self.tmp, "fhome")
+        self.run_dir = os.path.join(self.fhome, "AUD-1")
+        os.makedirs(self.run_dir, exist_ok=True)
+
+    def test_python38_stdlib_ast_compatibility_across_all_scripts_and_tests(self):
+        import ast
+        import glob
+
+        py_files = sorted(
+            glob.glob(os.path.join(ROOT, "skills", "*", "scripts", "*.py"))
+            + glob.glob(os.path.join(ROOT, "tests", "*.py"))
+        )
+        self.assertGreaterEqual(len(py_files), 12)
+        self.assertIn("pain_points.py", {os.path.basename(p) for p in py_files})
+        banned_attrs = {"removeprefix", "removesuffix", "fromisoformat", "is_relative_to", "readlink", "bit_count"}
+        generic_builtins = {"list", "dict", "tuple", "set", "frozenset", "type"}
+        banned_modules = {"zoneinfo", "graphlib", "tomllib"}
+
+        for path in py_files:
+            src = read(path)
+            tree = ast.parse(src, filename=path)
+            has_future_annot = any(
+                isinstance(n, ast.ImportFrom) and n.module == "__future__"
+                and any(a.name == "annotations" for a in n.names)
+                for n in tree.body
+            )
+            for node in ast.walk(tree):
+                if hasattr(ast, "Match"):
+                    self.assertNotIsInstance(node, ast.Match, "%s:%d uses Python 3.10 match/case" % (path, getattr(node, "lineno", 0)))
+                if isinstance(node, ast.Attribute):
+                    self.assertNotIn(node.attr, banned_attrs, "%s:%d uses .%s" % (path, node.lineno, node.attr))
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "zip":
+                    self.assertFalse(any(kw.arg == "strict" for kw in node.keywords),
+                                     "%s:%d uses zip(strict=...)" % (path, node.lineno))
+                if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name):
+                    if node.value.id in generic_builtins and not has_future_annot:
+                        self.fail("%s:%d subscripts %s without __future__.annotations" % (path, node.lineno, node.value.id))
+                if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    mods = [node.module] if isinstance(node, ast.ImportFrom) else [a.name for a in node.names]
+                    for m in mods:
+                        if m:
+                            self.assertNotIn(m.split(".")[0], banned_modules, "%s:%d imports %s" % (path, node.lineno, m))
+
+    def test_thinness_empty_file_code_blocks_with_question_marks_and_multiline_answers(self):
+        empty = os.path.join(self.tmp, "empty.md")
+        write(empty, "")
+        c0, out0, err0 = run_script("thinness.py", "--original", empty)
+        self.assertEqual(c0, 0, out0 + err0)
+        d0 = json.loads(out0)
+        self.assertFalse(d0["ready"])
+        self.assertEqual(d0["blocking_failed"], ["T1", "T2"])
+        self.assertTrue(d0["checks"]["T5"]["passed"])
+
+        # Fenced code blocks and inline backticks with `?`, `or`, `maybe` must NOT trigger T5 decision!
+        code_bug = os.path.join(self.tmp, "code-bug.md")
+        write(
+            code_bug,
+            "# Fix optional chaining crash in src/parser.ts\n\n"
+            "Calling `node?.value` on `/api/items?limit=10` crashes with TypeError.\n\n"
+            "```ts\n"
+            "// maybe null?\n"
+            "const out = cond ? left : right;\n"
+            "```\n\n"
+            "Observed: crashes with TypeError.\n"
+            "Expected: returns null with 0 errors.\n",
+        )
+        c1, out1, err1 = run_script("thinness.py", "--original", code_bug)
+        self.assertEqual(c1, 0, out1 + err1)
+        d1 = json.loads(out1)
+        self.assertTrue(d1["checks"]["T5"]["passed"], d1["checks"]["T5"])
+        self.assertTrue(d1["ready"])
+
+        # Multi-line A1 answer with wrapped bullets, prose + bullets, and fenced code comment `#` inside answer!
+        tx = os.path.join(self.tmp, "multiline-tx.md")
+        write(
+            tx,
+            "Q1: What are the exact criteria?\n"
+            "A1: Callers can query `/api/items` with 0 errors:\n"
+            "```sh\n"
+            "# sample invocation\n"
+            "curl /api/items?limit=10\n"
+            "```\n"
+            "- Requests over 100 items through `src/parser.ts`\n"
+            "  are rejected with HTTP 400.\n"
+            "- Empty payloads\n"
+            "  return HTTP 204 in under 50ms.\n",
+        )
+        c2, out2, err2 = run_script("thinness.py", "--original", empty, "--transcript", tx)
+        self.assertEqual(c2, 0, out2 + err2)
+        d2 = json.loads(out2)
+        self.assertTrue(d2["ready"], d2)
+        self.assertGreaterEqual(d2["ac_count"], 3)
+
+    def test_clock_fix_lane_burst_to_verify_and_round_5_to_10_rebase_math_and_timezones(self):
+        import contextlib
+        import io
+        import costs
+
+        # 1. Fix-lane Round 2 burst: spec (lane=fix) -> verify clears lane to None,
+        # and verify must NOT bounce back to run_spec demanding spec-critique.md / intent-gaps.md!
+        write(os.path.join(self.fhome, "config.json"), json.dumps({
+            "gates": ["spec", "merge"],
+            "budget": {"max_rounds": 5},
+        }))
+        write(os.path.join(self.run_dir, "spec.md"), SPEC)
+        write(os.path.join(self.run_dir, "build", "round-2", "builder-fix-1.md"), "# Fix\n\n## Decisions needed\n- none\n")
+        write(os.path.join(self.run_dir, "build", "round-2", "summary.md"), "# Summary\noutcome: complete\n")
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({
+            "key": "AUD-1",
+            "mode": "code",
+            "stage": "spec",
+            "round": 2,
+            "lane": "fix",
+            "gates": ["spec", "merge"],
+            "history": [
+                {"ts": "2026-01-01T00:00:00Z", "event": "gate spec go"},
+                {"ts": "2026-01-01T00:20:00Z", "event": "next_round 2 (fix): verify -> spec"},
+            ],
+        }))
+        rc, bout, berr = run_script("clock.py", "burst", "--run", self.run_dir, "--apply", "--now", "2026-01-01T00:25:00Z")
+        self.assertEqual(rc, 0, bout + berr)
+        bdoc = json.loads(bout)
+        self.assertEqual((bdoc["final_stage"], bdoc["stopped_on"]), ("verify", "run_verify"))
+
+        # Also verify round_history_slice isolates Round 2 from Round 1's `gate spec go` across `next_round 2 (spec)`!
+        write(os.path.join(self.run_dir, "build", "round-3", "intent-gaps.md"), "# Gaps\n")
+        write(os.path.join(self.run_dir, "build", "round-3", "spec-critique.md"), "# Critique\n")
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({
+            "key": "AUD-1",
+            "mode": "code",
+            "stage": "spec",
+            "round": 3,
+            "lane": "spec",
+            "gates": ["spec"],
+            "history": [
+                {"ts": "2026-01-01T00:00:00Z", "event": "gate spec go"},
+                {"ts": "2026-01-01T00:30:00Z", "event": "next_round 3 (spec): verify -> prepare"},
+            ],
+        }))
+        _, g_out, _ = run_script("clock.py", "decide", "--run", self.run_dir)
+        g_dec = json.loads(g_out)
+        self.assertEqual((g_dec["action"], g_dec["gate"]), ("open_gate", "spec"))
+
+        # 2. Exact Round 5 / rebase / Round 10 math between costs.py and clock.py!
+        real_now = costs.now
+        costs.now = lambda: "2026-01-01T01:00:00Z"
+        try:
+            write(os.path.join(self.run_dir, "run.log"), "2026-01-01T00:50:00Z spec start round=5")  # no trailing \n!
+            write(os.path.join(self.run_dir, "status.json"), json.dumps({
+                "key": "AUD-1", "mode": "code", "stage": "verify", "round": 5, "lane": "fix",
+                "costs": {"spawns": 5, "wall_minutes": 10}, "history": [],
+            }))
+            write(os.path.join(self.run_dir, "build", "round-5", "builder-fix-1.md"), "# Fix\n\n## Decisions needed\n- none\n")
+            write(os.path.join(self.run_dir, "build", "round-5", "summary.md"), "# Summary\noutcome: complete\n")
+            write(os.path.join(self.run_dir, "verification", "round-5.md"),
+                  "# Verification round 5 — AUD-1\nverdict: FINDINGS\nstarted: 2026-01-01T00:55:00Z  finished: 2026-01-01T00:59:00Z\n\n## Claims\n")
+
+            # Round 5 checkpoint does NOT fail on rounds (5 <= 5), while clock.py decide DOES trip (5 >= 5 on FINDINGS)!
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                cp5_rc = costs.main(["checkpoint", "--run", self.run_dir, "--round", "5"])
+            self.assertEqual(cp5_rc, 0, buf.getvalue())
+            # Confirm missing trailing newline on run.log was preserved cleanly on its own line!
+            self.assertEqual(len(read(os.path.join(self.run_dir, "run.log")).splitlines()), 2)
+
+            _, d5_out, _ = run_script("clock.py", "decide", "--run", self.run_dir)
+            d5 = json.loads(d5_out)
+            self.assertEqual((d5["action"], d5["valve_tripped"]), ("escalate", True))
+            self.assertIn("max_rounds reached (5/5)", d5["blockers"])
+
+            # Rebase at round 5 -> baseline_rounds = 5 -> rounds 6..10 can run; checkpoint --round 10 exits 0,
+            # and if round 10 ends FINDINGS, clock.py decide trips at eff_rounds = 5 >= 5!
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(costs.main(["rebase", "--run", self.run_dir]), 0)
+            st_reb = json.loads(read(os.path.join(self.run_dir, "status.json")))
+            self.assertEqual(st_reb["costs"]["baseline_rounds"], 5)
+
+            for rn in (6, 9):
+                st_reb["round"] = rn
+                write(os.path.join(self.run_dir, "status.json"), json.dumps(st_reb))
+                write(os.path.join(self.run_dir, "build", "round-%d" % rn, "builder-fix-1.md"), "# Fix\n")
+                write(os.path.join(self.run_dir, "build", "round-%d" % rn, "summary.md"), "# Summary\noutcome: complete\n")
+                write(os.path.join(self.run_dir, "verification", "round-%d.md" % rn),
+                      "# Verification round %d — AUD-1\nverdict: FINDINGS\nstarted: 2026-01-01T00:55:00Z  finished: 2026-01-01T00:59:00Z\n\n## Claims\n" % rn)
+                _, dr_out, _ = run_script("clock.py", "decide", "--run", self.run_dir)
+                self.assertEqual(json.loads(dr_out)["action"], "next_round")
+
+            st_reb["round"] = 10
+            write(os.path.join(self.run_dir, "status.json"), json.dumps(st_reb))
+            write(os.path.join(self.run_dir, "build", "round-10", "builder-fix-1.md"), "# Fix\n")
+            write(os.path.join(self.run_dir, "build", "round-10", "summary.md"), "# Summary\noutcome: complete\n")
+            write(os.path.join(self.run_dir, "verification", "round-10.md"),
+                  "# Verification round 10 — AUD-1\nverdict: FINDINGS\nstarted: 2026-01-01T00:55:00Z  finished: 2026-01-01T00:59:00Z\n\n## Claims\n")
+            buf10 = io.StringIO()
+            with contextlib.redirect_stdout(buf10):
+                self.assertEqual(costs.main(["checkpoint", "--run", self.run_dir, "--round", "10"]), 0, buf10.getvalue())
+            _, d10_out, _ = run_script("clock.py", "decide", "--run", self.run_dir)
+            d10 = json.loads(d10_out)
+            self.assertEqual((d10["action"], d10["valve_tripped"]), ("escalate", True))
+            self.assertIn("max_rounds reached (5/5)", d10["blockers"])
+        finally:
+            costs.now = real_now
+
+        # 3. Timezone offset + fractional-second timestamps in costs.minutes() and report.utc().
+        self.assertAlmostEqual(
+            costs.minutes({"started": "2026-12-10T04:00:00+11:00", "ended": "2026-12-09T17:15:00Z"}),
+            15.0,
+        )
+        self.assertEqual(report.utc("2026-12-10T04:13:56.789+11:00"), "2026-12-09T17:13:56Z")
+
+    def test_split_pr_df_replacement_renames_spaces_master_detached_and_waves_confinement(self):
+        # 1. Master-branch repo with D/F replacement (`mod` -> `mod/sub.py` alongside `mod- sibling`),
+        # renamed file, spaces in filename, root no-extension file, and detached HEAD apply!
+        repo = os.path.join(self.tmp, "master-repo")
+        os.makedirs(repo, exist_ok=True)
+        git(repo, "init", "-q", "-b", "master")
+        write(os.path.join(repo, ".github", "CODEOWNERS"), "/mod* @mod-owners\n/cli\\ dir/ @cli-owners\n/LICENSE @cli-owners\n")
+        write(os.path.join(repo, "mod"), "legacy blob\n")
+        write(os.path.join(repo, "old_entry.py"), "def run():\n    return 1\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "init master")
+
+        git(repo, "checkout", "-q", "-b", "feat-edge")
+        os.remove(os.path.join(repo, "mod"))
+        write(os.path.join(repo, "mod", "sub.py"), "VAL = 2\n")
+        write(os.path.join(repo, "mod-helper.py"), "H = 1\n")
+        git(repo, "mv", "old_entry.py", "moved_entry.py")
+        write(os.path.join(repo, "cli dir", "my cmd.py"), "print('ok')\n")
+        write(os.path.join(repo, "LICENSE"), "MIT\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "edge changes")
+        edge_tree = git_out(repo, "rev-parse", "HEAD^{tree}").strip()
+
+        # Auto-detect `master` without passing `--base`, then apply from detached HEAD!
+        plan_path = os.path.join(self.run_dir, "edge-plan.json")
+        slices_path = os.path.join(self.run_dir, "edge-slices.json")
+        pc, pout, perr = run_script("split_pr.py", "plan", "--repo", repo, "--out", plan_path)
+        self.assertEqual(pc, 0, pout + perr)
+        pdoc = json.loads(read(plan_path))
+        self.assertEqual(pdoc["base"], "master")
+        self.assertTrue(pdoc["needs_split"])
+        # Confirm `mod` and `mod/sub.py` stayed paired in the same slice despite `mod-helper.py` sorting between them!
+        mod_slices = [s["id"] for s in pdoc["slices"] if "mod" in s["files"] or "mod/sub.py" in s["files"]]
+        self.assertEqual(len(mod_slices), 1, pdoc["slices"])
+
+        git(repo, "checkout", "-q", "--detach", "HEAD")
+        ac, aout, aerr = run_script(
+            "split_pr.py", "apply", "--repo", repo, "--source-branch", "HEAD",
+            "--plan", plan_path, "--out", slices_path,
+        )
+        self.assertEqual(ac, 0, aout + aerr)
+        adoc = json.loads(aout)
+        self.assertTrue(adoc["verified_identical"])
+        self.assertEqual(git_out(repo, "rev-parse", adoc["tip_head"] + "^{tree}").strip(), edge_tree)
+
+        # 2. waves.py: single-wave plan with Windows backslashes + outside-run worktree confinement + bracketed run_dir!
+        bracket_run = os.path.join(self.fhome, "BRK-[1]")
+        os.makedirs(bracket_run, exist_ok=True)
+        raw_w = os.path.join(bracket_run, "waves.raw.json")
+        out_w = os.path.join(bracket_run, "waves.json")
+        write(raw_w, json.dumps([
+            {"id": "P1", "parallel_group": 0, "files": ["core\\adder.py"], "claims": [], "status": "done", "branch": "ext-wave"},
+        ]))
+        wc, wout, werr = run_script("waves.py", "normalise", "--in", raw_w, "--out", out_w)
+        self.assertEqual(wc, 0, wout + werr)
+        self.assertEqual(json.loads(read(out_w))["packages"][0]["files"], ["core/adder.py"])
+
+        outside_wt = os.path.join(self.tmp, "outside-dev-wt")
+        inside_wt = os.path.join(bracket_run, "waves", "wt-P1")
+        os.makedirs(os.path.dirname(inside_wt), exist_ok=True)
+        git(repo, "worktree", "add", "-q", "-b", "ext-wave", outside_wt, "master")
+        git(repo, "worktree", "add", "-q", "--detach", inside_wt, "master")
+        cc, cout, cerr = run_script("waves.py", "cleanup-worktrees", "--run", bracket_run, "--repo", repo)
+        self.assertEqual(cc, 0, cout + cerr)
+        self.assertTrue(os.path.isdir(outside_wt), "worktree outside <RUN> must NEVER be deleted")
+        self.assertFalse(os.path.exists(inside_wt), "worktree inside bracketed <RUN> must be cleaned up")
+
+    def test_dashboard_resilience_on_partial_non_dict_fields_zero_soak_and_thinness_json(self):
+        write(os.path.join(self.fhome, "config.json"), json.dumps({"sentinel": True, "pending_questions": ["Pick tracker?"]}))
+        write(os.path.join(self.fhome, "_epics", "EP-BAD", "status.json"), "[]")
+        write(os.path.join(self.fhome, "_factory", "shift.json"), json.dumps({"mode": "label", "tickets": None}))
+        pdir = os.path.join(self.fhome, "PARTIAL-1")
+        write(os.path.join(pdir, "status.json"), json.dumps({
+            "key": "PARTIAL-1",
+            "stage": "sentinel",
+            "round": None,
+            "branch": "feat-string-branch",
+            "repo": "not-a-dict",
+            "ticket": None,
+            "pr": None,
+            "nurse": None,
+            "review": None,
+            "sanity": None,
+            "sentinel": {"live_at": "2026-12-17T01:00:00Z"},
+            "overrides": [],
+            "gaps": None,
+            "lock": None,
+            "costs": None,
+            "history": None,
+        }))
+        write(os.path.join(pdir, "slices.json"), json.dumps([{"id": "S1", "branch": "b1", "state": "merged"}]))
+        write(os.path.join(pdir, "verification", "soak.json"), json.dumps({
+            "wait_minutes": 0, "started_at": "2026-12-17T01:00:00Z", "settled": False,
+        }))
+        write(os.path.join(pdir, "refine", "thinness.json"), json.dumps({
+            "ready": True, "ac_count": 3, "blocking_failed": [],
+        }))
+
+        dc, dout, derr = run_script("dashboard.py", "--home", self.fhome, "--json", "--now", "2026-12-17T01:00:00Z")
+        self.assertEqual(dc, 0, dout + derr)
+        ddoc = json.loads(dout)
+        self.assertEqual(ddoc["running"], ["PARTIAL-1"])
+        self.assertTrue(os.path.isfile(os.path.join(self.fhome, "_dashboard.md")))
+        self.assertTrue(os.path.isfile(os.path.join(self.fhome, "_dashboard.html")))
+
+    def test_waves_delete_recreate_add_delete_multi_round_and_filter_idempotency(self):
+        # 1. Wave 0 P1 deletes old.py + adds temp_shim.py; P2 adds file with comma;
+        # dependent Wave 1 P3 (seeded from P1+P2) recreates old.py and deletes temp_shim.py!
+        repo = os.path.join(self.tmp, "del-rec-repo")
+        os.makedirs(repo, exist_ok=True)
+        git(repo, "init", "-q", "-b", "main")
+        write(os.path.join(repo, "old.py"), "OLD = 1\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "base with old.py")
+
+        wrun = os.path.join(self.fhome, "WD-1")
+        target = "feat-wd-1"
+        write(os.path.join(wrun, "status.json"), json.dumps({
+            "key": "WD-1", "mode": "code", "stage": "spec", "round": 1,
+            "repo": {"path": repo, "base": "main"}, "branch": {"name": target},
+        }))
+        write(os.path.join(wrun, "waves.json"), json.dumps({
+            "max_files_per_package": 15,
+            "packages": [
+                {"id": "P1", "title": "Drop old & add shim", "parallel_group": 0, "depends_on": [],
+                 "files": ["old.py", "temp_shim.py", "core/a.py"], "claims": ["C1"], "status": "pending"},
+                {"id": "P2", "title": "Comma path", "parallel_group": 0, "depends_on": [],
+                 "files": ["cli/b,1.py"], "claims": ["C2"], "status": "pending"},
+                {"id": "P3", "title": "Recreate old & drop shim", "parallel_group": 1, "depends_on": ["P1", "P2"],
+                 "files": ["./old.py", "temp_shim.py", "app/c.py"], "claims": ["C3"], "status": "pending"},
+            ],
+        }))
+
+        wt1 = os.path.join(wrun, "waves", "wt-P1")
+        wt2 = os.path.join(wrun, "waves", "wt-P2")
+        for pid, wt in (("P1", wt1), ("P2", wt2)):
+            c, o, e = run_script("waves.py", "seed-wave", "--run", wrun, "--repo", repo, "--package", pid, "--worktree", wt)
+            self.assertEqual(c, 0, o + e)
+
+        git(wt1, "rm", "-q", "old.py")
+        write(os.path.join(wt1, "temp_shim.py"), "SHIM = True\n")
+        write(os.path.join(wt1, "core", "a.py"), "A = 1\n")
+        git(wt1, "add", "-A")
+        git(wt1, "commit", "-q", "-m", "P1 delete old + add shim")
+        p1_sha = git_out(wt1, "rev-parse", "HEAD").strip()
+
+        write(os.path.join(wt2, "cli", "b,1.py"), "B = 2\n")
+        git(wt2, "add", "-A")
+        git(wt2, "commit", "-q", "-m", "P2 add comma file")
+        p2_sha = git_out(wt2, "rev-parse", "HEAD").strip()
+
+        run_script("waves.py", "mark", "--run", wrun, "--package", "P1", "--status", "done", "--branch", target + "-wave-P1")
+        run_script("waves.py", "mark", "--run", wrun, "--package", "P2", "--status", "done", "--branch", target + "-wave-P2")
+
+        wt3 = os.path.join(wrun, "waves", "wt-P3")
+        c3, o3, e3 = run_script("waves.py", "seed-wave", "--run", wrun, "--repo", repo, "--package", "P3", "--worktree", wt3)
+        self.assertEqual(c3, 0, o3 + e3)
+        self.assertFalse(os.path.exists(os.path.join(wt3, "old.py")))
+        self.assertTrue(os.path.isfile(os.path.join(wt3, "temp_shim.py")))
+
+        # Recreate old.py (even matching base content!) and delete temp_shim.py!
+        write(os.path.join(wt3, "old.py"), "OLD = 1\n")
+        git(wt3, "rm", "-q", "temp_shim.py")
+        write(os.path.join(wt3, "app", "c.py"), "C = 3\n")
+        git(wt3, "add", "-A")
+        git(wt3, "commit", "-q", "-m", "P3 recreate old + delete shim")
+        p3_sha = git_out(wt3, "rev-parse", "HEAD").strip()
+        run_script("waves.py", "mark", "--run", wrun, "--package", "P3", "--status", "done", "--branch", target + "-wave-P3")
+
+        # Verify index fallback handles delete->recreate, add->delete, and comma filenames identically!
+        fb12, cf12, _, _ = waves.merge_commits_plumbing(repo, p1_sha, p2_sha, force_index_fallback=True)
+        self.assertEqual(cf12, [])
+        c12_sha = waves.commit_tree_plumbing(repo, fb12, [p1_sha, p2_sha], "m12")
+        fb123, cf123, _, _ = waves.merge_commits_plumbing(repo, c12_sha, p3_sha, force_index_fallback=True)
+        self.assertEqual(cf123, [])
+
+        cc, cout, cerr = run_script("waves.py", "consolidate", "--run", wrun, "--repo", repo)
+        self.assertEqual(cc, 0, cout + cerr)
+        cons = json.loads(cout)
+        self.assertEqual(git_out(repo, "rev-parse", cons["head_sha"] + "^{tree}").strip(), fb123)
+        entries = waves.read_tree_entries(repo, fb123)
+        self.assertIn("old.py", entries)
+        self.assertNotIn("temp_shim.py", entries)
+        self.assertIn("cli/b,1.py", entries)
+
+        # Undeclared delete of temp_shim.py back to root_base MUST trigger silent_reversion (exit 2).
+        wdoc = json.loads(read(os.path.join(wrun, "waves.json")))
+        wdoc["packages"][2]["files"] = ["old.py", "app/c.py"]
+        write(os.path.join(wrun, "waves.json"), json.dumps(wdoc))
+        git(repo, "branch", "-D", target)
+        rc_sr, out_sr, _ = run_script("waves.py", "consolidate", "--run", wrun, "--repo", repo)
+        self.assertEqual(rc_sr, 2, out_sr)
+        self.assertIn("temp_shim.py", json.loads(out_sr)["conflicting_files"])
+
+        # Restore target at Round 1 consolidated_sha and verify Round 2 wave edits on top of it do NOT falsely revert!
+        wdoc["packages"][2]["files"] = ["./old.py", "temp_shim.py", "app/c.py"]
+        write(os.path.join(wrun, "waves.json"), json.dumps(wdoc))
+        self.assertEqual(run_script("waves.py", "consolidate", "--run", wrun, "--repo", repo)[0], 0)
+        # Round 2: P1 updates core/a.py and P2 updates cli/b,1.py starting from Round 1 consolidated_sha!
+        wdoc2 = json.loads(read(os.path.join(wrun, "waves.json")))
+        wdoc2["packages"][0]["status"] = "pending"
+        wdoc2["packages"][1]["status"] = "pending"
+        wdoc2["packages"][2]["status"] = "skipped"
+        write(os.path.join(wrun, "waves.json"), json.dumps(wdoc2))
+        wt1_r2 = os.path.join(wrun, "waves", "wt-P1")
+        wt2_r2 = os.path.join(wrun, "waves", "wt-P2")
+        self.assertEqual(run_script("waves.py", "seed-wave", "--run", wrun, "--repo", repo, "--package", "P1", "--worktree", wt1_r2)[0], 0)
+        self.assertEqual(run_script("waves.py", "seed-wave", "--run", wrun, "--repo", repo, "--package", "P2", "--worktree", wt2_r2)[0], 0)
+        write(os.path.join(wt1_r2, "core", "a.py"), "A = 2\n")
+        git(wt1_r2, "add", "-A")
+        git(wt1_r2, "commit", "-q", "-m", "R2 P1")
+        write(os.path.join(wt2_r2, "cli", "b,1.py"), "B = 22\n")
+        git(wt2_r2, "add", "-A")
+        git(wt2_r2, "commit", "-q", "-m", "R2 P2")
+        run_script("waves.py", "mark", "--run", wrun, "--package", "P1", "--status", "done")
+        run_script("waves.py", "mark", "--run", wrun, "--package", "P2", "--status", "done")
+        rc_r2, out_r2, err_r2 = run_script("waves.py", "consolidate", "--run", wrun, "--repo", repo, "--round", "2")
+        self.assertEqual(rc_r2, 0, out_r2 + err_r2)
+        self.assertEqual(git_out(repo, "show", "refs/heads/" + target + ":cli/b,1.py"), "B = 22\n")
+
+        # 2. filter-findings: Spec-level findings, Windows/dot paths, "is pushed" stack safety, and 2-pass idempotency!
+        write(os.path.join(wrun, "waves.json"), json.dumps({
+            "max_files_per_package": 15,
+            "packages": [
+                {"id": "P1", "parallel_group": 0, "depends_on": [], "files": ["src/a.py"], "claims": [], "status": "running"},
+                {"id": "P2", "parallel_group": 0, "depends_on": [], "files": ["src/b.py", "root_sib.py"], "claims": ["C2"], "status": "pending"},
+            ],
+        }))
+        rep_md = os.path.join(wrun, "ver.md")
+        write(rep_md, (
+            "# Report\n## Findings\n"
+            "### F-1-1  fingerprint: stack-push-bug\n"
+            "- claim: C1\n- category: implementation-bug\n- severity: high\n"
+            "- observed: When an item is pushed onto an empty stack, pop() returns None (see C:\\abs\\b.py:9).\n\n"
+            "### F-1-2  fingerprint: win-sib-path\n"
+            "- claim: C2\n- category: implementation-bug\n- severity: medium\n"
+            "- observed: .\\src\\b.py:12 and ./root_sib.py reject valid input.\n\n"
+            "## Spec-level findings\n"
+            "### F-1-3  fingerprint: spec-c2-gap\n"
+            "- claim: C2\n- category: spec-gap\n- severity: medium\n"
+            "- observed: C2 bound is ambiguous.\n\n"
+            "### F-1-4  fingerprint: pre-pr-noise\n"
+            "- claim: spec\n- category: env\n- severity: low\n"
+            "- observed: Local branch was not pushed to origin.\n\n"
+            "## Filtered out of scope\n"
+            "- F-0-prior: pre_pr_procedural (already filtered)\n\n"
+            "## Coverage\nclaims: 2  pass: 1  fail: 1\n"
+        ))
+        # Pass 1 (without --pre-pr, stage is post-PR nurse): drops F-1-2 and F-1-3, keeps F-1-1 and F-1-4!
+        write(os.path.join(wrun, "status.json"), json.dumps({
+            "key": "WD-1", "mode": "code", "stage": "nurse", "round": 1, "pr": {"number": 9},
+        }))
+        fc1, fo1, fe1 = run_script("waves.py", "filter-findings", "--run", wrun, "--package", "P1", "--in", rep_md, "--out", rep_md)
+        self.assertEqual(fc1, 0, fo1 + fe1)
+        f1 = json.loads(fo1)
+        self.assertEqual((f1["kept_count"], f1["dropped_count"]), (2, 2))
+        self.assertEqual({d["id"] for d in f1["filtered_out_of_scope"]}, {"F-1-2", "F-1-3"})
+        # Pass 2 (with --pre-pr): drops F-1-4, keeps F-1-1 (stack "is pushed" MUST NOT drop!), single audit section!
+        fc2, fo2, fe2 = run_script("waves.py", "filter-findings", "--run", wrun, "--package", "P1", "--in", rep_md, "--out", rep_md, "--pre-pr")
+        self.assertEqual(fc2, 0, fo2 + fe2)
+        f2 = json.loads(fo2)
+        self.assertEqual((f2["kept_count"], f2["dropped_count"]), (1, 1))
+        self.assertEqual(f2["filtered_out_of_scope"][0]["id"], "F-1-4")
+        after_p2 = read(rep_md)
+        self.assertEqual(after_p2.count("## Filtered out of scope"), 1)
+        self.assertIn("## Coverage\nclaims: 2  pass: 1  fail: 1\n", after_p2)
+        self.assertIn("### F-1-1", after_p2)
+        # Pass 3 (exact repeat): 100% byte-identical idempotency!
+        fc3, fo3, _ = run_script("waves.py", "filter-findings", "--run", wrun, "--package", "P1", "--in", rep_md, "--out", rep_md, "--pre-pr")
+        self.assertEqual((fc3, json.loads(fo3)["dropped_count"], read(rep_md)), (0, 0, after_p2))
+
+    def test_pain_points_clock_and_dashboard_corrupt_state_and_slice_resync_edge_cases(self):
+        # 1. pain_points.py resilience on corrupt sibling status.json, mixed/truncated costs.json, and non-UTF8 run.log!
+        pp_home = os.path.join(self.tmp, "pp-corrupt-home")
+        write(os.path.join(pp_home, "config.json"), json.dumps({"budget": {"max_cost_usd": 1.00}}))
+        bad_sib = os.path.join(pp_home, "CORRUPT-SIB")
+        os.makedirs(bad_sib, exist_ok=True)
+        write(os.path.join(bad_sib, "status.json"), "{truncated json")
+        with open(os.path.join(bad_sib, "run.log"), "wb") as bfh:
+            bfh.write(b"2026-12-30T01:00:00Z spec \xff\xfe bad utf8\n")
+
+        bad_types = os.path.join(pp_home, "BAD-ROUND")
+        write(os.path.join(bad_types, "status.json"), json.dumps({"key": "BAD-ROUND", "round": "nan", "costs": {"spawns": "bad"}}))
+
+        target_run = os.path.join(pp_home, "COST-OVER")
+        write(os.path.join(target_run, "status.json"), json.dumps({"key": "COST-OVER", "stage": "learn", "round": 1}))
+        # Mixed JSON array + JSONL + truncated trailing row in costs.json exceeding max_cost_usd ($1.30 > $1.00)!
+        write(os.path.join(target_run, "costs.json"), (
+            '[{"stage": "spec", "role": "builder", "cost_usd": 0.70}]\n'
+            '{"stage": "verify", "role": "fuzzer", "cost_usd": 0.60}\n'
+            '[{"stage": "verify", "role": "truncated", "cost_usd": 9.99\n'
+        ))
+        with open(os.path.join(target_run, "run.log"), "wb") as bfh:
+            bfh.write(b"2026-12-30T01:00:00Z spec start round=1 \xff\n")
+
+        nested_out = os.path.join(self.tmp, "nested", "dir", "pp.json")
+        pc, pout, perr = run_script("pain_points.py", "--run", target_run, "--home", pp_home, "--out", nested_out)
+        self.assertEqual(pc, 0, pout + perr)
+        pdoc = json.loads(read(nested_out))
+        self.assertFalse(os.path.exists(nested_out + ".tmp"))
+        self.assertTrue(pdoc["should_run_retrospector"])
+        self.assertIn("slow_or_over_budget_round", {s["category"] for s in pdoc["strong_signals"]})
+
+        # 2. clock.py: S1 -> S2 resync clears merge_requested_at/head, merged_at, ci_pending & updates head;
+        # gated S1 external merge heals to nurse; nurse.done=True overrides stale ci_pending/log pending!
+        s_run = os.path.join(pp_home, "SLICE-EDGE")
+        write(os.path.join(s_run, "slices.json"), json.dumps({
+            "slices": [
+                {"id": "S1", "branch": "b-s1", "base_branch": "main", "pr_number": 101, "state": "open", "head_sha": "1111aaaa"},
+                {"id": "S2", "branch": "b-s2", "base_branch": "b-s1", "pr_number": 102, "state": "open", "head_sha": "2222bbbb"},
+            ],
+        }))
+        write(os.path.join(s_run, "status.json"), json.dumps({
+            "key": "SLICE-EDGE", "mode": "code", "stage": "gated", "pending_gate": "merge", "round": 1, "slice": "S1",
+            "branch": {"name": "b-s1", "pushed_sha": "1111aaaa"},
+            "pr": {
+                "number": 101, "draft": False, "ready_at": "2026-01-01T01:00:00Z",
+                "merged_sha": "9999eeee", "merge_requested_head": "1111aaaa", "merge_requested_at": "2026-01-01T01:05:00Z",
+            },
+            "nurse": {"done": True, "passes": 2, "last_head": "1111aaaa", "ci_pending": True},
+        }))
+        # Gated on S1 merge while S1 has merged_sha and S2 is still open -> advances to nurse (not stuck on gate)!
+        _, dg_out, _ = run_script("clock.py", "decide", "--run", s_run, "--now", "2026-01-01T01:06:00Z")
+        self.assertEqual((json.loads(dg_out)["action"], json.loads(dg_out)["next_stage"]), ("advance", "nurse"))
+
+        pr101_f = os.path.join(self.tmp, "pr101-edge.json")
+        write(pr101_f, json.dumps({
+            "number": 101, "state": "MERGED", "mergedAt": "2026-01-01T01:05:30Z", "mergeCommit": {"oid": "9999eeee"},
+        }))
+        rc_rs, rs_out, rs_err = run_script("clock.py", "resync", "--run", s_run, "--pr-json", pr101_f, "--now", "2026-01-01T01:06:00Z")
+        self.assertEqual(rc_rs, 0, rs_out + rs_err)
+        st_s2 = json.loads(read(os.path.join(s_run, "status.json")))
+        self.assertEqual((st_s2["stage"], st_s2["slice"], st_s2["pr"]["number"]), ("nurse", "S2", 102))
+        self.assertIsNone(st_s2["pr"]["merge_requested_at"])
+        self.assertIsNone(st_s2["pr"]["merge_requested_head"])
+        self.assertNotIn("merged_at", st_s2["pr"])
+        self.assertEqual(st_s2["branch"]["pushed_sha"], "2222bbbb")
+        self.assertNotIn("ci_pending", st_s2["nurse"])
+
+        # Confirm S2 at stage=merge does NOT see S1's merge_requested_at (returns merge, NOT wait_merge_queue)!
+        st_s2["stage"] = "merge"
+        st_s2["gates"] = []
+        write(os.path.join(s_run, "slices.json"), json.dumps({
+            "slices": [
+                {"id": "S1", "branch": "b-s1", "base_branch": "main", "pr_number": 101, "state": "merged"},
+                {"id": "S2", "branch": "b-s2", "base_branch": "main", "pr_number": 102, "state": "open", "head_sha": "2222bbbb"},
+            ],
+        }))
+        write(os.path.join(s_run, "status.json"), json.dumps(st_s2))
+        _, dm_out, _ = run_script("clock.py", "decide", "--run", s_run, "--now", "2026-01-01T01:07:00Z")
+        self.assertEqual(json.loads(dm_out)["action"], "merge")
+
+        # Verify is_ci_actively_pending returns False when nurse.done=True (even if ci_pending=True or log ended pending)
+        # and when `new head` resets an older headless pending line!
+        import clock
+        write(os.path.join(s_run, "nurse", "log.md"), "2026-01-01T01:00:00Z pass=1 pending 2\n2026-01-01T01:02:00Z new head 2222bbb\n")
+        self.assertFalse(clock.is_ci_actively_pending(s_run, {"nurse": {"done": False, "last_head": "2222bbbb"}}))
+        write(os.path.join(s_run, "nurse", "log.md"), "2026-01-01T01:03:00Z pass=2 head=2222bbb pending 1\n")
+        self.assertTrue(clock.is_ci_actively_pending(s_run, {"nurse": {"done": False, "last_head": "2222bbbb"}}))
+        self.assertFalse(clock.is_ci_actively_pending(s_run, {"nurse": {"done": True, "ci_pending": True, "last_head": "2222bbbb"}}))
+
+        # 3. dashboard.py: soak_minutes=0 matches clock.py `check`, malformed sentinel.stages / pain_points.json & </script>!
+        d_home = os.path.join(self.tmp, "dash-edge")
+        write(os.path.join(d_home, "config.json"), json.dumps({
+            "sentinel": {
+                "window_minutes": "bad",
+                "environments": [
+                    {"name": "dev", "soak_minutes": 0, "recheck_minutes": 0},
+                    {"name": "prod", "soak_minutes": "bad", "recheck_minutes": "bad"},
+                ],
+            },
+        }))
+        d_run = os.path.join(d_home, "D-EDGE")
+        write(os.path.join(d_run, "status.json"), json.dumps({
+            "key": "D-EDGE", "stage": "incident", "round": "bad",
+            "pr": {"number": 88, "merged_sha": "abc"},
+            "sentinel": {
+                "passes": "bad",
+                "stages": {
+                    "dev": {"live_at": "2026-12-30T01:00:00Z", "passes": "bad"},
+                    "prod": {"soak_settled": True, "passes": []},
+                    "extra": "not-a-dict",
+                },
+            },
+        }))
+        write(os.path.join(d_run, "pain_points.json"), json.dumps({
+            "should_run_retrospector": True,
+            "improvement_for": "</script><script>alert(9)</script>",
+            "reason": "edge </script>",
+            "strong_signals": ["not-a-dict", {"fingerprint": "pp-1", "category": "escalation"}],
+            "summaries": ["not-a-dict", {"fingerprint": "pp-1", "category": "escalation", "signature": "sig </script>", "count": "bad"}],
+        }))
+        dc2, dout2, derr2 = run_script("dashboard.py", "--home", d_home, "--json", "--now", "2026-12-30T01:00:00Z")
+        self.assertEqual(dc2, 0, dout2 + derr2)
+        dj = json.loads(dout2)["runs"]["D-EDGE"]
+        # soak_minutes=0 at live_at == now MUST be `dev: check` (not `dev: soak (120m)`), and active_env MUST be first unsettled `dev`!
+        self.assertEqual(dj["rollout"]["active_env"], "dev")
+        self.assertEqual(dj["rollout"]["summary"], "dev: check -> prod: healthy")
+        self.assertEqual(dj["pain_points"]["strong_count"], 1)
+        html_edge = read(os.path.join(d_home, "_dashboard.html"))
+        self.assertNotIn("</script><script>", html_edge)
+        self.assertIn("\\u003c/script\\u003e", html_edge)
+
+
+class EndToEndPipelineTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="factory-e2e-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.fake_home = os.path.join(self.tmp, "fakehome")
+        self.fhome = os.path.join(self.fake_home, ".factory")
+        self.key = "E2E-1"
+        self.run_dir = os.path.join(self.fhome, self.key)
+        os.makedirs(self.run_dir, exist_ok=True)
+
+    def cli(self, script_name, *args):
+        env = os.environ.copy()
+        env["HOME"] = self.fake_home
+        env["FACTORY_HOME"] = self.fhome
+        r = subprocess.run(
+            [sys.executable, "-B", os.path.join(SCRIPTS, script_name)] + list(args),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, env=env,
+        )
+        return r.returncode, r.stdout, r.stderr
+
+    def cli_json(self, script_name, *args):
+        rc, out, err = self.cli(script_name, *args)
+        self.assertEqual(rc, 0, "%s %r failed:\n%s\n%s" % (script_name, args, out, err))
+        return json.loads(out)
+
+    def test_full_ten_script_pipeline_simulation(self):
+        import datetime
+
+        now_start = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        write(os.path.join(self.fhome, "config.json"), json.dumps({
+            "profile": "discovered",
+            "front_door": "/factory",
+            "gates": ["merge"],
+            "merge_stale_seconds": 900,
+            "sentinel": {
+                "window_minutes": 15,
+                "recheck_minutes": 15,
+                "environments": [
+                    {"name": "staging", "soak_minutes": 10, "recheck_minutes": 15},
+                    {"name": "prod", "soak_minutes": 20, "recheck_minutes": 15},
+                ],
+            },
+            "budget": {
+                "max_rounds": 5, "max_inner_passes": 3,
+                "max_agent_spawns": 60, "max_wall_minutes": 240, "max_cost_usd": 1.00,
+            },
+        }))
+        write(os.path.join(self.fhome, "profile.md"), (
+            "# Profile: discovered\ngenerated: 2026-12-17T00:00:00Z  by: /factory  harness: cursor\n\n"
+            "## Gaps\n- design: none -> UX reviewer skips design-system checks\n"
+        ))
+
+        # 1. thinness.py: thin brief fails T1 & T2, then 3-answer transcript makes ready=True (ac_count >= 3).
+        intake_path = os.path.join(self.run_dir, "intake.md")
+        write(intake_path, "# Brief\nmake sum safer\n\n## Acceptance criteria\n- AC-1: Sums valid ints (inferred)\n")
+        t_before = self.cli_json("thinness.py", "--original", intake_path)
+        self.assertFalse(t_before["ready"])
+        self.assertEqual(t_before["blocking_failed"], ["T1", "T2"])
+
+        tx_path = os.path.join(self.run_dir, "refine", "transcript.md")
+        thin_out = os.path.join(self.run_dir, "refine", "thinness.json")
+        write(
+            tx_path,
+            "Q1: Valid integer behaviour?\n"
+            "A1: Running `python3 cli/sum_cli.py 2 3 4` prints `9` and exits 0.\n\n"
+            "Q2: Non-integer handling?\n"
+            "A2: Non-integer arguments like `abc` are rejected with exit 2.\n\n"
+            "Q3: Unsafe characters?\n"
+            "A3: Arguments containing shell metacharacters like `;id` are refused with exit 2.\n",
+        )
+        t_after = self.cli_json("thinness.py", "--original", intake_path, "--transcript", tx_path, "--out", thin_out)
+        self.assertTrue(t_after["ready"])
+        self.assertGreaterEqual(t_after["ac_count"], 3)
+
+        # Seed real git repo + bare origin remote with .github/CODEOWNERS (@core-owners vs @cli-owners).
+        origin = os.path.join(self.tmp, "origin.git")
+        repo = os.path.join(self.fake_home, "work", "toy")
+        os.makedirs(origin)
+        os.makedirs(repo)
+        git(origin, "init", "--bare", "-q")
+        git(repo, "init", "-q", "-b", "main")
+        git(repo, "remote", "add", "origin", origin)
+        write(os.path.join(repo, ".gitignore"), "__pycache__/\n*.pyc\n")
+        write(
+            os.path.join(repo, ".github", "CODEOWNERS"),
+            "/core/ @core-owners\n/cli/ @cli-owners\n/tests/test_adder.py @core-owners\n/tests/test_cli.py @cli-owners\n",
+        )
+        write(os.path.join(repo, "core", "__init__.py"), "")
+        write(os.path.join(repo, "core", "adder.py"), "def add_ints(items):\n    return 0\n")
+        write(os.path.join(repo, "cli", "__init__.py"), "")
+        cli_init = (
+            "#!/usr/bin/env python3\nimport os, sys\n"
+            "sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))\n"
+            "from core.adder import add_ints\nif __name__ == '__main__':\n    print(add_ints(sys.argv[1:]))\n"
+        )
+        write(os.path.join(repo, "cli", "sum_cli.py"), cli_init)
+        os.chmod(os.path.join(repo, "cli", "sum_cli.py"), 0o755)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "initial skeleton")
+        git(repo, "push", "-q", "-u", "origin", "main")
+        base_sha = git_out(repo, "rev-parse", "HEAD").strip()
+
+        # 2. spec.py: lint spec.md (C1 exhaustive functional, C2 negative, C3 security) and check ic-diff.
+        ic_path = os.path.join(self.run_dir, "build", "round-1", "intent-checks.md")
+        write(ic_path, "### IC-1: sums valid ints\n### IC-2: rejects words with exit 2\n### IC-3: refuses ;id with exit 2\n")
+        write(os.path.join(self.run_dir, "intent", "checks-round-1.md"), read(ic_path))
+        spec_path = os.path.join(self.run_dir, "spec.md")
+        spec_md = (
+            "# Spec: E2E-1\nround: 1\n\n## Scope\nSafe integer sum CLI.\n\n"
+            "## How to run\n- setup: none\n- test: python3 -m unittest discover -s tests -q\n\n"
+            "## Entry points\n- cli/sum_cli.py\n\n## Claims\n"
+            "### C1: sums bounded integer lists\n- type: functional\n- verify: `python3 cli/sum_cli.py 2 3 4`\n"
+            "- expect: prints 9 and exits 0\n- bounds: 0 to 5 integers in [-100, 100]; out: floats\n"
+            "- check: test \"$(python3 cli/sum_cli.py)\" = 0 && test \"$(python3 cli/sum_cli.py 7)\" = 7"
+            " && test \"$(python3 cli/sum_cli.py -2 5 6)\" = 9\n"
+            "- cover: exhaustive (3 cases: empty, single, signed multi-arg)\n"
+            "- source: AC-1, intent-check IC-1\n- status: built\n\n"
+            "### C2: rejects non-integer words\n- type: negative\n- verify: `python3 cli/sum_cli.py abc`\n"
+            "- expect: exits 2 on non-integer token\n- bounds: alphabetic strings; out: none\n"
+            "- check: python3 -c 'import subprocess,sys; r=subprocess.run([sys.executable,\"cli/sum_cli.py\",\"abc\"]);"
+            " sys.exit(0 if r.returncode != 0 else 1)'\n- source: AC-2, intent-check IC-2\n- status: built\n\n"
+            "### C3: refuses unsafe metacharacters\n- type: security\n- verify: `python3 cli/sum_cli.py \";id\"`\n"
+            "- expect: exits 2 without invoking a shell\n- bounds: untrusted CLI argv; out: OS limits\n"
+            "- check: python3 -c 'import subprocess,sys; r=subprocess.run([sys.executable,\"cli/sum_cli.py\",\";id\"]);"
+            " sys.exit(0 if r.returncode == 2 else 1)'\n- source: AC-3, intent-check IC-3\n- status: built\n\n"
+            "## Changelog\n- r1: created, 3 claims\n"
+        )
+        write(spec_path, spec_md)
+        self.assertEqual(self.cli("spec.py", "lint", spec_path), (0, "", ""))
+        self.assertEqual(self.cli("spec.py", "ic-diff", "--checks", ic_path, "--spec", spec_path), (0, "", ""))
+        write(os.path.join(self.run_dir, "history", "spec-round-1.md"), spec_md)
+
+        # 3. baseline.py (--red-at base_sha) + waves.py (normalise -> seed-wave -> parallel wave commits -> consolidate -> filter-findings).
+        red_path = os.path.join(self.run_dir, "verification", "red.json")
+        self.cli_json("baseline.py", "--spec", spec_path, "--repo", repo, "--red-at", base_sha,
+                      "--scratch", os.path.join(self.run_dir, "build", "round-1", "red"), "--out", red_path)
+        red_doc = json.loads(read(red_path))
+        self.assertTrue(all(red_doc["claims"][c]["red"] for c in ("C1", "C2", "C3")))
+
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({
+            "key": self.key, "mode": "code", "stage": "spec", "round": 1,
+            "repo": {"path": "$HOME/work/toy", "remote": "owner/toy", "base": "main", "base_sha": base_sha},
+            "branch": {"name": "feat-e2e-1", "pushed_sha": None},
+            "pr": {"number": None, "url": None, "draft": True},
+        }))
+        raw_waves = os.path.join(self.run_dir, "waves.raw.json")
+        waves_json = os.path.join(self.run_dir, "waves.json")
+        write(raw_waves, json.dumps({"packages": [
+            {"id": "P1", "title": "Adder", "parallel_group": 0, "files": ["core/adder.py", "tests/test_adder.py"], "claims": ["C1"]},
+            {"id": "P2", "title": "Guard", "parallel_group": 0, "files": ["core/guard.py", "tests/test_guard.py"], "claims": ["C3"]},
+            {"id": "P3", "title": "CLI", "parallel_group": 1, "files": ["cli/sum_cli.py", "tests/test_cli.py"], "claims": ["C2"]},
+        ]}))
+        self.cli_json("waves.py", "normalise", "--in", raw_waves, "--out", waves_json, "--spec", spec_path)
+        n0 = self.cli_json("waves.py", "next", "--run", self.run_dir)
+        self.assertEqual((n0["ready_ids"], n0["blocked_pending"]), (["P1", "P2"], ["P3"]))
+
+        # Seed Wave 0 isolated worktrees and commit P1 and P2 in parallel!
+        wt_p1 = os.path.join(self.run_dir, "waves", "wt-P1")
+        wt_p2 = os.path.join(self.run_dir, "waves", "wt-P2")
+        sw1 = self.cli_json("waves.py", "seed-wave", "--run", self.run_dir, "--repo", repo, "--package", "P1", "--worktree", wt_p1)
+        sw2 = self.cli_json("waves.py", "seed-wave", "--run", self.run_dir, "--repo", repo, "--package", "P2", "--worktree", wt_p2)
+        self.assertEqual((sw1["branch"], sw2["branch"]), ("feat-e2e-1-wave-P1", "feat-e2e-1-wave-P2"))
+
+        write(os.path.join(wt_p1, "core", "adder.py"), (
+            "def add_ints(values):\n    total = 0\n    for raw in values:\n        val = int(raw)\n"
+            "        if val < -100 or val > 100:\n            raise ValueError('out of bounds')\n"
+            "        total += val\n    return total\n"
+        ))
+        write(os.path.join(wt_p1, "tests", "test_adder.py"), (
+            "import unittest\nfrom core.adder import add_ints\n\n\n"
+            "class AdderTest(unittest.TestCase):\n    def test_bounds(self):\n"
+            "        self.assertEqual(add_ints([]), 0)\n        self.assertEqual(add_ints(['-100', '100']), 0)\n"
+            "        self.assertEqual(add_ints(['2', '3', '4']), 9)\n"
+            "        with self.assertRaises(ValueError):\n            add_ints(['-101'])\n"
+            "        with self.assertRaises(ValueError):\n            add_ints(['101'])\n"
+        ))
+        git(wt_p1, "add", "-A")
+        git(wt_p1, "commit", "-q", "-m", "E2E-1: wave P1 adder")
+
+        write(os.path.join(wt_p2, "core", "guard.py"), (
+            "FORBIDDEN = set(';|&$`\\n\\x00')\n\n\n"
+            "def is_safe_token(tok):\n    return bool(tok) and not any(ch in FORBIDDEN for ch in tok)\n"
+        ))
+        write(os.path.join(wt_p2, "tests", "test_guard.py"), (
+            "import unittest\nfrom core.guard import is_safe_token\n\n\n"
+            "class GuardTest(unittest.TestCase):\n    def test_guard(self):\n"
+            "        self.assertTrue(is_safe_token('42'))\n        self.assertFalse(is_safe_token(''))\n"
+            "        self.assertFalse(is_safe_token(';id'))\n"
+        ))
+        git(wt_p2, "add", "-A")
+        git(wt_p2, "commit", "-q", "-m", "E2E-1: wave P2 guard")
+
+        self.cli_json("waves.py", "mark", "--run", self.run_dir, "--package", "P1", "--status", "done", "--branch", sw1["branch"])
+        self.cli_json("waves.py", "mark", "--run", self.run_dir, "--package", "P2", "--status", "done", "--branch", sw2["branch"])
+        self.assertEqual(self.cli_json("waves.py", "next", "--run", self.run_dir)["ready_ids"], ["P3"])
+
+        # Seed Wave 1 worktree P3 from settled P1 + P2 and commit CLI!
+        wt_p3 = os.path.join(self.run_dir, "waves", "wt-P3")
+        sw3 = self.cli_json("waves.py", "seed-wave", "--run", self.run_dir, "--repo", repo, "--package", "P3", "--worktree", wt_p3)
+        self.assertEqual(sw3["seeded_from"], ["P1", "P2"])
+        self.assertTrue(os.path.isfile(os.path.join(wt_p3, "core", "guard.py")))
+        write(os.path.join(wt_p3, "cli", "sum_cli.py"), (
+            "#!/usr/bin/env python3\nimport os, sys\n"
+            "sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))\n"
+            "from core.adder import add_ints\nfrom core.guard import is_safe_token\n\n\n"
+            "def run_cli(argv):\n    if len(argv) > 5:\n        return 2\n"
+            "    for tok in argv:\n        if not is_safe_token(tok):\n            return 2\n"
+            "    try:\n        print(add_ints(argv))\n        return 0\n"
+            "    except ValueError:\n        return 1\n\n\n"
+            "if __name__ == '__main__':\n    sys.exit(run_cli(sys.argv[1:]))\n"
+        ))
+        os.chmod(os.path.join(wt_p3, "cli", "sum_cli.py"), 0o755)
+        write(os.path.join(wt_p3, "tests", "test_cli.py"), (
+            "import contextlib, io, subprocess, sys, unittest\nfrom cli.sum_cli import run_cli\n\n\n"
+            "class CliTest(unittest.TestCase):\n    def test_cli(self):\n        buf = io.StringIO()\n"
+            "        with contextlib.redirect_stdout(buf):\n            self.assertEqual(run_cli(['1','2','3','4','5']), 0)\n"
+            "        self.assertEqual(buf.getvalue().strip(), '15')\n"
+            "        self.assertEqual(run_cli(['1','2','3','4','5','6']), 2)\n"
+            "        self.assertEqual(run_cli([';id']), 2)\n        self.assertEqual(run_cli(['abc']), 1)\n"
+            "        p = subprocess.run([sys.executable, 'cli/sum_cli.py', '2', '3'],"
+            " stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)\n"
+            "        self.assertEqual((p.returncode, p.stdout.strip()), (0, '5'))\n"
+        ))
+        git(wt_p3, "add", "-A")
+        git(wt_p3, "commit", "-q", "-m", "E2E-1: wave P3 cli")
+        self.cli_json("waves.py", "mark", "--run", self.run_dir, "--package", "P3", "--status", "done", "--branch", sw3["branch"])
+        self.assertTrue(self.cli_json("waves.py", "next", "--run", self.run_dir)["all_done"])
+
+        # Topologically consolidate P1, P2, P3 onto single target branch `feat-e2e-1` and prune wave worktrees!
+        cons_res = self.cli_json("waves.py", "consolidate", "--run", self.run_dir, "--repo", repo)
+        self.assertTrue(cons_res["ok"])
+        self.assertEqual(cons_res["order"], ["P1", "P2", "P3"])
+        for wt_gone in (wt_p1, wt_p2, wt_p3):
+            self.assertFalse(os.path.exists(wt_gone))
+        git(repo, "checkout", "-q", "feat-e2e-1")
+        git(repo, "push", "-q", "-u", "origin", "feat-e2e-1")
+        head_r1 = git_out(repo, "rev-parse", "HEAD").strip()
+
+        # Filter build findings via `waves.py filter-findings` (drops sibling P2 + pre-PR noise, keeps P1 note)!
+        qa_raw = os.path.join(self.run_dir, "build", "round-1", "qa.raw.md")
+        qa_md = os.path.join(self.run_dir, "build", "round-1", "qa.md")
+        filt_log = os.path.join(self.run_dir, "build", "round-1", "filtered-findings.json")
+        write(qa_raw, (
+            "# QA Report: E2E-1\n## Findings\n"
+            "### F-1-qa-1  fingerprint: c1-doc-note  blocking: no\n"
+            "- claim: C1\n- category: test-gap\n- severity: low\n"
+            "- observed: `core/adder.py:2` docstring omitted.\n\n"
+            "### F-1-qa-2  fingerprint: c3-sibling-guard  blocking: yes\n"
+            "- claim: C3\n- category: implementation-bug\n- severity: medium\n"
+            "- observed: `core/guard.py:5` check belongs to sibling P2.\n\n"
+            "### F-1-qa-3  fingerprint: pre-pr-not-pushed  blocking: yes\n"
+            "- claim: spec\n- category: env\n- severity: medium\n"
+            "- observed: Feature branch has not been pushed to origin and no open PR exists.\n"
+        ))
+        f_res = self.cli_json(
+            "waves.py", "filter-findings", "--run", self.run_dir, "--package", "P1",
+            "--in", qa_raw, "--out", qa_md, "--log", filt_log, "--pre-pr",
+        )
+        self.assertEqual((f_res["kept_count"], f_res["dropped_count"]), (1, 2))
+        self.assertEqual({d["reason"] for d in f_res["filtered_out_of_scope"]}, {"exclusive_to_sibling_package", "pre_pr_procedural"})
+        self.assertIn("## Filtered out of scope", read(qa_md))
+
+        # 4. baseline.py: head check after consolidating Round 1 wave implementation.
+        base_r1_path = os.path.join(self.run_dir, "verification", "baseline-round-1.json")
+        self.cli_json("baseline.py", "--spec", spec_path, "--repo", repo, "--out", base_r1_path)
+
+        # 5. mutate.py: mechanical mutants against unit tests -> 0 survivors!
+        mut_res = self.cli_json(
+            "mutate.py", "--repo", repo, "--since", base_sha,
+            "--test-cmd", "python3 -m unittest discover -s tests -q",
+            "--scratch", os.path.join(self.run_dir, "build", "round-1", "mutants"),
+            "--out", os.path.join(self.run_dir, "build", "round-1", "mutants", "mutate.json"),
+            "--md", os.path.join(self.run_dir, "build", "round-1", "mutation.md"),
+            "--key", self.key, "--round", "1", "--jobs", "2",
+        )
+        self.assertEqual(mut_res["survived"], 0)
+        self.assertGreater(mut_res["killed"], 0)
+
+        # 6. report.py + costs.py + clock.py: Round 1 FINDINGS -> escalate -> rebase -> Round 2 delta CLEAN!
+        write(os.path.join(self.run_dir, "context.md"), "# Context\n")
+        for fn in ("intent-gaps.md", "spec-critique.md", "builder.md"):
+            write(os.path.join(self.run_dir, "build", "round-1", fn), "# %s\n" % fn)
+        write(os.path.join(self.run_dir, "build", "round-1", "summary.md"), "# Summary\noutcome: complete\n")
+        write(os.path.join(self.run_dir, "run.log"), "%s spec start round=1\n" % now_start)
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({
+            "key": self.key, "profile": "discovered", "mode": "code", "stage": "verify", "round": 1, "lane": None,
+            "harness": "cursor",
+            "repo": {"path": "$HOME/work/toy", "remote": "owner/toy", "base": "main", "base_sha": base_sha},
+            "branch": {"name": "feat-e2e-1", "pushed_sha": head_r1},
+            "ticket": {"url": "https://example.test/E2E-1", "summary": "Add safe integer sum CLI", "size": "M"},
+            "pr": {"number": None, "url": None, "draft": True, "ready_at": None, "merged_sha": None},
+            "nurse": {"done": False, "passes": 0, "last_head": None, "retries": {}, "blocked": None},
+            "review": {"last_seen": None, "open_items": 0, "approvals": 0, "required_approvals": 1},
+            "sanity": {"verdict": None, "head": None, "body_hash": None, "checked_at": None},
+            "sentinel": {"live_at": None, "window_end": None, "passes": 0},
+            "gates": ["merge"], "pending_gate": None, "overrides": {}, "instructions": [], "gaps": [],
+            "lock": {"owner": None, "since": None},
+            "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
+            "history": [{"ts": now_start, "event": "created"}],
+        }))
+
+        plan1 = self.cli_json("report.py", "plan", "--run", self.run_dir, "--round", "1")
+        self.assertEqual((plan1["scripted"], plan1["targets"]), (["C1"], ["C2", "C3"]))
+        self.assertEqual(set(plan1["personas"].keys()), {"fuzzer", "attacker"})
+
+        for p_name in ("fuzzer", "attacker"):
+            write(os.path.join(self.run_dir, "verification", "round-1-%s.md" % p_name), (
+                "# Verification round 1 — E2E-1\nverdict: FINDINGS\n"
+                "head: %s  base: %s  spec_hash: x\nisolation: subsession\npersonas: %s\nscope: full\n"
+                "started: 2026-12-17T01:05:00Z  finished: 2026-12-17T01:08:00Z\n\n"
+                "## Environment\n- ran cli/sum_cli.py\n\n## Claims\n"
+                "### C2 — FAIL → F-1-1\n- baseline: `python3 cli/sum_cli.py abc; echo $?` → exit 1\n\n"
+                "### C3 — PASS\n- baseline: check exit 0 at %s (scripted)\n- attempts (%s):\n"
+                "  1. `;id` → exit 2 → held\n  2. `|cat` → exit 2 → held\n  3. `&&id` → exit 2 → held\n\n"
+                "## Findings\n### F-1-1  fingerprint: c2-exits-one-not-two  repeat-of: none\n"
+                "- claim: C2\n- category: implementation-bug\n- severity: high\n- scope: in-bound\n"
+                "- repro: python3 cli/sum_cli.py abc; echo $?\n- observed: exit 1\n- expected: exit 2\n\n"
+                "## Spec-level findings\n\n## Files opened\ncli/sum_cli.py\n\n"
+                "## Coverage\nclaims: 2  pass: 1  fail: 1  unverifiable: 0  attempts: 3  deferred: 0\n"
+            ) % (head_r1, base_sha, p_name, head_r1, p_name))
+            self.assertEqual(self.cli("report.py", "selfcheck", "--run", self.run_dir, "--round", "1", "--persona", p_name),
+                             (0, "", ""))
+
+        m1 = self.cli_json("report.py", "merge", "--run", self.run_dir, "--round", "1",
+                           "--personas", "fuzzer,attacker", "--head", head_r1, "--base", base_sha, "--isolation", "subsession")
+        self.assertEqual(m1["isolation"], "subsession")
+        self.assertEqual(self.cli("report.py", "lint", "--run", self.run_dir, "--round", "1"), (0, "", ""))
+        self.cli_json("report.py", "triage", "--run", self.run_dir, "--round", "1", "--offline")
+        fin1 = self.cli_json("report.py", "finish", "--run", self.run_dir, "--round", "1")
+        self.assertEqual((fin1["verdict"], fin1["lane"]), ("FINDINGS", "fix"))
+
+        st1 = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        st1["lane"] = "fix"
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(st1))
+
+        self.cli_json("costs.py", "add", "--run", self.run_dir, "--stage", "verify", "--role", "verifier:fuzzer",
+                      "--subsession", "--started", now_start, "--ended", now_start, "--cost-usd", "0.45")
+        self.assertEqual(self.cli("costs.py", "checkpoint", "--run", self.run_dir, "--round", "1")[0], 0)
+        dec1 = self.cli_json("clock.py", "decide", "--run", self.run_dir)
+        self.assertEqual((dec1["action"], dec1["lane"], dec1["next_stage"]), ("next_round", "fix", "spec"))
+
+        # Blow max_cost_usd ($1.20 > $1.00) -> escalate -> answer + rebase -> burst resumes into Round 2!
+        self.cli_json("costs.py", "add", "--run", self.run_dir, "--stage", "verify", "--role", "verifier:attacker",
+                      "--subsession", "--started", now_start, "--ended", now_start, "--cost-usd", "0.75")
+        dec_esc = self.cli_json("clock.py", "decide", "--run", self.run_dir)
+        self.assertEqual((dec_esc["action"], dec_esc["valve_tripped"]), ("escalate", True))
+        self.cli_json("clock.py", "transition", "--run", self.run_dir, "--to", "escalated", "--lane", "fix", "--now", "2026-12-17T01:10:00Z")
+        st_esc = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        st_esc["instructions"].append("answer: return 2 on ValueError")
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(st_esc))
+        b_res = self.cli_json("clock.py", "burst", "--run", self.run_dir, "--apply", "--now", "2026-12-17T01:11:00Z")
+        self.assertEqual(b_res["stopped_on"], "resume_from_escalation")
+        self.cli_json("costs.py", "rebase", "--run", self.run_dir)
+        self.cli_json("clock.py", "transition", "--run", self.run_dir, "--to", "verify", "--lane", "fix",
+                      "--event", "applied: answer: return 2 on ValueError", "--now", "2026-12-17T01:12:00Z")
+        b_r2 = self.cli_json("clock.py", "burst", "--run", self.run_dir, "--apply", "--now", "2026-12-17T01:12:00Z")
+        self.assertEqual((b_r2["final_stage"], b_r2["round"], b_r2["stopped_on"]), ("spec", 2, "run_spec"))
+
+        # Round 2 (delta): fix bug, burst spec -> verify, plan carries C1 & C3 and rechecks F-1-1 -> CLEAN!
+        write(os.path.join(self.run_dir, "history", "spec-round-2.md"), read(spec_path))
+        write(os.path.join(repo, "cli", "sum_cli.py"), read(os.path.join(repo, "cli", "sum_cli.py")).replace("return 1", "return 2"))
+        write(os.path.join(repo, "tests", "test_cli.py"),
+              read(os.path.join(repo, "tests", "test_cli.py")).replace("run_cli(['abc']), 1", "run_cli(['abc']), 2"))
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "E2E-1: fix F-1-1 exit 2")
+        git(repo, "push", "-q", "origin", "feat-e2e-1")
+        head_r2 = git_out(repo, "rev-parse", "HEAD").strip()
+
+        write(os.path.join(self.run_dir, "build", "round-2", "builder-fix-1.md"),
+              "# Builder r2\n\n## Claims\n| claim | status | commits | evidence |\n|---|---|---|---|\n| C2 | done | %s | ok |\n\n## Decisions needed\n- none\n" % head_r2)
+        write(os.path.join(self.run_dir, "build", "round-2", "summary.md"), "# Summary\noutcome: complete\n")
+        st2 = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        st2["branch"]["pushed_sha"] = head_r2
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(st2))
+
+        b_ver2 = self.cli_json("clock.py", "burst", "--run", self.run_dir, "--apply", "--now", "2026-12-17T01:20:00Z")
+        self.assertEqual((b_ver2["final_stage"], b_ver2["stopped_on"]), ("verify", "run_verify"))
+
+        self.cli_json("baseline.py", "--spec", spec_path, "--repo", repo,
+                      "--out", os.path.join(self.run_dir, "verification", "baseline-round-2.json"))
+        plan2 = self.cli_json("report.py", "plan", "--run", self.run_dir, "--round", "2")
+        self.assertEqual((plan2["scope"], plan2["personas"]), ("delta", {"retest": ["C2"]}))
+        self.assertEqual(set(plan2["carried"].keys()), {"C1", "C3"})
+        self.assertEqual(plan2["recheck"][0]["id"], "F-1-1")
+
+        write(os.path.join(self.run_dir, "verification", "round-2-retest.md"), (
+            "# Verification round 2 — E2E-1\nverdict: CLEAN\n"
+            "head: %s  base: %s  spec_hash: x\nisolation: subsession\npersonas: retest\nscope: delta\n"
+            "started: 2026-12-17T01:21:00Z  finished: 2026-12-17T01:24:00Z\n\n"
+            "## Environment\n- ran cli/sum_cli.py\n\n## Claims\n### C2 — PASS\n"
+            "- baseline: check exit 0 at %s (scripted)\n- attempts (retest):\n"
+            "  1. `python3 cli/sum_cli.py abc; echo $?` → exit 2 → held\n"
+            "  2. `python3 cli/sum_cli.py 1.5; echo $?` → exit 2 → held\n"
+            "  3. `python3 cli/sum_cli.py --bad; echo $?` → exit 2 → held\n\n"
+            "## Findings\n\n## Spec-level findings\n\n## Rechecks\n"
+            "- F-1-1 c2-exits-one-not-two: fixed\n  1. `python3 cli/sum_cli.py abc; echo $?` → exit 2\n\n"
+            "## Files opened\ncli/sum_cli.py\n\n"
+            "## Coverage\nclaims: 1  pass: 1  fail: 0  unverifiable: 0  attempts: 3  deferred: 0\n"
+        ) % (head_r2, base_sha, head_r2))
+        self.assertEqual(self.cli("report.py", "selfcheck", "--run", self.run_dir, "--round", "2", "--persona", "retest"),
+                         (0, "", ""))
+        self.cli_json("report.py", "merge", "--run", self.run_dir, "--round", "2", "--personas", "retest",
+                      "--head", head_r2, "--base", base_sha, "--isolation", "subsession")
+        self.assertEqual(self.cli("report.py", "lint", "--run", self.run_dir, "--round", "2"), (0, "", ""))
+        self.cli_json("report.py", "triage", "--run", self.run_dir, "--round", "2", "--offline")
+        fin2 = self.cli_json("report.py", "finish", "--run", self.run_dir, "--round", "2")
+        self.assertEqual((fin2["verdict"], fin2["lane"]), ("CLEAN", None))
+
+        # 7. clock.py burst --apply: verify (CLEAN) -> pr (create_pr).
+        b_pr = self.cli_json("clock.py", "burst", "--run", self.run_dir, "--apply", "--now", "2026-12-17T01:26:00Z")
+        self.assertEqual((b_pr["final_stage"], b_pr["stopped_on"]), ("pr", "create_pr"))
+
+        # 8. split_pr.py: plan (2 disjoint CODEOWNERS groups), apply (byte-identical tip), render-stack S1=101,S2=102.
+        splan_path = os.path.join(self.run_dir, "split-plan.json")
+        slices_path = os.path.join(self.run_dir, "slices.json")
+        splan = self.cli_json("split_pr.py", "plan", "--repo", repo, "--base", "main", "--head", "feat-e2e-1", "--out", splan_path)
+        self.assertEqual((splan["needs_split"], splan["slices"]), (True, 2))
+        sapp = self.cli_json("split_pr.py", "apply", "--repo", repo, "--base", "main",
+                             "--source-branch", "feat-e2e-1", "--plan", splan_path, "--out", slices_path)
+        self.assertTrue(sapp["verified_identical"])
+        self.assertEqual([s["branch"] for s in sapp["slices"]], ["feat-e2e-1-s1", "feat-e2e-1-s2"])
+        self.assertEqual(git_out(repo, "rev-parse", "feat-e2e-1-s2^{tree}").strip(),
+                         git_out(repo, "rev-parse", "feat-e2e-1^{tree}").strip())
+        git(repo, "push", "-q", "-u", "origin", "feat-e2e-1-s1", "feat-e2e-1-s2")
+        self.cli_json("split_pr.py", "render-stack", "--slices", slices_path, "--set-pr", "S1=101,S2=102")
+
+        # 9. clock.py shipping lifecycle: owner-merge + merge-queue stale retry on S1 (#101),
+        # resync S1->S2, pending-CI rebase suppression, external-merge self-healing, and multi-env sentinel!
+        s1_sha = git_out(repo, "rev-parse", "feat-e2e-1-s1").strip()
+        s2_sha = git_out(repo, "rev-parse", "feat-e2e-1-s2").strip()
+        pr101_open = os.path.join(self.tmp, "pr101_open.json")
+        write(pr101_open, json.dumps({
+            "number": 101, "url": "https://example.test/pull/101",
+            "headRefName": "feat-e2e-1-s1", "headRefOid": s1_sha, "baseRefName": "main",
+            "isDraft": False, "state": "OPEN",
+        }))
+        rs_s1 = self.cli_json("clock.py", "resync", "--run", self.run_dir, "--pr-json", pr101_open, "--now", "2026-12-17T01:28:00Z")
+        self.assertEqual((rs_s1["stage"], rs_s1["pr"]["number"], rs_s1["pr"]["draft"]), ("nurse", 101, False))
+
+        # Owner-merge mode (`overrides.pr_require_approvals: False`, `steps.request_reviewers: False`) waives
+        # unchecked approvals on S1 once post-ready green CI and sanity MATCH hold!
+        write(os.path.join(self.run_dir, "nurse", "log.md"), "2026-12-17T01:29:00Z pass=1 head=%s green\n" % s1_sha)
+        st_s1 = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        st_s1["slice"] = "S1"
+        st_s1["nurse"].update({"done": True, "passes": 1, "last_head": s1_sha})
+        st_s1["sanity"] = {"verdict": "MATCH", "head": s1_sha, "body_hash": "bh1", "checked_at": "2026-12-17T01:28:30Z"}
+        st_s1["review"] = {"last_seen": None, "open_items": 0}
+        st_s1["overrides"] = {"pr_require_approvals": False, "steps": {"request_reviewers": False}}
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(st_s1))
+        dec_s1_gate = self.cli_json("clock.py", "decide", "--run", self.run_dir, "--now", "2026-12-17T01:29:10Z")
+        self.assertEqual((dec_s1_gate["action"], dec_s1_gate["gate"]), ("open_gate", "merge"))
+
+        self.cli_json("clock.py", "transition", "--run", self.run_dir, "--to", "gated", "--pending-gate", "merge", "--now", "2026-12-17T01:29:15Z")
+        self.cli_json("clock.py", "go", "--run", self.run_dir, "--now", "2026-12-17T01:29:20Z")
+        self.assertEqual(self.cli_json("clock.py", "decide", "--run", self.run_dir, "--now", "2026-12-17T01:29:25Z")["action"], "merge")
+
+        # Record S1 merge submission -> wait_merge_queue before 900s (waiting=True), stale retry after 900s!
+        self.cli_json("clock.py", "mark-merge-requested", "--run", self.run_dir, "--head", s1_sha, "--now", "2026-12-17T01:30:00Z")
+        b_mq = self.cli_json("clock.py", "burst", "--run", self.run_dir, "--now", "2026-12-17T01:35:00Z")
+        self.assertEqual((b_mq["stopped_on"], b_mq["waiting"], b_mq["handler"]), ("wait_merge_queue", True, None))
+        d_mq_stale = self.cli_json("clock.py", "decide", "--run", self.run_dir, "--now", "2026-12-17T01:45:05Z")
+        self.assertEqual(d_mq_stale["action"], "merge")
+        self.assertIn("merge request stale", d_mq_stale["reason"])
+
+        # Merge S1 on origin/main + advance origin/main, then resync S1 MERGED -> advances cleanly to S2 (#102)!
+        git(repo, "checkout", "-q", "main")
+        git(repo, "merge", "-q", "--no-ff", "feat-e2e-1-s1", "-m", "Merge S1")
+        s1_merged_oid = git_out(repo, "rev-parse", "HEAD").strip()
+        write(os.path.join(repo, "CHANGELOG.md"), "# Changelog\n")
+        git(repo, "add", "CHANGELOG.md")
+        git(repo, "commit", "-q", "-m", "advance main")
+        git(repo, "push", "-q", "origin", "main")
+        git(repo, "checkout", "-q", "feat-e2e-1-s2")
+
+        pr101_merged = os.path.join(self.tmp, "pr101_merged.json")
+        write(pr101_merged, json.dumps({
+            "number": 101, "state": "MERGED", "mergedAt": "2026-12-17T01:45:30Z", "mergeCommit": {"oid": s1_merged_oid},
+        }))
+        rs_s2 = self.cli_json("clock.py", "resync", "--run", self.run_dir, "--pr-json", pr101_merged, "--now", "2026-12-17T01:46:00Z")
+        self.assertEqual((rs_s2["stage"], rs_s2["pr"]["number"], rs_s2["pr"]["merge_requested_at"]), ("nurse", 102, None))
+
+        # S2 starts as draft -> promote_draft -> non-draft with explicit approval requirement.
+        st_n = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        st_n["overrides"] = {}
+        st_n["pr"].update({"draft": True, "ready_at": None})
+        st_n["nurse"].update({"done": True, "passes": 2, "last_head": s2_sha})
+        st_n["sanity"] = {"verdict": "MATCH", "head": s2_sha, "body_hash": "bh2", "checked_at": "2026-12-17T01:46:30Z"}
+        st_n["review"] = {"last_seen": None, "open_items": 0, "approvals": 1, "required_approvals": 1}
+        # Note: origin/main is ahead, so while nurse.done=False and CI is `pending`, rebase is suppressed (`wait_nurse`)!
+        st_n["nurse"]["done"] = False
+        write(os.path.join(self.run_dir, "nurse", "log.md"), "2026-12-17T01:47:00Z pass=2 head=%s pending 2\n" % s2_sha)
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(st_n))
+        self.assertEqual(self.cli_json("clock.py", "decide", "--run", self.run_dir, "--now", "2026-12-17T01:47:10Z")["action"], "wait_nurse")
+
+        # Once CI finishes (`green`), pending-CI suppression lifts and `clock.py decide` returns `rebase` onto origin/main!
+        write(os.path.join(self.run_dir, "nurse", "log.md"),
+              read(os.path.join(self.run_dir, "nurse", "log.md")) + ("2026-12-17T01:48:00Z pass=3 head=%s green\n" % s2_sha))
+        dec_reb = self.cli_json("clock.py", "decide", "--run", self.run_dir, "--now", "2026-12-17T01:48:10Z")
+        self.assertEqual((dec_reb["action"], dec_reb["rebase_target"]), ("rebase", "origin/main"))
+
+        git(repo, "rebase", "-q", "origin/main")
+        git(repo, "push", "-q", "--force", "origin", "feat-e2e-1-s2")
+        s2_rebased = git_out(repo, "rev-parse", "HEAD").strip()
+        st_n = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        st_n["branch"]["pushed_sha"] = s2_rebased
+        st_n["nurse"].update({"done": True, "passes": 3, "last_head": s2_rebased})
+        st_n["sanity"]["head"] = s2_rebased
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(st_n))
+        self.assertEqual(self.cli_json("clock.py", "decide", "--run", self.run_dir, "--now", "2026-12-17T01:48:30Z")["action"], "promote_draft")
+
+        st_n["pr"].update({"draft": False, "ready_at": "2026-12-17T01:49:00Z"})
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(st_n))
+        write(os.path.join(self.run_dir, "nurse", "log.md"),
+              read(os.path.join(self.run_dir, "nurse", "log.md")) + ("2026-12-17T01:50:00Z pass=4 head=%s green\n" % s2_rebased))
+        dec_mg = self.cli_json("clock.py", "decide", "--run", self.run_dir, "--now", "2026-12-17T01:50:10Z")
+        self.assertEqual((dec_mg["action"], dec_mg["gate"]), ("open_gate", "merge"))
+        self.cli_json("clock.py", "transition", "--run", self.run_dir, "--to", "gated", "--pending-gate", "merge", "--now", "2026-12-17T01:51:00Z")
+
+        # External-merge self-healing: S2 merges externally while parked in `gated` -> burst heals straight to `sentinel`!
+        self.cli_json("split_pr.py", "render-stack", "--slices", slices_path, "--set-state", "S2=merged")
+        st_ext = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        st_ext["pr"]["merged_sha"] = s2_rebased
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(st_ext))
+        b_heal = self.cli_json("clock.py", "burst", "--run", self.run_dir, "--apply", "--now", "2026-12-17T02:00:00Z")
+        self.assertEqual((b_heal["final_stage"], b_heal["stopped_on"], b_heal["waiting"]), ("sentinel", "wait_deploy", True))
+
+        # 10. Staged multi-environment rollout (`staging` -> `prod` with periodic upstream `recheck`)!
+        self.cli_json(
+            "clock.py", "sentinel-update", "--run", self.run_dir, "--env", "staging",
+            "--live-at", "2026-12-17T02:00:00Z", "--version", "v1.0.0", "--now", "2026-12-17T02:00:00Z",
+        )
+        d_stg_soak = self.cli_json("clock.py", "decide", "--run", self.run_dir, "--now", "2026-12-17T02:04:00Z")
+        self.assertEqual((d_stg_soak["action"], d_stg_soak["rollout"]["env"], d_stg_soak["rollout"]["remaining_minutes"]),
+                         ("wait_soak", "staging", 6))
+
+        b_stg_chk = self.cli_json("clock.py", "burst", "--run", self.run_dir, "--now", "2026-12-17T02:11:00Z")
+        self.assertEqual(
+            (b_stg_chk["stopped_on"], b_stg_chk["next_command"], b_stg_chk["waiting"]),
+            ("run_sentinel", "deploy-sentinel E2E-1 --env staging", False),
+        )
+        self.cli_json(
+            "clock.py", "sentinel-update", "--run", self.run_dir, "--env", "staging",
+            "--checked", "--settled", "--now", "2026-12-17T02:11:00Z",
+        )
+        self.assertEqual(
+            self.cli_json("clock.py", "decide", "--run", self.run_dir, "--now", "2026-12-17T02:12:00Z")["rollout"]["env"],
+            "prod",
+        )
+        self.cli_json(
+            "clock.py", "sentinel-update", "--run", self.run_dir, "--env", "prod",
+            "--live-at", "2026-12-17T02:12:00Z", "--version", "v1.0.0", "--now", "2026-12-17T02:12:00Z",
+        )
+        # At 02:27Z (16m >= 15m since staging check at 02:11Z), upstream `staging` triggers periodic `recheck` while `prod` bakes!
+        d_rechk = self.cli_json("clock.py", "decide", "--run", self.run_dir, "--now", "2026-12-17T02:27:00Z")
+        self.assertEqual((d_rechk["action"], d_rechk["rollout"]["phase"], d_rechk["rollout"]["env"]),
+                         ("run_sentinel", "recheck", "staging"))
+        self.cli_json("clock.py", "sentinel-update", "--run", self.run_dir, "--env", "staging", "--checked", "--now", "2026-12-17T02:27:00Z")
+
+        # At 02:33Z, `prod` soak (20m) elapsed -> post-soak `check` -> settle -> burst advances to `learn`!
+        d_prod_chk = self.cli_json("clock.py", "decide", "--run", self.run_dir, "--now", "2026-12-17T02:33:00Z")
+        self.assertEqual((d_prod_chk["action"], d_prod_chk["rollout"]["phase"], d_prod_chk["rollout"]["env"]),
+                         ("run_sentinel", "check", "prod"))
+        self.cli_json("clock.py", "sentinel-update", "--run", self.run_dir, "--env", "prod", "--checked", "--settled", "--now", "2026-12-17T02:33:00Z")
+        b_learn = self.cli_json("clock.py", "burst", "--run", self.run_dir, "--apply", "--now", "2026-12-17T02:34:00Z")
+        self.assertEqual((b_learn["final_stage"], b_learn["stopped_on"]), ("learn", "run_learn"))
+
+        # 11. pain_points.py + dashboard.py: multi-round E2E-1 triggers retrospector; clean run & improvement_for skip!
+        pp_e2e = self.cli_json("pain_points.py", "--run", self.run_dir, "--home", self.fhome)
+        self.assertTrue(pp_e2e["should_run_retrospector"])
+        self.assertGreaterEqual(len(pp_e2e["strong_signals"]), 1)
+        self.cli_json("clock.py", "transition", "--run", self.run_dir, "--to", "done", "--event", "learn done", "--now", "2026-12-17T02:36:00Z")
+
+        clean_dir = os.path.join(self.fhome, "E2E-CLEAN")
+        write(os.path.join(clean_dir, "status.json"), json.dumps({
+            "key": "E2E-CLEAN", "mode": "code", "stage": "learn", "round": 1,
+            "pr": {"number": 201, "draft": False, "merged_sha": "abcdef01"},
+            "costs": {"spawns": 4, "wall_minutes": 10, "cost_usd": 0.20},
+            "history": [{"ts": "2026-12-17T02:30:00Z", "event": "transition sentinel -> learn"}],
+        }))
+        write(os.path.join(clean_dir, "verification", "round-1.md"), "# Verification round 1 — E2E-CLEAN\nverdict: CLEAN\n")
+        pp_clean = self.cli_json("pain_points.py", "--run", clean_dir, "--home", self.fhome)
+        self.assertFalse(pp_clean["should_run_retrospector"])
+        st_cl = json.loads(read(os.path.join(clean_dir, "status.json")))
+        st_cl["history"].append({"ts": "2026-12-17T02:31:00Z", "event": "learn done (no pain points)"})
+        write(os.path.join(clean_dir, "status.json"), json.dumps(st_cl))
+        self.assertEqual(
+            self.cli_json("clock.py", "burst", "--run", clean_dir, "--apply", "--now", "2026-12-17T02:32:00Z")["final_stage"],
+            "done",
+        )
+
+        imp_dir = os.path.join(self.fhome, "E2E-IMP")
+        write(os.path.join(imp_dir, "status.json"), json.dumps({
+            "key": "E2E-IMP", "mode": "code", "stage": "learn", "round": 1, "improvement_for": "E2E-1",
+            "pr": {"number": 202, "draft": False, "merged_sha": "abcdef02"},
+            "costs": {"spawns": 2, "wall_minutes": 5, "cost_usd": 0.10},
+            "history": [{"ts": "2026-12-17T02:35:00Z", "event": "transition sentinel -> learn"}],
+        }))
+        write(os.path.join(imp_dir, "escalation.md"), "# Escalation\n- anti-recursion check\n")
+        pp_imp = self.cli_json("pain_points.py", "--run", imp_dir, "--home", self.fhome)
+        self.assertTrue(pp_imp["is_improvement_run"])
+        self.assertFalse(pp_imp["should_run_retrospector"])
+        self.cli_json("clock.py", "transition", "--run", imp_dir, "--to", "done",
+                      "--event", "learn done (no pain points)", "--now", "2026-12-17T02:35:30Z")
+
+        dash_summary = self.cli_json("dashboard.py", "--home", self.fhome, "--json", "--now", "2026-12-17T02:40:00Z")
+        self.assertIn("E2E-1", dash_summary["recently_done"])
+        self.assertEqual(dash_summary["kpis"]["done"], 3)
+        self.assertEqual(dash_summary["runs"]["E2E-1"]["rollout"]["summary"], "staging: healthy -> prod: healthy")
+        self.assertTrue(dash_summary["runs"]["E2E-1"]["pain_points"]["should_run_retrospector"])
+        self.assertFalse(dash_summary["runs"]["E2E-CLEAN"]["pain_points"]["should_run_retrospector"])
+        self.assertFalse(dash_summary["runs"]["E2E-IMP"]["pain_points"]["should_run_retrospector"])
+        md_text = read(os.path.join(self.fhome, "_dashboard.md"))
+        html_text = read(os.path.join(self.fhome, "_dashboard.html"))
+        self.assertIn("| E2E-1 |", md_text)
+        self.assertIn("staging: healthy -> prod: healthy", md_text)
+        self.assertIn("<svg", html_text)
+        self.assertIn('data-node="wave:P1"', html_text)
+        self.assertIn('data-node="slice:S1"', html_text)
+        self.assertIn('data-node="slice:S2"', html_text)
+        self.assertIn("Pain Points", html_text)
+        self.assertIn("Rollout Environments", html_text)
+        self.assertIsNone(re.search(r'(?:src|href)=["\']https?://', html_text))
+
+
+class BugbotRegressionsTest(Base):
+    def clock_json(self, *args):
+        code, out, err = run_script("clock.py", *args)
+        self.assertEqual(code, 0, out + err)
+        return json.loads(out)
+
+    def test_gate_restore_clock_go_and_preapplied_escalation_answer(self):
+        # 1. Restoring a gated stage via transition (without explicit event) or `clock.py go` preserves gate approval.
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({
+            "key": "TOY-1", "mode": "code", "stage": "gated", "round": 1, "lane": None,
+            "gates": ["pr", "merge"], "pending_gate": "pr",
+            "pr": {"number": None, "url": None, "draft": True, "ready_at": None, "merged_sha": None},
+            "instructions": [],
+            "history": [
+                {"ts": "2026-01-01T00:00:00Z", "event": "created"},
+                {"ts": "2026-01-01T00:05:00Z", "event": "gated pending_gate=pr from pr"},
+            ],
+        }))
+        self.clock_json("transition", "--run", self.run_dir, "--to", "pr", "--now", "2026-01-01T00:06:00Z")
+        b1 = self.clock_json("burst", "--run", self.run_dir, "--apply", "--now", "2026-01-01T00:06:05Z")
+        self.assertEqual((b1["final_stage"], b1["stopped_on"]), ("pr", "create_pr"))
+
+        # 2. `clock.py go` on gated, escalated (with rebase), and stopped runs.
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({
+            "key": "TOY-1", "mode": "code", "stage": "escalated", "round": 2, "lane": None,
+            "gates": ["merge"], "pending_gate": None,
+            "costs": {"spawns": 12, "wall_minutes": 95, "cost_usd": 1.25},
+            "instructions": ["use option B"],
+            # Simulate a caller that already appended `applied: use option B` before invoking clock.py!
+            "history": [
+                {"ts": "2026-01-01T01:00:00Z", "event": "escalated valve tripped"},
+                {"ts": "2026-01-01T01:10:00Z", "event": "applied: use option B"},
+            ],
+        }))
+        d_esc = self.clock_json("decide", "--run", self.run_dir)
+        self.assertEqual((d_esc["action"], d_esc["next_stage"]), ("resume_from_escalation", "prepare"))
+
+        go_esc = self.clock_json("go", "--run", self.run_dir, "--now", "2026-01-01T01:11:00Z")
+        self.assertEqual((go_esc["stage"], go_esc["round"]), ("prepare", 3))
+        st_after = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        self.assertEqual(st_after["costs"]["baseline_spawns"], 12)
+
+    def test_unchecked_approvals_block_burst_and_split_decline_resets_next_round(self):
+        # 1. Non-draft PR in nurse with no required_approvals recorded blocks burst (`wait_nurse`).
+        write(os.path.join(self.run_dir, "nurse", "log.md"), "2026-01-01T01:10:00Z pass=2 head=abc1234 green\n")
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({
+            "key": "TOY-1", "mode": "code", "stage": "nurse", "round": 1, "lane": None,
+            "branch": {"name": "feat-1", "pushed_sha": "abc12345"},
+            "pr": {"number": 42, "url": "https://example.test/pull/42", "draft": False,
+                   "ready_at": "2026-01-01T01:05:00Z", "merged_sha": None},
+            "nurse": {"done": True, "passes": 2, "last_head": "abc12345", "retries": {}, "blocked": None},
+            "sanity": {"verdict": "MATCH", "head": "abc12345", "body_hash": "h", "checked_at": "2026-01-01T01:00:00Z"},
+            "review": {"last_seen": None, "open_items": 0},
+            "gates": [],
+        }))
+        b_unchecked = self.clock_json("burst", "--run", self.run_dir, "--apply")
+        self.assertEqual(b_unchecked["stopped_on"], "wait_nurse")
+        dec_unchecked = self.clock_json("decide", "--run", self.run_dir)
+        self.assertIn("required approvals not yet checked", dec_unchecked["blockers"])
+
+        # 2. Split decline in round 1 (`single` already applied) does NOT suppress gate `split` in round 2!
+        write(os.path.join(self.run_dir, "split-plan.json"), json.dumps({"needs_split": True, "slices": []}))
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({
+            "key": "TOY-1", "mode": "code", "stage": "pr", "round": 2, "lane": None,
+            "pr": {"number": None, "url": None, "draft": True, "ready_at": None, "merged_sha": None},
+            "gates": ["split", "merge"], "pending_gate": None,
+            "instructions": ["single"],
+            "history": [
+                {"ts": "2026-01-01T00:05:00Z", "event": "applied: single"},
+                {"ts": "2026-01-01T00:05:00Z", "event": "split declined"},
+                {"ts": "2026-01-01T01:00:00Z", "event": "ci-findings -> prepare round 2"},
+            ],
+        }))
+        dec_r2 = self.clock_json("decide", "--run", self.run_dir)
+        self.assertEqual((dec_r2["action"], dec_r2["gate"]), ("open_gate", "split"))
+
+    def test_multi_slice_merge_keeps_later_slices_in_nurse_and_unfetched_origin_rebase(self):
+        # 1. Merging slice S1 via resync (or status.pr.merged_sha) advances to slice S2 in nurse, not sentinel!
+        write(os.path.join(self.run_dir, "slices.json"), json.dumps({
+            "source_branch": "feat-all", "base": "main",
+            "slices": [
+                {"id": "S1", "branch": "feat-s1", "base_branch": "main", "pr_number": 101, "state": "open"},
+                {"id": "S2", "branch": "feat-s2", "base_branch": "feat-s1", "pr_number": 102, "state": "open"},
+            ],
+        }))
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({
+            "key": "TOY-1", "mode": "code", "stage": "merge", "round": 1, "slice": "S1",
+            "branch": {"name": "feat-s1", "pushed_sha": "1111aaaa"},
+            "pr": {"number": 101, "url": "https://example.test/pull/101", "draft": False,
+                   "ready_at": "2026-01-01T01:00:00Z", "merged_sha": None},
+            "gates": [],
+        }))
+        dec_m1 = self.clock_json("decide", "--run", self.run_dir)
+        self.assertEqual((dec_m1["action"], dec_m1["next_stage"]), ("merge", "nurse"))
+
+        pr101 = os.path.join(self.tmp, "pr101.json")
+        write(pr101, json.dumps({"number": 101, "state": "MERGED", "mergeCommit": {"oid": "9999ffff"}}))
+        rs1 = self.clock_json("resync", "--run", self.run_dir, "--pr-json", pr101)
+        self.assertEqual((rs1["stage"], rs1["pr"]["number"], rs1["pr"]["merged_sha"]), ("nurse", 102, None))
+
+        # Merging the final slice S2 advances to sentinel!
+        pr102 = os.path.join(self.tmp, "pr102.json")
+        write(pr102, json.dumps({"number": 102, "state": "MERGED", "mergeCommit": {"oid": "aaaa0000"}}))
+        rs2 = self.clock_json("resync", "--run", self.run_dir, "--pr-json", pr102)
+        self.assertEqual(rs2["stage"], "sentinel")
+
+        # 2. Unfetched remote base commit on origin/main is fetched and caught by check_rebase!
+        origin = os.path.join(self.tmp, "unfetched-origin.git")
+        other = os.path.join(self.tmp, "other-clone")
+        repo = os.path.join(self.tmp, "worker-clone")
+        os.makedirs(origin)
+        git(origin, "init", "--bare", "-q")
+        os.makedirs(repo)
+        git(repo, "init", "-q")
+        git(repo, "checkout", "-q", "-b", "main")
+        git(repo, "remote", "add", "origin", origin)
+        write(os.path.join(repo, "f.txt"), "v1\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "v1")
+        git(repo, "push", "-q", "-u", "origin", "main")
+        git(repo, "checkout", "-q", "-b", "feat-unfetched")
+        write(os.path.join(repo, "feat.txt"), "x\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "feat")
+
+        # Push a new commit to `origin/main` from `other-clone` WITHOUT running `git fetch` in `worker-clone`!
+        subprocess.run(["git", "clone", "-q", origin, other], check=True)
+        git(other, "checkout", "-q", "main")
+        write(os.path.join(other, "f.txt"), "v2\n")
+        git(other, "add", "-A")
+        git(other, "commit", "-q", "-m", "v2")
+        git(other, "push", "-q", "origin", "main")
+
+        os.remove(os.path.join(self.run_dir, "slices.json"))
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({
+            "key": "TOY-1", "mode": "code", "stage": "verify", "round": 1,
+            "repo": {"path": repo, "remote": "o/r", "base": "main", "base_sha": None},
+            "branch": {"name": "feat-unfetched", "pushed_sha": None},
+        }))
+        dec_unfetched = self.clock_json("decide", "--run", self.run_dir)
+        self.assertEqual((dec_unfetched["action"], dec_unfetched["rebase_target"]), ("rebase", "origin/main"))
+
+    def test_disabled_burst_returns_entered_stage_handler_and_dashboard_persists_last_view(self):
+        # 1. config.burst=False still populates handler/next_command for the entered stage after a pure transition.
+        self.configure({"burst": False})
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({
+            "key": "TOY-1", "mode": "code", "stage": "intake", "round": 1, "gates": ["merge"],
+        }))
+        b_off = self.clock_json("burst", "--run", self.run_dir, "--apply", "--now", "2026-01-01T00:00:00Z")
+        self.assertEqual(
+            (b_off["final_stage"], b_off["stopped_on"], b_off["handler"], b_off["next_command"], b_off["waiting"]),
+            ("prepare", "burst_disabled", "prepare", "prepare TOY-1", False),
+        )
+
+        # 2. dashboard.py `--tick` keeps lessons unread; interactive `dashboard.py` updates `last_view` & `seen_lessons`.
+        fhome = os.path.join(self.tmp, "dash-home")
+        write(os.path.join(fhome, "_lessons", "INDEX.md"), "## Applied\n- 2026-12-30 default_project: VE\n")
+        _, md_tick, err1 = run_script("dashboard.py", "--home", fhome, "--tick", "--now", "2026-12-30T05:00:00Z")
+        self.assertEqual(err1, "")
+        self.assertIn("default_project: VE", md_tick)
+        hb1 = json.loads(read(os.path.join(fhome, "_heartbeat.json")))
+        self.assertEqual(hb1.get("last_tick"), "2026-12-30T05:00:00Z")
+        self.assertIsNone(hb1.get("last_view"))
+
+        _, md_view1, _ = run_script("dashboard.py", "--home", fhome, "--now", "2026-12-30T05:05:00Z")
+        self.assertIn("default_project: VE", md_view1)
+        hb2 = json.loads(read(os.path.join(fhome, "_heartbeat.json")))
+        self.assertEqual(hb2.get("last_view"), "2026-12-30T05:05:00Z")
+
+        _, md_view2, _ = run_script("dashboard.py", "--home", fhome, "--now", "2026-12-30T05:10:00Z")
+        self.assertNotIn("## Learned since last view", md_view2)
+
+
+class FilterFindingsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="factory-filter-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.fhome = os.path.join(self.tmp, "home")
+        self.run_dir = os.path.join(self.fhome, "TOY-1")
+        os.makedirs(self.run_dir, exist_ok=True)
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({
+            "key": "TOY-1",
+            "mode": "code",
+            "stage": "spec",
+            "round": 1,
+            "pr": {"number": None, "url": None, "draft": True},
+        }))
+        write(os.path.join(self.run_dir, "waves.json"), json.dumps({
+            "max_files_per_package": 15,
+            "packages": [
+                {
+                    "id": "P1",
+                    "title": "Parser",
+                    "summary": "Parse numeric args",
+                    "parallel_group": 0,
+                    "depends_on": [],
+                    "files": ["src/parser.py", "tests/test_parser.py"],
+                    "claims": ["C1"],
+                    "status": "running",
+                },
+                {
+                    "id": "P2",
+                    "title": "Validator",
+                    "summary": "Validate ranges",
+                    "parallel_group": 0,
+                    "depends_on": [],
+                    "files": ["src/validator.py", "tests/test_validator.py"],
+                    "claims": ["C2"],
+                    "status": "pending",
+                },
+                {
+                    "id": "P3_SKIP",
+                    "title": "Legacy shim",
+                    "summary": "Skipped package",
+                    "parallel_group": 1,
+                    "depends_on": [],
+                    "files": ["src/legacy.py"],
+                    "claims": ["C4"],
+                    "status": "skipped",
+                },
+            ],
+        }))
+
+    def filter_json(self, *args):
+        code, out, err = run_script("waves.py", "filter-findings", *args)
+        self.assertEqual(code, 0, out + err)
+        return json.loads(out)
+
+    def test_markdown_and_json_sibling_package_filtering_and_audit_trail(self):
+        md_in = os.path.join(self.run_dir, "qa-p1.md")
+        md_out = os.path.join(self.run_dir, "qa-p1.filtered.md")
+        log_out = os.path.join(self.run_dir, "qa-p1.filtered-log.json")
+
+        write(md_in, """# QA Report: TOY-1 — round 1
+| suite | passed | failed |
+|---|---|---|
+| unit | 10 | 2 |
+
+## Tests run
+command: `python3 -m unittest`
+
+## Findings
+### F-1-qa-1  fingerprint: c1-parser-overflow  blocking: yes
+- claim: C1
+- category: implementation-bug
+- severity: high
+- repro:
+  ```bash
+  # run parser edge test
+  pytest tests/test_parser.py
+  ```
+- observed: `src/parser.py:42` overflows on 10 args
+- expected: returns sum
+
+### F-1-qa-2  fingerprint: c2-validator-not-built  blocking: yes
+- claim: C2
+- category: implementation-bug
+- severity: high
+- repro: `pytest tests/test_validator.py --maxfail=1`
+- observed: `src/validator.py:18:4` missing check (see https://example.test/blob/main/foo.py, $HOME/.factory/TOY-1/spec.md, $FACTORY_HOME/TOY-1/status.json, /tmp/scratch/foo.py, v1.2.3)
+- expected: rejects negative bounds
+
+### F-1-qa-3  fingerprint: shared-config-broken  blocking: yes
+- claim: C1
+- category: implementation-bug
+- severity: medium
+- observed: unclaimed file src/shared_config.json:10 has invalid default
+- expected: valid JSON default
+
+### F-1-qa-4  fingerprint: mixed-p1-p2-mismatch  blocking: yes
+- claim: C1
+- category: implementation-bug
+- severity: high
+- observed: `src/parser.py:12` passes tuple while `src/validator.py:20` expects list
+- expected: consistent interface
+
+### F-1-qa-5  fingerprint: skipped-pkg-file  blocking: yes
+- claim: spec
+- category: implementation-bug
+- severity: medium
+- observed: `src/legacy.py:5` raises DeprecationWarning
+- expected: clean import
+
+### F-1-qa-6  fingerprint: c2-claim-only-gap  blocking: yes
+- claim: C2
+- category: spec-gap
+- severity: medium
+- observed: range rejection error text is unspecified
+- expected: explicit message
+""")
+
+        summary = self.filter_json(
+            "--run", self.run_dir, "--package", "P1",
+            "--in", md_in, "--out", md_out, "--log", log_out,
+        )
+        self.assertEqual((summary["kept_count"], summary["dropped_count"]), (4, 2))
+        dropped_by_id = {d["id"]: d for d in summary["filtered_out_of_scope"]}
+        self.assertEqual(set(dropped_by_id.keys()), {"F-1-qa-2", "F-1-qa-6"})
+        self.assertEqual(dropped_by_id["F-1-qa-2"]["reason"], "exclusive_to_sibling_package")
+        self.assertEqual(dropped_by_id["F-1-qa-2"]["owning_packages"], ["P2"])
+        self.assertEqual(
+            dropped_by_id["F-1-qa-2"]["cited_paths"],
+            ["tests/test_validator.py", "src/validator.py"],
+        )
+        self.assertEqual(dropped_by_id["F-1-qa-6"]["owning_packages"], ["P2"])
+
+        filtered_md = read(md_out)
+        self.assertIn("# QA Report: TOY-1 — round 1", filtered_md)
+        self.assertIn("| unit | 10 | 2 |", filtered_md)
+        self.assertIn("## Tests run", filtered_md)
+        self.assertIn("### F-1-qa-1", filtered_md)
+        self.assertIn("### F-1-qa-3", filtered_md)
+        self.assertIn("### F-1-qa-4", filtered_md)
+        self.assertIn("### F-1-qa-5", filtered_md)
+        self.assertNotIn("### F-1-qa-2", filtered_md)
+        self.assertNotIn("### F-1-qa-6", filtered_md)
+        self.assertIn("## Filtered out of scope", filtered_md)
+        self.assertIn("- F-1-qa-2: exclusive_to_sibling_package", filtered_md)
+        self.assertIn("- F-1-qa-6: exclusive_to_sibling_package", filtered_md)
+
+        log_doc = json.loads(read(log_out))
+        self.assertEqual((log_doc["kept_count"], log_doc["dropped_count"]), (4, 2))
+
+        # JSON input (`{"findings": [...]}`) filtering
+        json_in = os.path.join(self.run_dir, "findings.json")
+        json_out = os.path.join(self.run_dir, "findings.filtered.json")
+        write(json_in, json.dumps({
+            "findings": [
+                {"id": "F-1", "fingerprint": "p2-only", "claim": "C2", "summary": "Bug in `src/validator.py:9`"},
+                {"id": "F-2", "fingerprint": "p1-own", "claim": "C1", "summary": "Bug in `src/parser.py:3`"},
+                {"id": "F-3", "fingerprint": "unclaimed", "claim": "C2", "summary": "Bug in `src/common.py:7`"},
+            ]
+        }))
+        js_res = self.filter_json("--run", self.run_dir, "--package", "P1", "--in", json_in, "--out", json_out)
+        self.assertEqual((js_res["kept_count"], js_res["dropped_count"]), (2, 1))
+        js_doc = json.loads(read(json_out))
+        self.assertEqual([f["id"] for f in js_doc["findings"]], ["F-2", "F-3"])
+        self.assertEqual(js_doc["filtered_out_of_scope"][0]["id"], "F-1")
+
+        # Top-level JSON list `[...]` input + in-place `--in == --out` atomic filtering
+        arr_path = os.path.join(self.run_dir, "arr-findings.json")
+        write(arr_path, json.dumps([
+            {"id": "F-10", "fp": "sib-only", "files": ["tests/test_validator.py"], "summary": "Validator test"},
+            {"id": "F-11", "fp": "own-file", "files": ["src/parser.py"], "summary": "Parser bug"},
+        ]))
+        arr_res = self.filter_json("--run", self.run_dir, "--package", "P1", "--in", arr_path, "--out", arr_path)
+        self.assertEqual((arr_res["kept_count"], arr_res["dropped_count"]), (1, 1))
+        self.assertEqual([f["id"] for f in json.loads(read(arr_path))["findings"]], ["F-11"])
+
+    def test_pre_pr_procedural_false_positives_vs_real_security_and_code_findings(self):
+        md_in = os.path.join(self.run_dir, "security-and-qa.md")
+        md_out = os.path.join(self.run_dir, "security-and-qa.out.md")
+        write(md_in, """# Build Findings
+## Findings
+### F-1-qa-1  fingerprint: env-not-pushed  blocking: yes
+- claim: spec
+- category: env
+- severity: medium
+- observed: Feature branch has not been pushed to origin yet.
+- expected: Branch pushed to origin.
+
+### F-1-qa-2  fingerprint: env-no-pr  blocking: yes
+- claim: spec
+- category: implementation-bug
+- severity: medium
+- observed: There is no open pull request for this branch.
+- expected: Open PR exists.
+
+### F-1-sec-1  fingerprint: cors-origin-wildcard  blocking: yes
+- claim: C1
+- category: security
+- severity: high
+- observed: Branch has not been pushed to origin and wildcard PR origin header allows reflection.
+- expected: Strict origin allowlist.
+
+### F-1-qa-3  fingerprint: code-mentions-origin-and-pr  blocking: yes
+- claim: C1
+- category: implementation-bug
+- severity: high
+- observed: `src/parser.py:22` crashes when branch is not pushed to origin during PR metadata parse.
+- expected: Graceful fallback.
+
+### F-1-qa-4  fingerprint: assertion-error-no-path  blocking: yes
+- claim: C1
+- category: implementation-bug
+- severity: high
+- observed: Branch has not been pushed to origin; test failed with AssertionError: expected 200 got 500.
+- expected: Exit 0.
+""")
+
+        res = self.filter_json("--run", self.run_dir, "--package", "P1", "--in", md_in, "--out", md_out)
+        self.assertEqual((res["kept_count"], res["dropped_count"]), (3, 2))
+        dropped_ids = [d["id"] for d in res["filtered_out_of_scope"]]
+        self.assertEqual(dropped_ids, ["F-1-qa-1", "F-1-qa-2"])
+        self.assertTrue(all(d["reason"] == "pre_pr_procedural" for d in res["filtered_out_of_scope"]))
+
+        kept_md = read(md_out)
+        self.assertIn("### F-1-sec-1", kept_md)
+        self.assertIn("### F-1-qa-3", kept_md)
+        self.assertIn("### F-1-qa-4", kept_md)
+
+        # Once a PR is open in stage `nurse` (without `--pre-pr`), missing-push findings are NOT dropped!
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({
+            "key": "TOY-1", "mode": "code", "stage": "nurse", "round": 1,
+            "pr": {"number": 42, "url": "https://example.test/pull/42", "draft": False},
+        }))
+        post_pr_out = os.path.join(self.run_dir, "post-pr.out.md")
+        res_post = self.filter_json("--run", self.run_dir, "--in", md_in, "--out", post_pr_out)
+        self.assertEqual((res_post["kept_count"], res_post["dropped_count"]), (5, 0))
+
+
+class PainPointsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="factory-pain-points-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.fhome = os.path.join(self.tmp, "home")
+        os.makedirs(self.fhome, exist_ok=True)
+
+    def pp_json(self, *args):
+        code, out, err = run_script("pain_points.py", *args)
+        self.assertEqual(code, 0, out + err)
+        return json.loads(out)
+
+    def seed_clean_run(self, key="CLEAN-1"):
+        rdir = os.path.join(self.fhome, key)
+        os.makedirs(rdir, exist_ok=True)
+        write(os.path.join(rdir, "status.json"), json.dumps({
+            "key": key,
+            "mode": "code",
+            "stage": "learn",
+            "round": 1,
+            "lane": None,
+            "pr": {"number": 10, "url": "https://example.test/pull/10", "draft": False, "merged_sha": "abcdef123456"},
+            "nurse": {"done": True, "passes": 1, "last_head": "abcdef12", "retries": {}, "blocked": None},
+            "sanity": {"verdict": "MATCH"},
+            "costs": {"spawns": 6, "wall_minutes": 18, "cost_usd": 0.42},
+            "gaps": [],
+            "history": [
+                {"ts": "2026-12-30T01:00:00Z", "event": "created from /factory"},
+                {"ts": "2026-12-30T01:05:00Z", "event": "gated pending_gate=merge from nurse"},
+                {"ts": "2026-12-30T01:15:00Z", "event": "gate merge go"},
+            ],
+        }))
+        write(os.path.join(rdir, "run.log"), "\n".join([
+            "2026-12-30T01:00:05Z spec start round=1",
+            "2026-12-30T01:03:00Z checkpoint round=1 spawns=6/60 wall=18/240min inner=0/3 round_wall=18/60min",
+            "2026-12-30T01:20:00Z learn transition sentinel -> learn",
+        ]) + "\n")
+        write(os.path.join(rdir, "verification", "round-1.md"), "# Verification round 1 — %s\nverdict: CLEAN\n" % key)
+        write(os.path.join(rdir, "verification", "ledger.json"), "{}\n")
+        write(os.path.join(rdir, "nurse", "log.md"), "2026-12-30T01:04:00Z pass=1 head=abcdef1 green\n")
+        write(os.path.join(rdir, "sentinel", "log.md"), "2026-12-30T01:19:00Z pass=1 state=healthy remaining=0\n")
+        return rdir
+
+    def test_clean_round_one_skips_retrospector_and_clock_advances_on_no_pain_points(self):
+        rdir = self.seed_clean_run("CLEAN-1")
+        res = self.pp_json("--run", rdir, "--home", self.fhome)
+        self.assertFalse(res["should_run_retrospector"])
+        self.assertEqual(res["strong_signals"], [])
+        self.assertEqual(res["soft_signals"], [])
+        self.assertEqual(res["recurring_fingerprints"], [])
+        self.assertTrue(os.path.isfile(os.path.join(rdir, "pain_points.json")))
+
+        # Verify learner's zero-spawn `learn done (no pain points)` event advances `clock.py` to `done`!
+        st = json.loads(read(os.path.join(rdir, "status.json")))
+        st["history"].append({"ts": "2026-12-30T01:20:05Z", "event": "learn done (no pain points)"})
+        write(os.path.join(rdir, "status.json"), json.dumps(st))
+        code, c_out, c_err = run_script("clock.py", "burst", "--run", rdir, "--apply", "--now", "2026-12-30T01:20:10Z")
+        self.assertEqual(code, 0, c_out + c_err)
+        b_doc = json.loads(c_out)
+        self.assertEqual((b_doc["final_stage"], b_doc["waiting"]), ("done", True))
+
+    def test_strong_signals_trigger_retrospector_on_single_run(self):
+        # 1. escalation.md
+        r_esc = self.seed_clean_run("STRONG-ESC")
+        write(os.path.join(r_esc, "escalation.md"), "# Escalation\n- max_rounds reached (5/5)\n")
+        res_esc = self.pp_json("--run", r_esc, "--home", self.fhome)
+        self.assertTrue(res_esc["should_run_retrospector"])
+        self.assertIn("escalation", {s["category"] for s in res_esc["strong_signals"]})
+
+        # 2. sentinel/anomaly-1.md
+        r_anom = self.seed_clean_run("STRONG-ANOM")
+        write(os.path.join(r_anom, "sentinel", "anomaly-1.md"), "# Anomaly 1\nerror_ratio > 2x\n")
+        res_anom = self.pp_json("--run", r_anom, "--home", self.fhome)
+        self.assertTrue(res_anom["should_run_retrospector"])
+        self.assertIn("sentinel_anomaly", {s["category"] for s in res_anom["strong_signals"]})
+
+        # 3. nurse_fix_loops: 1 loop is soft (False), 2+ loops is strong (True)
+        r_nurse = self.seed_clean_run("STRONG-NURSE")
+        write(os.path.join(r_nurse, "nurse", "ci-findings.md"), "### F-1-ci-1  fingerprint: ci-lint\n- triage: loop\n")
+        res_n1 = self.pp_json("--run", r_nurse, "--home", self.fhome)
+        self.assertFalse(res_n1["should_run_retrospector"])
+        self.assertEqual([s["category"] for s in res_n1["soft_signals"]], ["nurse_fix_loops"])
+
+        write(os.path.join(r_nurse, "nurse", "review-findings.md"), "### F-2-R1  fingerprint: rev-1\n- triage: loop\n")
+        res_n2 = self.pp_json("--run", r_nurse, "--home", self.fhome)
+        self.assertTrue(res_n2["should_run_retrospector"])
+        self.assertIn("nurse_fix_loops", {s["category"] for s in res_n2["strong_signals"]})
+
+        # 4. repeated open fingerprint in ledger.json
+        r_led = self.seed_clean_run("STRONG-LEDGER")
+        write(os.path.join(r_led, "verification", "ledger.json"), json.dumps({
+            "c2-word-accepted": {"claim": "C2", "rounds": [1, 2], "status": "open", "ticket": None}
+        }))
+        res_led = self.pp_json("--run", r_led, "--home", self.fhome)
+        self.assertTrue(res_led["should_run_retrospector"])
+        self.assertIn("repeated_findings", {s["category"] for s in res_led["strong_signals"]})
+
+        # 5. over: wall in run.log
+        r_over = self.seed_clean_run("STRONG-OVER")
+        write(os.path.join(r_over, "run.log"), "2026-12-30T02:00:00Z checkpoint round=1 wall=250/240min\nover: wall\n")
+        res_over = self.pp_json("--run", r_over, "--home", self.fhome)
+        self.assertTrue(res_over["should_run_retrospector"])
+        self.assertIn("slow_or_over_budget_round", {s["category"] for s in res_over["strong_signals"]})
+
+        # 6. consolidation-conflicts.json, pr_or_split_failure, and manual_resume (strong vs >60m gate soft)
+        r_conf = self.seed_clean_run("STRONG-CONF")
+        write(os.path.join(r_conf, "build", "round-1", "consolidation-conflicts.json"), json.dumps({"reason": "merge_conflict"}))
+        res_conf = self.pp_json("--run", r_conf, "--home", self.fhome)
+        self.assertTrue(res_conf["should_run_retrospector"])
+        self.assertIn("repeated_findings", {s["category"] for s in res_conf["strong_signals"]})
+
+        r_pr = self.seed_clean_run("STRONG-PR")
+        st_pr = json.loads(read(os.path.join(r_pr, "status.json")))
+        st_pr["sanity"]["verdict"] = "MISMATCHES"
+        st_pr["history"].append({"ts": "2026-12-30T02:00:00Z", "event": "resync pr #10 (OPEN)"})
+        write(os.path.join(r_pr, "status.json"), json.dumps(st_pr))
+        res_pr = self.pp_json("--run", r_pr, "--home", self.fhome)
+        self.assertTrue(res_pr["should_run_retrospector"])
+        self.assertTrue({"pr_or_split_failure", "manual_resume"}.issubset({s["category"] for s in res_pr["strong_signals"]}))
+
+        r_gate = self.seed_clean_run("SOFT-GATE")
+        st_gate = json.loads(read(os.path.join(r_gate, "status.json")))
+        st_gate["history"] = [
+            {"ts": "2026-12-30T01:00:00Z", "event": "gated pending_gate=merge from nurse"},
+            {"ts": "2026-12-30T02:35:00Z", "event": "gate merge go"},
+        ]
+        write(os.path.join(r_gate, "status.json"), json.dumps(st_gate))
+        res_gate = self.pp_json("--run", r_gate, "--home", self.fhome)
+        self.assertFalse(res_gate["should_run_retrospector"])
+        self.assertEqual([s["category"] for s in res_gate["soft_signals"]], ["manual_resume"])
+
+    def test_normalization_cross_run_recurrence_and_anti_recursion_guard(self):
+        r1 = self.seed_clean_run("ABC-1")
+        write(
+            os.path.join(r1, "run.log"),
+            "2026-12-30T01:05:00Z spec slow: round 1 took 75 min, target 60 "
+            "(uuid 11111111-2222-3333-4444-555555555555, sha deadbeef1234, pr #12, run ABC-1)\n",
+        )
+
+        # 1st occurrence alone -> soft signal only, should_run_retrospector is False
+        res1 = self.pp_json("--run", r1, "--home", self.fhome)
+        self.assertFalse(res1["should_run_retrospector"])
+        self.assertEqual(len(res1["soft_signals"]), 1)
+        fp1 = res1["soft_signals"][0]["fingerprint"]
+        self.assertTrue(fp1.startswith("pp-slow_or_over_budget_round-"))
+        self.assertEqual(res1["recurring_fingerprints"], [])
+
+        # Add a self-improvement sibling run (`improvement_for: "ABC-1"`) AND a `LEARN-1` run with the SAME soft signal!
+        r_imp = self.seed_clean_run("IMP-1")
+        st_imp = json.loads(read(os.path.join(r_imp, "status.json")))
+        st_imp["improvement_for"] = "ABC-1"
+        write(os.path.join(r_imp, "status.json"), json.dumps(st_imp))
+        write(
+            os.path.join(r_imp, "run.log"),
+            "2026-12-30T03:10:00Z spec slow: round 1 took 81 min, target 60 "
+            "(uuid 22222222-3333-4444-5555-666666666666, sha abcdef012345, pr #44, run IMP-1)\n",
+        )
+        write(os.path.join(r_imp, "escalation.md"), "# Escalation\n- even a strong signal on IMP-1 must not recurse\n")
+
+        r_learn = self.seed_clean_run("LEARN-7")
+        write(
+            os.path.join(r_learn, "run.log"),
+            "2026-12-30T04:10:00Z spec slow: round 1 took 90 min, target 60 "
+            "(uuid 33333333-4444-5555-6666-777777777777, sha 9876543210ab, pr #55, run LEARN-7)\n",
+        )
+
+        # Self-improvement runs MUST be excluded from ABC-1's recurrence counts!
+        res1_with_imp = self.pp_json("--run", r1, "--home", self.fhome)
+        self.assertFalse(res1_with_imp["should_run_retrospector"])
+        self.assertEqual(res1_with_imp["recurring_fingerprints"], [])
+
+        # Running pain_points.py on IMP-1 returns False unless --force is passed!
+        res_imp = self.pp_json("--run", r_imp, "--home", self.fhome)
+        self.assertTrue(res_imp["is_improvement_run"])
+        self.assertFalse(res_imp["should_run_retrospector"])
+        self.assertIn("improvement_for=ABC-1", res_imp["reason"])
+
+        res_imp_force = self.pp_json("--run", r_imp, "--home", self.fhome, "--force")
+        self.assertTrue(res_imp_force["should_run_retrospector"])
+
+        # Now add a real 2nd non-improvement run `XYZ-99` with different UUID, timestamp, SHA, round, and PR #!
+        r2 = self.seed_clean_run("XYZ-99")
+        write(
+            os.path.join(r2, "run.log"),
+            "2026-12-31T18:45:59Z spec slow: round 2 took 94 min, target 60 "
+            "(uuid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee, sha cafebabe9999, pr #209, run XYZ-99)\n",
+        )
+
+        res2 = self.pp_json("--run", r2, "--home", self.fhome)
+        self.assertEqual(len(res2["soft_signals"]), 1)
+        fp2 = res2["soft_signals"][0]["fingerprint"]
+        self.assertEqual(fp1, fp2)
+        self.assertTrue(res2["should_run_retrospector"])
+        self.assertEqual(len(res2["recurring_fingerprints"]), 1)
+        rec = res2["recurring_fingerprints"][0]
+        self.assertEqual((rec["fingerprint"], rec["count"], rec["runs"]), (fp1, 2, ["ABC-1", "XYZ-99"]))
+
+
+class WaveCRolloutMergeResilienceTest(Base):
+    def clock_json(self, *args):
+        code, out, err = run_script("clock.py", *args)
+        self.assertEqual(code, 0, out + err)
+        return json.loads(out)
+
+    def write_run_status(self, **overrides):
+        st = {
+            "key": "TOY-1",
+            "profile": "discovered",
+            "mode": "code",
+            "stage": "sentinel",
+            "round": 1,
+            "lane": None,
+            "repo": {"path": None, "remote": "owner/repo", "base": "main", "base_sha": None},
+            "branch": {"name": "feat-toy-1", "pushed_sha": "abc12345"},
+            "ticket": {"url": "https://example.test/TOY-1", "summary": "Staged rollout", "size": "S"},
+            "pr": {
+                "number": 42, "url": "https://example.test/pull/42", "draft": False,
+                "ready_at": "2026-01-01T00:00:00Z", "merged_sha": "deadbeef",
+            },
+            "nurse": {"done": True, "passes": 2, "last_head": "abc12345", "retries": {}, "blocked": None},
+            "review": {"last_seen": None, "open_items": 0},
+            "sanity": {"verdict": "MATCH", "head": "abc12345", "body_hash": "h", "checked_at": "2026-01-01T00:05:00Z"},
+            "sentinel": {"live_at": None, "window_end": None, "passes": 0},
+            "gates": ["merge"],
+            "pending_gate": None,
+            "overrides": {},
+            "instructions": [],
+            "gaps": [],
+            "lock": {"owner": None, "since": None},
+            "costs": {"spawns": 0, "by_stage": {}, "wall_minutes": 0},
+            "history": [{"ts": "2026-01-01T00:00:00Z", "event": "created"}],
+        }
+        st.update(overrides)
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(st, indent=2) + "\n")
+        return st
+
+    def test_multi_env_rollout_progression_periodic_recheck_and_anomaly(self):
+        self.configure({
+            "sentinel": {
+                "window_minutes": 10,
+                "recheck_minutes": 15,
+                "environments": [
+                    "dev",
+                    {"name": "staging", "soak_minutes": 20, "recheck_minutes": 15},
+                    {"name": "prod", "soak_minutes": 30, "recheck_minutes": 15},
+                ],
+            },
+        })
+        self.write_run_status(stage="sentinel")
+
+        # 1. Starts at wait_deploy (phase: release, env: dev).
+        d0 = self.clock_json("decide", "--run", self.run_dir, "--now", "2026-01-01T01:00:00Z")
+        self.assertEqual(d0["action"], "wait_deploy")
+        self.assertEqual(d0["rollout"], {"phase": "release", "env": "dev", "index": 0, "total": 3})
+
+        # 2. sentinel-update --env dev --live-at T0 -> wait_soak (phase: soak, env: dev).
+        self.clock_json(
+            "sentinel-update", "--run", self.run_dir, "--env", "dev",
+            "--live-at", "2026-01-01T01:00:00Z", "--version", "v1.2.3", "--now", "2026-01-01T01:00:00Z",
+        )
+        d_soak = self.clock_json("decide", "--run", self.run_dir, "--now", "2026-01-01T01:04:00Z")
+        self.assertEqual(d_soak["action"], "wait_soak")
+        self.assertEqual(
+            d_soak["rollout"],
+            {"phase": "soak", "env": "dev", "remaining_minutes": 6, "index": 0, "total": 3},
+        )
+
+        # 3. At T0 + 11m -> run_sentinel (phase: check, env: dev) + burst formats next_command.
+        d_chk = self.clock_json("decide", "--run", self.run_dir, "--now", "2026-01-01T01:11:00Z")
+        self.assertEqual((d_chk["action"], d_chk["next_stage"]), ("run_sentinel", "sentinel"))
+        self.assertEqual(d_chk["rollout"], {"phase": "check", "env": "dev", "index": 0, "total": 3})
+        b_chk = self.clock_json("burst", "--run", self.run_dir, "--now", "2026-01-01T01:11:00Z")
+        self.assertEqual(
+            (b_chk["stopped_on"], b_chk["handler"], b_chk["next_command"], b_chk["waiting"]),
+            ("run_sentinel", "deploy-sentinel", "deploy-sentinel TOY-1 --env dev", False),
+        )
+
+        # 4. sentinel-update --env dev --checked --settled --now T0+11m -> frontier advances to staging (release).
+        self.clock_json(
+            "sentinel-update", "--run", self.run_dir, "--env", "dev",
+            "--checked", "--settled", "--now", "2026-01-01T01:11:00Z",
+        )
+        d_stg_rel = self.clock_json("decide", "--run", self.run_dir, "--now", "2026-01-01T01:12:00Z")
+        self.assertEqual(d_stg_rel["action"], "wait_deploy")
+        self.assertEqual(d_stg_rel["rollout"], {"phase": "release", "env": "staging", "index": 1, "total": 3})
+
+        # 5. staging goes live at T0+12m (soaks 20m until T0+32m); at T0+27m (>= 15m since dev at T0+11m) -> recheck dev!
+        self.clock_json(
+            "sentinel-update", "--run", self.run_dir, "--env", "staging",
+            "--live-at", "2026-01-01T01:12:00Z", "--now", "2026-01-01T01:12:00Z",
+        )
+        d_rechk = self.clock_json("decide", "--run", self.run_dir, "--now", "2026-01-01T01:27:00Z")
+        self.assertEqual(d_rechk["action"], "run_sentinel")
+        self.assertEqual(
+            d_rechk["rollout"],
+            {"phase": "recheck", "env": "dev", "frontier_env": "staging", "index": 0, "total": 3},
+        )
+        self.assertIn("periodic recheck due on dev while staging bakes", d_rechk["reason"])
+
+        # Refreshing dev check at T0+27m returns clock to staging wait_soak (5m left).
+        self.clock_json("sentinel-update", "--run", self.run_dir, "--env", "dev", "--checked", "--now", "2026-01-01T01:27:00Z")
+        d_stg_soak = self.clock_json("decide", "--run", self.run_dir, "--now", "2026-01-01T01:27:00Z")
+        self.assertEqual((d_stg_soak["action"], d_stg_soak["rollout"]["env"], d_stg_soak["rollout"]["remaining_minutes"]),
+                         ("wait_soak", "staging", 5))
+
+        # recheck_minutes=0 disables periodic recheck on an environment even after 60m.
+        self.configure({
+            "sentinel": {
+                "environments": [
+                    {"name": "dev", "soak_minutes": 10, "recheck_minutes": 0},
+                    {"name": "staging", "soak_minutes": 20, "recheck_minutes": 15},
+                    {"name": "prod", "soak_minutes": 30, "recheck_minutes": 15},
+                ],
+            },
+        })
+        self.assertEqual(self.clock_json("decide", "--run", self.run_dir, "--now", "2026-01-01T01:30:00Z")["action"], "wait_soak")
+        self.configure({
+            "sentinel": {
+                "window_minutes": 10,
+                "recheck_minutes": 15,
+                "environments": [
+                    "dev",
+                    {"name": "staging", "soak_minutes": 20, "recheck_minutes": 15},
+                    {"name": "prod", "soak_minutes": 30, "recheck_minutes": 15},
+                ],
+            },
+        })
+
+        # Anomaly file immediately overrides multi-env rollout with incident.
+        anom_path = os.path.join(self.run_dir, "sentinel", "anomaly-1.md")
+        write(anom_path, "# Anomaly 1\n")
+        self.assertEqual(self.clock_json("decide", "--run", self.run_dir, "--now", "2026-01-01T01:28:00Z")["action"], "incident")
+        os.remove(anom_path)
+
+        # 6. Settle staging at T0+33m and prod (live T0+34m, post-soak check T0+65m) -> complete -> learn!
+        self.clock_json("sentinel-update", "--run", self.run_dir, "--env", "staging", "--checked", "--settled", "--now", "2026-01-01T01:33:00Z")
+        self.clock_json("sentinel-update", "--run", self.run_dir, "--env", "prod", "--live-at", "2026-01-01T01:34:00Z", "--now", "2026-01-01T01:34:00Z")
+        # Refresh dev & staging at T0+55m while prod soaks, then check prod at T0+65m (without --settled to test auto-stamp).
+        self.clock_json("sentinel-update", "--run", self.run_dir, "--env", "dev", "--checked", "--now", "2026-01-01T01:55:00Z")
+        self.clock_json("sentinel-update", "--run", self.run_dir, "--env", "staging", "--checked", "--now", "2026-01-01T01:55:00Z")
+        d_prod_chk = self.clock_json("decide", "--run", self.run_dir, "--now", "2026-01-01T02:05:00Z")
+        self.assertEqual((d_prod_chk["action"], d_prod_chk["rollout"]["phase"], d_prod_chk["rollout"]["env"]),
+                         ("run_sentinel", "check", "prod"))
+
+        # Simulate a stage entry with live_at + last_checked_at >= soak_end but soak_settled=False before transition.
+        st_pre = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        st_pre["sentinel"]["stages"]["prod"] = {
+            "live_at": "2026-01-01T01:34:00Z", "version": "v1.2.3",
+            "last_checked_at": "2026-01-01T02:05:00Z",
+            "soak_settled": False, "soak_settled_at": None, "passes": 1, "healthy": True,
+        }
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(st_pre))
+
+        d_done = self.clock_json("decide", "--run", self.run_dir, "--now", "2026-01-01T02:05:00Z")
+        self.assertEqual((d_done["action"], d_done["next_stage"]), ("advance", "learn"))
+        self.assertEqual(d_done["rollout"], {"phase": "complete", "environments": ["dev", "staging", "prod"]})
+
+        b_fin = self.clock_json("burst", "--run", self.run_dir, "--apply", "--now", "2026-01-01T02:06:00Z")
+        self.assertEqual((b_fin["final_stage"], b_fin["stopped_on"]), ("learn", "run_learn"))
+        st_after = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        self.assertTrue(st_after["sentinel"]["stages"]["prod"]["soak_settled"])
+        self.assertEqual(st_after["sentinel"]["stages"]["prod"]["soak_settled_at"], "2026-01-01T02:06:00Z")
+
+    def test_owner_merge_and_instruction_approval_waivers(self):
+        write(os.path.join(self.run_dir, "nurse", "log.md"), "2026-01-01T01:10:00Z pass=2 head=abc1234 green\n")
+
+        # 1. Owner-merge: config.pr_require_approvals=False + steps.request_reviewers=False waives unchecked approvals!
+        self.configure({"pr_require_approvals": False, "steps": {"request_reviewers": False}})
+        self.write_run_status(
+            stage="nurse",
+            pr={"number": 42, "url": "https://example.test/pull/42", "draft": False,
+                "ready_at": "2026-01-01T01:05:00Z", "merged_sha": None},
+            review={"last_seen": None, "open_items": 0},
+            gates=["merge"],
+        )
+        d_gate = self.clock_json("decide", "--run", self.run_dir)
+        self.assertEqual((d_gate["action"], d_gate["gate"], d_gate["next_stage"]), ("open_gate", "merge", "gated"))
+
+        self.write_run_status(
+            stage="nurse",
+            pr={"number": 42, "url": "https://example.test/pull/42", "draft": False,
+                "ready_at": "2026-01-01T01:05:00Z", "merged_sha": None},
+            review={"last_seen": None, "open_items": 0},
+            gates=[],
+        )
+        d_mrg = self.clock_json("decide", "--run", self.run_dir)
+        self.assertEqual((d_mrg["action"], d_mrg["next_stage"]), ("merge", "merge"))
+
+        # Open review items or missing post-ready green pass STILL block even in owner-merge mode!
+        self.write_run_status(
+            stage="nurse",
+            pr={"number": 42, "url": "https://example.test/pull/42", "draft": False,
+                "ready_at": "2026-01-01T01:05:00Z", "merged_sha": None},
+            review={"last_seen": None, "open_items": 1},
+            gates=[],
+        )
+        self.assertIn("review.open_items > 0", self.clock_json("decide", "--run", self.run_dir)["blockers"])
+
+        # When steps.request_reviewers is True, pr_require_approvals=False alone does NOT waive approvals.
+        self.configure({"pr_require_approvals": False, "steps": {"request_reviewers": True}})
+        self.write_run_status(
+            stage="nurse",
+            pr={"number": 42, "url": "https://example.test/pull/42", "draft": False,
+                "ready_at": "2026-01-01T01:05:00Z", "merged_sha": None},
+            review={"last_seen": None, "open_items": 0},
+            gates=[],
+        )
+        self.assertIn("required approvals not yet checked", self.clock_json("decide", "--run", self.run_dir)["blockers"])
+
+        # 2. Instruction "waive approvals" waives approvals for that round (and resets on round 2).
+        self.configure({})
+        self.write_run_status(
+            stage="nurse", round=1,
+            pr={"number": 42, "url": "https://example.test/pull/42", "draft": False,
+                "ready_at": "2026-01-01T01:05:00Z", "merged_sha": None},
+            review={"last_seen": None, "open_items": 0, "approvals": 0, "required_approvals": 2},
+            instructions=["waive approvals"],
+            gates=[],
+        )
+        self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "merge")
+
+        self.write_run_status(
+            stage="nurse", round=2,
+            pr={"number": 42, "url": "https://example.test/pull/42", "draft": False,
+                "ready_at": "2026-01-01T01:05:00Z", "merged_sha": None},
+            review={"last_seen": None, "open_items": 0, "approvals": 0, "required_approvals": 2},
+            instructions=["waive approvals"],
+            history=[
+                {"ts": "2026-01-01T01:06:00Z", "event": "applied: waive approvals"},
+                {"ts": "2026-01-01T01:08:00Z", "event": "ci-findings -> prepare round 2"},
+            ],
+            gates=[],
+        )
+        self.assertIn("approvals 0/2", self.clock_json("decide", "--run", self.run_dir)["blockers"])
+
+    def test_merge_queue_per_head_dedup_and_stale_retry(self):
+        self.configure({"merge_stale_seconds": 900})
+        self.write_run_status(
+            stage="merge",
+            branch={"name": "feat-toy-1", "pushed_sha": "abc12345"},
+            nurse={"done": True, "passes": 2, "last_head": "abc12345", "retries": {}, "blocked": None},
+            pr={"number": 42, "url": "https://example.test/pull/42", "draft": False,
+                "ready_at": "2026-01-01T01:00:00Z", "merged_sha": None},
+            gates=[],
+        )
+        m_req = self.clock_json("mark-merge-requested", "--run", self.run_dir, "--head", "abc12345", "--now", "2026-01-01T02:00:00Z")
+        self.assertEqual(m_req["merge_requested_head"], "abc12345")
+
+        # At T0 + 300s -> wait_merge_queue (and burst reports waiting=True!).
+        d_wait = self.clock_json("decide", "--run", self.run_dir, "--now", "2026-01-01T02:05:00Z")
+        self.assertEqual((d_wait["action"], d_wait["next_stage"]), ("wait_merge_queue", "merge"))
+        self.assertEqual(d_wait["blockers"], ["merge in flight for abc1234 (300s/900s)"])
+        b_wait = self.clock_json("burst", "--run", self.run_dir, "--now", "2026-01-01T02:05:00Z")
+        self.assertEqual((b_wait["stopped_on"], b_wait["waiting"], b_wait["handler"]), ("wait_merge_queue", True, None))
+
+        # At T0 + 901s -> stale retry returns merge!
+        d_retry = self.clock_json("decide", "--run", self.run_dir, "--now", "2026-01-01T02:15:01Z")
+        self.assertEqual((d_retry["action"], d_retry["next_stage"]), ("merge", "sentinel"))
+        self.assertIn("merge request stale (901s >= 900s); retrying merge", d_retry["reason"])
+
+        # Pushing a new head def67890 resets immediately at T0 + 300s without waiting 900s!
+        st = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        st["nurse"]["last_head"] = "def67890"
+        st["branch"]["pushed_sha"] = "def67890"
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(st))
+        d_new_head = self.clock_json("decide", "--run", self.run_dir, "--now", "2026-01-01T02:05:00Z")
+        self.assertEqual(d_new_head["action"], "merge")
+        self.assertNotIn("stale", d_new_head["reason"])
+
+        # Also deduplicates in un-gated `stage == "nurse"` when merge was already requested for current head.
+        write(os.path.join(self.run_dir, "nurse", "log.md"), "2026-01-01T01:10:00Z pass=1 head=def6789 green\n")
+        self.write_run_status(
+            stage="nurse",
+            branch={"name": "feat-toy-1", "pushed_sha": "def67890"},
+            nurse={"done": True, "passes": 1, "last_head": "def67890", "retries": {}, "blocked": None},
+            sanity={"verdict": "MATCH", "head": "def67890", "body_hash": "h", "checked_at": "2026-01-01T00:05:00Z"},
+            pr={"number": 42, "url": "https://example.test/pull/42", "draft": False,
+                "ready_at": "2026-01-01T01:05:00Z", "merged_sha": None},
+            review={"last_seen": None, "open_items": 0, "approvals": 1, "required_approvals": 1},
+            gates=[],
+        )
+        self.clock_json("mark-merge-requested", "--run", self.run_dir, "--now", "2026-01-01T02:00:00Z")
+        self.assertEqual(
+            self.clock_json("decide", "--run", self.run_dir, "--now", "2026-01-01T02:03:00Z")["action"],
+            "wait_merge_queue",
+        )
+
+    def test_pending_ci_rebase_suppression(self):
+        origin = os.path.join(self.tmp, "ci-origin.git")
+        repo = os.path.join(self.tmp, "ci-repo")
+        os.makedirs(origin)
+        git(origin, "init", "--bare", "-q")
+        os.makedirs(repo)
+        git(repo, "init", "-q")
+        git(repo, "checkout", "-q", "-b", "main")
+        git(repo, "remote", "add", "origin", origin)
+        write(os.path.join(repo, "a.txt"), "v1\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "v1")
+        git(repo, "push", "-q", "-u", "origin", "main")
+
+        git(repo, "checkout", "-q", "-b", "feat-ci")
+        write(os.path.join(repo, "b.txt"), "feat\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "feat")
+        feat_sha = subprocess.check_output(["git", "-C", repo, "rev-parse", "HEAD"], universal_newlines=True).strip()
+
+        # Advance origin/main ahead of feat-ci merge-base.
+        git(repo, "checkout", "-q", "main")
+        write(os.path.join(repo, "a.txt"), "v2\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "v2")
+        git(repo, "push", "-q", "origin", "main")
+        git(repo, "checkout", "-q", "feat-ci")
+
+        # 1. Latest nurse/log.md line for current head is `pending 3` -> suppresses rebase and returns wait_nurse!
+        log_md = os.path.join(self.run_dir, "nurse", "log.md")
+        write(log_md, "2026-01-01T01:00:00Z pass=1 head=%s pending 3\n" % feat_sha[:7])
+        self.write_run_status(
+            stage="nurse",
+            repo={"path": repo, "remote": "o/r", "base": "main", "base_sha": None},
+            branch={"name": "feat-ci", "pushed_sha": feat_sha},
+            pr={"number": 11, "url": "https://example.test/pull/11", "draft": True, "ready_at": None, "merged_sha": None},
+            nurse={"done": False, "passes": 1, "last_head": feat_sha, "retries": {}, "blocked": None},
+        )
+        self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "wait_nurse")
+
+        # 2. `retry` also suppresses rebase; `nurse.ci_pending: True` suppresses rebase even without log.md.
+        write(log_md, "2026-01-01T01:02:00Z pass=2 head=%s retry unit-tests (1/2)\n" % feat_sha[:7])
+        self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "wait_nurse")
+
+        # 3. Once nurse/log.md records `green` (or `findings`), check_rebase runs and returns `rebase`!
+        write(log_md, "2026-01-01T01:05:00Z pass=3 head=%s findings F-1-ci-1\n" % feat_sha[:7])
+        d_reb1 = self.clock_json("decide", "--run", self.run_dir)
+        self.assertEqual((d_reb1["action"], d_reb1["rebase_target"]), ("rebase", "origin/main"))
+
+        write(log_md, "2026-01-01T01:06:00Z pass=4 head=%s green\n" % feat_sha[:7])
+        d_reb2 = self.clock_json("decide", "--run", self.run_dir)
+        self.assertEqual((d_reb2["action"], d_reb2["rebase_target"]), ("rebase", "origin/main"))
+
+        # Explicit nurse.ci_pending=True holds off rebase even without log.md; ci_pending=False re-enables rebase.
+        os.remove(log_md)
+        st_ci = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        st_ci["nurse"]["ci_pending"] = True
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(st_ci))
+        self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "wait_nurse")
+
+        st_ci["nurse"]["ci_pending"] = False
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(st_ci))
+        self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "rebase")
+
+    def test_external_merge_self_healing_from_escalated_gated_and_stopped(self):
+        # 1. Escalated run with pr.merged_sha set self-heals straight to sentinel via burst --apply!
+        self.configure({})
+        self.write_run_status(
+            stage="escalated", lane="fix",
+            pr={"number": 55, "url": "https://example.test/pull/55", "draft": False,
+                "ready_at": "2026-01-01T00:10:00Z", "merged_sha": "deadbeef99"},
+            sentinel={"live_at": None, "window_end": None, "passes": 0},
+        )
+        d_esc = self.clock_json("decide", "--run", self.run_dir, "--now", "2026-01-01T01:00:00Z")
+        self.assertEqual((d_esc["action"], d_esc["next_stage"], d_esc["lane"]), ("advance", "sentinel", None))
+        b_esc = self.clock_json("burst", "--run", self.run_dir, "--apply", "--now", "2026-01-01T01:00:00Z")
+        self.assertEqual((b_esc["final_stage"], b_esc["stopped_on"], b_esc["waiting"]), ("sentinel", "wait_deploy", True))
+
+        # 2. Gated run with sentinel disabled self-heals to learn -> run_learn!
+        self.configure({"steps": {"sentinel": False}})
+        self.write_run_status(
+            stage="gated", pending_gate="merge",
+            pr={"number": 56, "url": "https://example.test/pull/56", "draft": False,
+                "ready_at": "2026-01-01T00:10:00Z", "merged_sha": "feedface11"},
+        )
+        b_gated = self.clock_json("burst", "--run", self.run_dir, "--apply", "--now", "2026-01-01T01:05:00Z")
+        self.assertEqual((b_gated["final_stage"], b_gated["stopped_on"]), ("learn", "run_learn"))
+        self.assertIsNone(json.loads(read(os.path.join(self.run_dir, "status.json")))["pending_gate"])
+
+        # 3. Stopped run healed via `clock.py resync` when PR state is MERGED!
+        self.configure({})
+        self.write_run_status(
+            stage="stopped",
+            pr={"number": 57, "url": "https://example.test/pull/57", "draft": False,
+                "ready_at": "2026-01-01T00:10:00Z", "merged_sha": None},
+        )
+        pr_merged = os.path.join(self.tmp, "pr57.json")
+        write(pr_merged, json.dumps({"number": 57, "state": "MERGED", "mergeCommit": {"oid": "cafe1234"}}))
+        rs = self.clock_json("resync", "--run", self.run_dir, "--pr-json", pr_merged, "--now", "2026-01-01T01:10:00Z")
+        self.assertEqual((rs["stage"], rs["previous_stage"], rs["pr"]["merged_sha"]), ("sentinel", "stopped", "cafe1234"))
+
+    def test_dashboard_multi_env_rollout_and_pain_points_rendering(self):
+        dash_home = os.path.join(self.tmp, "dash-wave-c")
+        write(os.path.join(dash_home, "config.json"), json.dumps({
+            "profile": "discovered",
+            "front_door": "/factory",
+            "sentinel": {
+                "environments": [
+                    {"name": "dev", "soak_minutes": 10, "recheck_minutes": 30},
+                    {"name": "staging", "soak_minutes": 20, "recheck_minutes": 30},
+                    {"name": "prod", "soak_minutes": 30, "recheck_minutes": 30},
+                ],
+            },
+        }))
+
+        # Run A: active in sentinel (dev settled, staging soaking 12m left, prod awaiting release) + pain_points.json with XSS payload!
+        r_act = os.path.join(dash_home, "ROLL-1")
+        write(os.path.join(r_act, "status.json"), json.dumps({
+            "key": "ROLL-1", "mode": "code", "stage": "sentinel", "round": 2,
+            "ticket": {"summary": "Multi-env rollout run", "size": "M"},
+            "pr": {"number": 77, "draft": False, "merged_sha": "abc777"},
+            "sentinel": {
+                "passes": 2,
+                "stages": {
+                    "dev": {
+                        "live_at": "2026-12-30T01:00:00Z", "version": 'v1</script><img src=x onerror=alert(1)>',
+                        "last_checked_at": "2026-12-30T01:12:00Z", "soak_settled": True,
+                        "soak_settled_at": "2026-12-30T01:12:00Z", "passes": 1, "healthy": True,
+                    },
+                    "staging": {
+                        "live_at": "2026-12-30T01:12:00Z", "version": "v1",
+                        "last_checked_at": None, "soak_settled": False,
+                        "soak_settled_at": None, "passes": 0, "healthy": False,
+                    },
+                },
+            },
+            "costs": {"spawns": 4, "wall_minutes": 20, "cost_usd": 0.45},
+            "history": [{"ts": "2026-12-30T01:12:00Z", "event": "sentinel update"}],
+        }))
+        write(os.path.join(r_act, "pain_points.json"), json.dumps({
+            "key": "ROLL-1",
+            "should_run_retrospector": True,
+            "is_improvement_run": False,
+            "improvement_for": None,
+            "reason": '1 strong signal(s) </script><svg onload=alert(2)>',
+            "strong_signals": [{"fingerprint": "pp-nurse_fix_loops-111122223333", "category": "nurse_fix_loops"}],
+            "soft_signals": [],
+            "recurring_fingerprints": [{"fingerprint": "pp-nurse_fix_loops-111122223333", "count": 2, "runs": ["ROLL-0", "ROLL-1"]}],
+            "summaries": [{
+                "fingerprint": "pp-nurse_fix_loops-111122223333",
+                "category": "nurse_fix_loops",
+                "signature": "repeated nurse fix loops",
+                "strong": True,
+                "count": 2,
+                "runs": ["ROLL-0", "ROLL-1"],
+                "sample_details": ["2 nurse fix loops"],
+            }],
+        }))
+
+        # Run B: completed multi-env run in Recently done
+        r_done = os.path.join(dash_home, "ROLL-2")
+        write(os.path.join(r_done, "status.json"), json.dumps({
+            "key": "ROLL-2", "mode": "code", "stage": "done", "round": 1,
+            "pr": {"number": 78, "draft": False, "merged_sha": "def888"},
+            "sentinel": {"passes": 3},
+            "costs": {"spawns": 3, "wall_minutes": 12, "cost_usd": 0.25},
+            "history": [{"ts": "2026-12-30T01:15:00Z", "event": "transition learn -> done"}],
+        }))
+
+        code, md_out, err = run_script("dashboard.py", "--home", dash_home, "--now", "2026-12-30T01:20:00Z")
+        self.assertEqual(code, 0, md_out + err)
+        self.assertIn("dev: healthy -> staging: soak (12m) -> prod: release", md_out)
+        self.assertIn("dev: healthy -> staging: healthy -> prod: healthy", md_out)
+
+        html_doc = read(os.path.join(dash_home, "_dashboard.html"))
+        self.assertIn("dev: healthy -&gt; staging: soak (12m) -&gt; prod: release", html_doc)
+        self.assertIn("Pain Points", html_doc)
+        self.assertIn("Rollout Environments", html_doc)
+        self.assertNotIn("</script><img", html_doc)
+        self.assertNotIn("</script><svg", html_doc)
+
+        jcode, jout, jerr = run_script("dashboard.py", "--home", dash_home, "--json", "--now", "2026-12-30T01:20:00Z")
+        self.assertEqual(jcode, 0, jout + jerr)
+        jdoc = json.loads(jout)
+        r1_meta = jdoc["runs"]["ROLL-1"]
+        self.assertEqual(r1_meta["rollout"]["summary"], "dev: healthy -> staging: soak (12m) -> prod: release")
+        self.assertTrue(r1_meta["pain_points"]["should_run_retrospector"])
+        self.assertEqual((r1_meta["pain_points"]["strong_count"], r1_meta["pain_points"]["recurring_count"]), (1, 1))
+        self.assertEqual(r1_meta["pain_points"]["summaries"][0]["fingerprint"], "pp-nurse_fix_loops-111122223333")
+
+    def test_followup_bugbot_guards(self):
+        import clock
+
+        # 1. Stage directive ("skip ux") left while gated stays unapplied for the resumed stage!
+        self.write_run_status(
+            stage="gated", pending_gate="spec",
+            pr={"number": None, "url": None, "draft": True, "ready_at": None, "merged_sha": None},
+            instructions=["skip ux"],
+            history=[
+                {"ts": "2026-01-01T00:00:00Z", "event": "created"},
+                {"ts": "2026-01-01T00:05:00Z", "event": "gated pending_gate=spec from spec"},
+            ],
+        )
+        b_dir = self.clock_json("burst", "--run", self.run_dir, "--apply", "--now", "2026-01-01T00:06:00Z")
+        self.assertEqual(b_dir["final_stage"], "spec")
+        st_spec = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        self.assertEqual(clock.unapplied_instructions(st_spec), ["skip ux"])
+
+        # 2. Negated waiver strings do NOT waive approvals; empty review_decision after review pass passes 0-req repos.
+        write(os.path.join(self.run_dir, "nurse", "log.md"), "2026-01-01T01:10:00Z pass=2 head=abc1234 green\n")
+        for neg_txt in ("do not waive approvals", "never skip reviewers", "no owner-merge", "skip reviewers", "no reviewers required"):
+            self.write_run_status(
+                stage="nurse",
+                branch={"name": "feat-1", "pushed_sha": "abc12345"},
+                pr={"number": 42, "url": "https://example.test/pull/42", "draft": False,
+                    "ready_at": "2026-01-01T01:05:00Z", "merged_sha": None},
+                nurse={"done": True, "passes": 2, "last_head": "abc12345", "retries": {}, "blocked": None},
+                sanity={"verdict": "MATCH", "head": "abc12345", "body_hash": "h", "checked_at": "2026-01-01T01:00:00Z"},
+                review={"last_seen": None, "open_items": 0},
+                instructions=[neg_txt],
+                gates=[],
+            )
+            d_neg = self.clock_json("decide", "--run", self.run_dir)
+            self.assertEqual(d_neg["action"], "wait_nurse", neg_txt)
+
+        # Repo with zero required reviews (`review_decision: ""` populated by review-nurse) advances cleanly,
+        # while `REVIEW_REQUIRED` blocks!
+        self.write_run_status(
+            stage="nurse",
+            branch={"name": "feat-1", "pushed_sha": "abc12345"},
+            pr={"number": 42, "url": "https://example.test/pull/42", "draft": False,
+                "ready_at": "2026-01-01T01:05:00Z", "merged_sha": None},
+            nurse={"done": True, "passes": 2, "last_head": "abc12345", "retries": {}, "blocked": None},
+            sanity={"verdict": "MATCH", "head": "abc12345", "body_hash": "h", "checked_at": "2026-01-01T01:00:00Z"},
+            review={"last_seen": "2026-01-01T01:11:00Z", "open_items": 0, "review_decision": "REVIEW_REQUIRED"},
+            gates=[],
+        )
+        self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "wait_nurse")
+
+        self.write_run_status(
+            stage="nurse",
+            branch={"name": "feat-1", "pushed_sha": "abc12345"},
+            pr={"number": 42, "url": "https://example.test/pull/42", "draft": False,
+                "ready_at": "2026-01-01T01:05:00Z", "merged_sha": None},
+            nurse={"done": True, "passes": 2, "last_head": "abc12345", "retries": {}, "blocked": None},
+            sanity={"verdict": "MATCH", "head": "abc12345", "body_hash": "h", "checked_at": "2026-01-01T01:00:00Z"},
+            review={"last_seen": "2026-01-01T01:11:00Z", "open_items": 0, "review_decision": ""},
+            gates=[],
+        )
+        self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "merge")
+
+        # 3. Direct slice merge (`pr.merged_sha` set without resync) retargets status to S2 via burst --apply!
+        write(os.path.join(self.run_dir, "slices.json"), json.dumps({
+            "source_branch": "feat-all", "base": "main",
+            "slices": [
+                {"id": "S1", "branch": "feat-s1", "base_branch": "main", "pr_number": 201, "state": "open"},
+                {"id": "S2", "branch": "feat-s2", "base_branch": "feat-s1", "pr_number": None, "state": "pending"},
+            ],
+        }))
+        self.write_run_status(
+            stage="merge", slice="S1",
+            branch={"name": "feat-s1", "pushed_sha": "aaaa1111"},
+            pr={"number": 201, "url": "https://example.test/pull/201", "draft": False,
+                "ready_at": "2026-01-01T01:05:00Z", "merged_sha": "bbbb2222"},
+            gates=[],
+        )
+        b_slice = self.clock_json("burst", "--run", self.run_dir, "--apply", "--now", "2026-01-01T01:20:00Z")
+        self.assertEqual((b_slice["final_stage"], b_slice["stopped_on"]), ("pr", "create_pr"))
+        st_s2 = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        self.assertEqual((st_s2["slice"], st_s2["branch"]["name"], st_s2["pr"]["number"]), ("S2", "feat-s2", None))
+        slices_disk = json.loads(read(os.path.join(self.run_dir, "slices.json")))
+        self.assertEqual(slices_disk["slices"][0]["state"], "merged")
+
+        # 4. sentinel-update refuses --checked / --settled when an anomaly file exists!
+        os.remove(os.path.join(self.run_dir, "slices.json"))
+        self.write_run_status(
+            stage="sentinel",
+            pr={"number": 42, "draft": False, "merged_sha": "bbbb2222"},
+            sentinel={"environments": ["staging", "prod"], "stages": {}},
+        )
+        write(os.path.join(self.run_dir, "sentinel", "anomaly-1.md"), "# Anomaly 1\n")
+        bad_code, _, bad_err = run_script(
+            "clock.py", "sentinel-update", "--run", self.run_dir, "--env", "staging", "--checked", "--settled",
+        )
+        self.assertEqual(bad_code, 1)
+        self.assertIn("anomaly", bad_err)
+
+        # 5. dashboard.py does NOT run git fetch on remotes AND does NOT resurface config._learned after INDEX seen!
+        dhome = os.path.join(self.tmp, "dash-followup")
+        origin = os.path.join(self.tmp, "dash-origin.git")
+        other = os.path.join(self.tmp, "dash-other")
+        worker = os.path.join(self.tmp, "dash-worker")
+        os.makedirs(origin)
+        git(origin, "init", "--bare", "-q")
+        git(origin, "symbolic-ref", "HEAD", "refs/heads/main")
+        os.makedirs(worker)
+        git(worker, "init", "-q")
+        git(worker, "checkout", "-q", "-b", "main")
+        git(worker, "remote", "add", "origin", origin)
+        write(os.path.join(worker, "a.txt"), "1\n")
+        git(worker, "add", "-A")
+        git(worker, "commit", "-q", "-m", "1")
+        git(worker, "push", "-q", "-u", "origin", "main")
+        old_origin_sha = git_out(worker, "rev-parse", "origin/main").strip()
+
+        subprocess.run(["git", "clone", "-q", origin, other], check=True)
+        git(other, "checkout", "-q", "main")
+        write(os.path.join(other, "a.txt"), "2\n")
+        git(other, "add", "-A")
+        git(other, "commit", "-q", "-m", "2")
+        git(other, "push", "-q", "origin", "main")
+
+        write(os.path.join(dhome, "config.json"), json.dumps({"_learned": {"burn_in_runs": "learned on 2026-12-01"}}))
+        write(os.path.join(dhome, "_lessons", "INDEX.md"), "## Applied\n- 2026-12-30 parallel: 3\n")
+        write(os.path.join(dhome, "RUN-1", "status.json"), json.dumps({
+            "key": "RUN-1", "mode": "code", "stage": "verify", "round": 1,
+            "repo": {"path": worker, "remote": "o/r", "base": "main", "base_sha": None},
+            "branch": {"name": "main", "pushed_sha": None},
+        }))
+
+        _, md_1, _ = run_script("dashboard.py", "--home", dhome, "--now", "2026-12-30T08:00:00Z")
+        self.assertEqual(git_out(worker, "rev-parse", "origin/main").strip(), old_origin_sha, "dashboard stayed read-only")
+        self.assertIn("parallel: 3", md_1)
+        self.assertNotIn("burn_in_runs", md_1)
+
+        _, md_2, _ = run_script("dashboard.py", "--home", dhome, "--now", "2026-12-30T08:05:00Z")
+        self.assertNotIn("## Learned since last view", md_2)
+        self.assertNotIn("burn_in_runs", md_2)
+
+        # 6. Final Bugbot polish:
+        #    - gate_instruction_cursor prevents a pre-existing instruction (e.g. duplicate "go" or "skip ux")
+        #      from auto-clearing a newly opened gate, and burst consumes all duplicate gate controls on resume
+        #    - chronological waiver revocation ("waive approvals" then "do not waive approvals")
+        #    - draft-phase last_seen (< ready_at) does NOT satisfy 0-req review check
+        #    - slice retarget defaults draft=True, resets sanity/review, and advances parked stopped/escalated runs
+        #    - sentinel-update --skipped marks soak_settled=True, skipped=True, healthy=False
+        self.write_run_status(
+            stage="gated", pending_gate="spec",
+            pr={"number": None, "url": None, "draft": True, "ready_at": None, "merged_sha": None},
+            instructions=["go", "go"],
+            gates=["spec", "merge"],
+            history=[
+                {"ts": "2026-01-01T00:00:00Z", "event": "created"},
+                {"ts": "2026-01-01T00:05:00Z", "event": "gated pending_gate=spec from spec"},
+            ],
+        )
+        b_dup_go = self.clock_json("burst", "--run", self.run_dir, "--apply", "--now", "2026-01-01T00:06:00Z")
+        self.assertEqual(b_dup_go["final_stage"], "spec")
+        # Later opening gate=merge must NOT auto-clear from any pre-gate instruction,
+        # while a post-cursor untrimmed instruction ("  go  ") clears it cleanly:
+        self.clock_json("transition", "--run", self.run_dir, "--to", "gated", "--pending-gate", "merge", "--now", "2026-01-01T01:12:00Z")
+        self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "wait_gate")
+        st_cur = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        st_cur["instructions"].append("  go  ")
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(st_cur, indent=2) + "\n")
+        self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "resume")
+
+        # Waiver granted is NOT revoked by unrelated "do not skip ux" or "do not skip review comments":
+        for non_rev in ("do not skip ux", "do not skip review comments", "require reviewers", "never skip reviewers"):
+            self.write_run_status(
+                stage="nurse",
+                branch={"name": "feat-1", "pushed_sha": "abc12345"},
+                pr={"number": 42, "url": "https://example.test/pull/42", "draft": False,
+                    "ready_at": "2026-01-01T01:05:00Z", "merged_sha": None},
+                nurse={"done": True, "passes": 2, "last_head": "abc12345", "retries": {}, "blocked": None},
+                sanity={"verdict": "MATCH", "head": "abc12345", "body_hash": "h", "checked_at": "2026-01-01T01:00:00Z"},
+                review={"last_seen": "2026-01-01T01:11:00Z", "open_items": 0, "review_decision": "REVIEW_REQUIRED"},
+                instructions=["waive approvals", non_rev],
+                gates=[],
+            )
+            self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "merge", non_rev)
+
+        # Waiver granted then revoked chronologically (including determiners/modifiers):
+        for rev_txt in ("do not waive approvals", "do not waive the approvals", "never skip required approvals"):
+            self.write_run_status(
+                stage="nurse",
+                branch={"name": "feat-1", "pushed_sha": "abc12345"},
+                pr={"number": 42, "url": "https://example.test/pull/42", "draft": False,
+                    "ready_at": "2026-01-01T01:05:00Z", "merged_sha": None},
+                nurse={"done": True, "passes": 2, "last_head": "abc12345", "retries": {}, "blocked": None},
+                sanity={"verdict": "MATCH", "head": "abc12345", "body_hash": "h", "checked_at": "2026-01-01T01:00:00Z"},
+                review={"last_seen": "2026-01-01T01:11:00Z", "open_items": 0, "review_decision": "REVIEW_REQUIRED"},
+                instructions=["waive approvals", rev_txt],
+                gates=[],
+            )
+            self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "wait_nurse", rev_txt)
+
+        # Draft-phase last_seen (< ready_at) does NOT satisfy review check,
+        # while a quiet zero-comment PR with review.checked_at >= ready_at DOES advance:
+        self.write_run_status(
+            stage="nurse",
+            branch={"name": "feat-1", "pushed_sha": "abc12345"},
+            pr={"number": 42, "url": "https://example.test/pull/42", "draft": False,
+                "ready_at": "2026-01-01T01:15:00Z", "merged_sha": None},
+            nurse={"done": True, "passes": 2, "last_head": "abc12345", "retries": {}, "blocked": None},
+            sanity={"verdict": "MATCH", "head": "abc12345", "body_hash": "h", "checked_at": "2026-01-01T01:00:00Z"},
+            review={"last_seen": "2026-01-01T01:11:00Z", "open_items": 0, "review_decision": ""},
+            gates=[],
+        )
+        self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "wait_nurse")
+
+        write(os.path.join(self.run_dir, "nurse", "log.md"), "2026-01-01T01:16:00Z pass=3 head=abc1234 green\n")
+        self.write_run_status(
+            stage="nurse",
+            branch={"name": "feat-1", "pushed_sha": "abc12345"},
+            pr={"number": 42, "url": "https://example.test/pull/42", "draft": False,
+                "ready_at": "2026-01-01T01:15:00Z", "merged_sha": None},
+            nurse={"done": True, "passes": 3, "last_head": "abc12345", "retries": {}, "blocked": None},
+            sanity={"verdict": "MATCH", "head": "abc12345", "body_hash": "h", "checked_at": "2026-01-01T01:00:00Z"},
+            review={"last_seen": None, "checked_at": "2026-01-01T01:17:00Z", "open_items": 0, "review_decision": ""},
+            gates=[],
+        )
+        self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "merge")
+
+        # Stale unapplied "waive approvals" does NOT override a later applied revocation ("applied: require approvals"):
+        self.write_run_status(
+            stage="nurse",
+            branch={"name": "feat-1", "pushed_sha": "abc12345"},
+            pr={"number": 42, "url": "https://example.test/pull/42", "draft": False,
+                "ready_at": "2026-01-01T01:15:00Z", "merged_sha": None},
+            nurse={"done": True, "passes": 3, "last_head": "abc12345", "retries": {}, "blocked": None},
+            sanity={"verdict": "MATCH", "head": "abc12345", "body_hash": "h", "checked_at": "2026-01-01T01:00:00Z"},
+            review={"last_seen": None, "checked_at": "2026-01-01T01:17:00Z", "open_items": 0, "review_decision": "REVIEW_REQUIRED"},
+            instructions=["waive approvals", "require approvals"],
+            history=[
+                {"ts": "2026-01-01T00:00:00Z", "event": "created"},
+                {"ts": "2026-01-01T01:18:00Z", "event": "applied: require approvals"},
+            ],
+            gates=[],
+        )
+        self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "wait_nurse")
+
+        # Merge-gated stacked run on S1 with S1 merged externally advances to S2,
+        # while stopped/escalated stacked runs stay parked until `go`:
+        write(os.path.join(self.run_dir, "slices.json"), json.dumps({
+            "source_branch": "feat-all", "base": "main",
+            "slices": [
+                {"id": "S1", "branch": "feat-s1", "base_branch": "main", "pr_number": 201, "state": "open"},
+                {"id": "S2", "branch": "feat-s2", "base_branch": "feat-s1", "pr_number": 202, "state": "open"},
+            ],
+        }))
+        self.write_run_status(
+            stage="stopped", slice="S1",
+            branch={"name": "feat-s1", "pushed_sha": "aaaa1111"},
+            pr={"number": 201, "url": "https://example.test/pull/201", "draft": False,
+                "ready_at": "2026-01-01T01:05:00Z", "merged_sha": "bbbb2222"},
+            gates=[],
+        )
+        self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "none")
+        go_stop = self.clock_json("go", "--run", self.run_dir, "--now", "2026-01-01T01:19:00Z")
+        self.assertEqual(go_stop["stage"], "nurse")
+        self.assertEqual(json.loads(read(os.path.join(self.run_dir, "status.json")))["slice"], "S2")
+
+        write(os.path.join(self.run_dir, "slices.json"), json.dumps({
+            "source_branch": "feat-all", "base": "main",
+            "slices": [
+                {"id": "S1", "branch": "feat-s1", "base_branch": "main", "pr_number": 201, "state": "open"},
+                {"id": "S2", "branch": "feat-s2", "base_branch": "feat-s1", "pr_number": 202, "state": "open"},
+            ],
+        }))
+        self.write_run_status(
+            stage="gated", pending_gate="merge", slice="S1",
+            branch={"name": "feat-s1", "pushed_sha": "aaaa1111"},
+            pr={"number": 201, "url": "https://example.test/pull/201", "draft": False,
+                "ready_at": "2026-01-01T01:05:00Z", "merged_sha": "bbbb2222"},
+            sanity={"verdict": "MATCH", "head": "aaaa1111", "body_hash": "h", "checked_at": "2026-01-01T01:00:00Z"},
+            review={"last_seen": "2026-01-01T01:11:00Z", "open_items": 0, "review_decision": "APPROVED"},
+            gates=["merge"],
+        )
+        b_esc = self.clock_json("burst", "--run", self.run_dir, "--apply", "--now", "2026-01-01T01:20:00Z")
+        self.assertEqual((b_esc["final_stage"], b_esc["stopped_on"]), ("nurse", "wait_nurse"))
+        st_esc = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        self.assertEqual((st_esc["slice"], st_esc["pr"]["number"], st_esc["pr"]["draft"]), ("S2", 202, True))
+        self.assertIsNone(st_esc["sanity"]["verdict"])
+        self.assertIsNone(st_esc["review"]["last_seen"])
+
+        # Under config.pr_ready=true, retargeting S2 defaults draft=False and preserves ready_at:
+        self.configure({"pr_ready": True})
+        write(os.path.join(self.run_dir, "slices.json"), json.dumps({
+            "source_branch": "feat-all", "base": "main",
+            "slices": [
+                {"id": "S1", "branch": "feat-s1", "base_branch": "main", "pr_number": 201, "state": "open"},
+                {"id": "S2", "branch": "feat-s2", "base_branch": "feat-s1", "pr_number": 202, "state": "open"},
+            ],
+        }))
+        self.write_run_status(
+            stage="merge", slice="S1",
+            branch={"name": "feat-s1", "pushed_sha": "aaaa1111"},
+            pr={"number": 201, "url": "https://example.test/pull/201", "draft": False,
+                "ready_at": "2026-01-01T01:05:00Z", "merged_sha": "bbbb2222"},
+            gates=[],
+        )
+        self.clock_json("burst", "--run", self.run_dir, "--apply", "--now", "2026-01-01T01:20:00Z")
+        st_ready_s2 = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        self.assertEqual(
+            (st_ready_s2["slice"], st_ready_s2["pr"]["draft"], st_ready_s2["pr"]["ready_at"]),
+            ("S2", False, "2026-01-01T01:05:00Z"),
+        )
+        self.configure({})
+        os.remove(os.path.join(self.run_dir, "slices.json"))
+
+        # sentinel-update --skipped marks soak_settled=True, skipped=True, healthy=False:
+        if os.path.exists(os.path.join(self.run_dir, "sentinel", "anomaly-1.md")):
+            os.remove(os.path.join(self.run_dir, "sentinel", "anomaly-1.md"))
+        self.write_run_status(
+            stage="sentinel",
+            pr={"number": 42, "draft": False, "merged_sha": "bbbb2222"},
+            sentinel={"environments": ["staging", "prod"], "stages": {}},
+        )
+        sk_out = self.clock_json("sentinel-update", "--run", self.run_dir, "--env", "staging", "--skipped", "--now", "2026-01-01T02:00:00Z")
+        self.assertEqual(
+            (sk_out["stage_state"]["soak_settled"], sk_out["stage_state"]["skipped"], sk_out["stage_state"]["healthy"]),
+            (True, True, False),
+        )
+        # Even 3 hours later, skipped upstream `staging` never triggers periodic recheck while `prod` awaits release:
+        d_after_skip = self.clock_json("decide", "--run", self.run_dir, "--now", "2026-01-01T05:00:00Z")
+        self.assertEqual((d_after_skip["action"], d_after_skip["rollout"]["env"]), ("wait_deploy", "prod"))
+
+        # Stopped stack after `resync` (which clears pr.merged_sha) still reopens to `nurse` on S2:
+        write(os.path.join(self.run_dir, "slices.json"), json.dumps({
+            "source_branch": "feat-all", "base": "main",
+            "slices": [
+                {"id": "S1", "branch": "feat-s1", "base_branch": "main", "pr_number": 201, "state": "open"},
+                {"id": "S2", "branch": "feat-s2", "base_branch": "feat-s1", "pr_number": 202, "state": "open"},
+            ],
+        }))
+        self.write_run_status(
+            stage="stopped", slice="S1",
+            branch={"name": "feat-s1", "pushed_sha": "aaaa1111"},
+            pr={"number": 201, "url": "https://example.test/pull/201", "draft": False,
+                "ready_at": "2026-01-01T01:05:00Z", "merged_sha": None},
+            gates=[],
+        )
+        pr201 = os.path.join(self.tmp, "pr201.json")
+        write(pr201, json.dumps({"number": 201, "state": "MERGED", "mergeCommit": {"oid": "bbbb2222"}}))
+        rs_stop = self.clock_json("resync", "--run", self.run_dir, "--pr-json", pr201, "--now", "2026-01-01T02:10:00Z")
+        self.assertEqual(rs_stop["stage"], "stopped")
+        go_after_rs = self.clock_json("go", "--run", self.run_dir, "--now", "2026-01-01T02:11:00Z")
+        self.assertEqual(go_after_rs["stage"], "nurse")
+        self.assertEqual(json.loads(read(os.path.join(self.run_dir, "status.json")))["slice"], "S2")
+
+        # Ordinary stopped stack BEFORE any slice merge still reopens to `prepare`:
+        write(os.path.join(self.run_dir, "slices.json"), json.dumps({
+            "source_branch": "feat-all", "base": "main",
+            "slices": [
+                {"id": "S1", "branch": "feat-s1", "base_branch": "main", "pr_number": 201, "state": "open"},
+                {"id": "S2", "branch": "feat-s2", "base_branch": "feat-s1", "pr_number": 202, "state": "open"},
+            ],
+        }))
+        self.write_run_status(
+            stage="stopped", slice="S1",
+            branch={"name": "feat-s1", "pushed_sha": "aaaa1111"},
+            pr={"number": 201, "url": "https://example.test/pull/201", "draft": True,
+                "ready_at": None, "merged_sha": None},
+            gates=[],
+        )
+        go_pre_merge = self.clock_json("go", "--run", self.run_dir, "--now", "2026-01-01T02:12:00Z")
+        self.assertEqual(go_pre_merge["stage"], "prepare")
+
+        # Non-merge gate `go` and `resume_from_escalation` burst retarget S1 -> S2 cleanly:
+        write(os.path.join(self.run_dir, "slices.json"), json.dumps({
+            "source_branch": "feat-all", "base": "main",
+            "slices": [
+                {"id": "S1", "branch": "feat-s1", "base_branch": "main", "pr_number": 201, "state": "open"},
+                {"id": "S2", "branch": "feat-s2", "base_branch": "feat-s1", "pr_number": 202, "state": "open"},
+            ],
+        }))
+        self.write_run_status(
+            stage="gated", pending_gate="pr", slice="S1",
+            branch={"name": "feat-s1", "pushed_sha": "aaaa1111"},
+            pr={"number": 201, "url": "https://example.test/pull/201", "draft": False,
+                "ready_at": "2026-01-01T01:05:00Z", "merged_sha": "bbbb2222"},
+            gates=["pr"],
+        )
+        go_pr_gate = self.clock_json("go", "--run", self.run_dir, "--now", "2026-01-01T02:15:00Z")
+        self.assertEqual(go_pr_gate["stage"], "nurse")
+        self.assertEqual(json.loads(read(os.path.join(self.run_dir, "status.json")))["slice"], "S2")
+
+        write(os.path.join(self.run_dir, "slices.json"), json.dumps({
+            "source_branch": "feat-all", "base": "main",
+            "slices": [
+                {"id": "S1", "branch": "feat-s1", "base_branch": "main", "pr_number": 201, "state": "open"},
+                {"id": "S2", "branch": "feat-s2", "base_branch": "feat-s1", "pr_number": 202, "state": "open"},
+            ],
+        }))
+        self.write_run_status(
+            stage="escalated", slice="S1",
+            branch={"name": "feat-s1", "pushed_sha": "aaaa1111"},
+            pr={"number": 201, "url": "https://example.test/pull/201", "draft": False,
+                "ready_at": "2026-01-01T01:05:00Z", "merged_sha": "bbbb2222"},
+            costs={"spawns": 42, "by_stage": {}, "wall_minutes": 90},
+            instructions=["proceed with approach B"],
+            gates=[],
+        )
+        b_esc_res = self.clock_json("burst", "--run", self.run_dir, "--apply", "--now", "2026-01-01T02:20:00Z")
+        self.assertEqual((b_esc_res["final_stage"], b_esc_res["stopped_on"]), ("nurse", "wait_nurse"))
+        st_esc_after = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        self.assertEqual(st_esc_after["slice"], "S2")
+        self.assertEqual(st_esc_after["costs"]["baseline_spawns"], 42)
+        self.assertEqual(clock.unapplied_instructions(st_esc_after), ["proceed with approach B"])
+        # A subsequent valve trip to `escalated` stamps `escalation_instruction_cursor` so the
+        # leftover unapplied directive does NOT auto-resume without a fresh human answer:
+        self.clock_json("transition", "--run", self.run_dir, "--to", "escalated", "--now", "2026-01-01T02:25:00Z")
+        self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "wait_human")
+        st_esc2 = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        st_esc2["instructions"].append("use approach C")
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(st_esc2, indent=2) + "\n")
+        self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "resume_from_escalation")
+        os.remove(os.path.join(self.run_dir, "slices.json"))
+
+        # Final merge with no remaining slices advances even from a non-merge gate:
+        self.write_run_status(
+            stage="gated", pending_gate="spec",
+            pr={"number": 42, "url": "https://example.test/pull/42", "draft": False,
+                "ready_at": "2026-01-01T01:05:00Z", "merged_sha": "bbbb2222"},
+            gates=["spec"],
+        )
+        self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "advance")
+
 
 
 class LightTest(Base):
@@ -1472,7 +7003,205 @@ class LightTest(Base):
         light = self.json("plan", 1)["personas"]
         self.assertNotIn("stranger", light)
         self.assertIn("C3", light["fuzzer"])
-        self.assertEqual(light.get("attacker"), ["C2"], "negative claims still get the attacker")
+        self.assertEqual(list(light), ["fuzzer"], "a light run is lean: one verifier")
+        self.configure({"rigor": "standard"})
+        light = self.json("plan", 1)["personas"]
+        self.assertNotIn("stranger", light)
+        self.assertIn("C3", light["fuzzer"])
+        self.assertEqual(light.get("attacker"), ["C2"], "negative claims get the attacker at standard rigor")
+
+
+    def test_an_explicit_rigor_wins_over_the_light_path(self):
+        for tier in ("standard", "strict"):
+            self.status(light=None, rigor=tier)
+            self.assertEqual(self.decide(), "full: rigor " + tier)
+        self.status(light=None, overrides={"rigor": "lean"})
+        self.assertEqual(self.decide(), "light")
+        self.assertFalse(self.json("plan", 1)["rigor_settings"]["mutation"], "an explicit lean skips mutation")
+
+    def test_a_light_run_is_lean_but_keeps_mutation_and_its_burn_in(self):
+        spec = os.path.join(self.run_dir, "spec.md")
+        self.configure({"light": {"burn_in_runs": 3}})
+        self.status(light=True)
+        plan = self.json("plan", 1)
+        self.assertEqual((plan["rigor"], plan["steps"]["mutation"]), ("lean", True))
+        self.assertEqual((plan["rigor_settings"]["mutation"], plan["rigor_settings"]["burn_in_runs"]), (True, 3))
+        self.configure({"mutation": False})
+        self.assertFalse(self.json("plan", 1)["steps"]["mutation"], "turned off by hand stays off")
+        self.configure({})
+        self.status(light=False)
+        self.assertEqual(self.json("plan", 1)["rigor"], "standard", "a run that turned full is not lean again")
+        write(spec, SPEC)
+
+    def test_a_new_round_turns_a_light_run_full_in_the_same_transition(self):
+        for n in (1, 2):
+            write(os.path.join(self.v, "round-%d.md" % n),
+                  "# Verification round %d\nstarted: x finished: y\nverdict: FINDINGS\n\n## Findings\n" % n)
+        self.status(light=True, stage="verify", round=2, lane="spec")
+        code, out, err = run_script("clock.py", "burst", "--run", self.run_dir, "--apply", "--no-fetch")
+        self.assertEqual(code, 0, out + err)
+        st = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        self.assertEqual((st["round"], st["stage"], st["light"]), (3, "prepare", False))
+        self.assertIn("light off: 2 rounds not clean", [h["event"] for h in st["history"]])
+
+    def test_a_train_child_is_found_when_its_key_is_not_its_directory(self):
+        write(os.path.join(self.run_dir, "train.json"), json.dumps({"children": [{"key": "own/repo#3"}]}))
+        write(os.path.join(os.path.dirname(self.run_dir), "repo-3", "status.json"),
+              json.dumps({"key": "own/repo#3", "mode": "code", "stage": "escalated", "round": 1}))
+        self.status()
+        code, out, err = run_script("clock.py", "decide", "--run", self.run_dir, "--no-fetch")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(json.loads(out)["blockers"], ["escalated child: own/repo#3"])
+
+
+class ValveTest(Base):
+    """The valve rules valve.sh was tested on, now evaluated by clock.py."""
+
+    def setUp(self):
+        super().setUp()
+        self.st = {"key": "TOY-1", "mode": "code", "stage": "verify", "round": 2, "lane": "spec",
+                   "costs": {"spawns": 10, "by_stage": {}, "wall_minutes": 30}}
+        self.verdicts("FINDINGS", "FINDINGS")
+        self.put("verification/ledger.json", {"a": {"rounds": [1, 2], "status": "fixed"},
+                                              "b": {"rounds": [2], "status": "open"}})
+
+    def put(self, rel, value):
+        write(os.path.join(self.run_dir, rel), value if isinstance(value, str) else json.dumps(value))
+
+    def verdicts(self, *names):
+        for n, name in enumerate(names, 1):
+            self.put("verification/round-%d.md" % n, "# Round\nstarted: x finished: y\nverdict: %s\n\n## Findings\n" % name)
+
+    def blockers(self, **fields):
+        self.st.update(fields)
+        self.put("status.json", self.st)
+        code, out, err = run_script("clock.py", "decide", "--run", self.run_dir, "--no-fetch")
+        self.assertEqual(code, 0, out + err)
+        dec = json.loads(out)
+        self.assertEqual(dec["action"], "escalate" if dec["valve_tripped"] else "next_round", dec)
+        return dec["blockers"]
+
+    def test_a_run_under_every_limit_goes_on(self):
+        self.assertEqual(self.blockers(), [])
+        self.assertEqual(self.blockers(costs={"spawns": 60, "wall_minutes": 240.9}), [], "at the limit is not over it")
+
+    def test_rounds_and_budgets_read_config_then_the_capped_raise(self):
+        self.configure({"budget": {"max_rounds": 2}})
+        self.assertEqual(self.blockers(), ["max_rounds reached (2/2)"])
+        self.assertEqual(self.blockers(budget={"max_rounds": 3}), [], "a raise typed by a human wins")
+        self.configure({"budget": {"max_agent_spawns": 4}})
+        self.assertEqual(self.blockers(budget={"max_agent_spawns": 100}), ["spawns 10 > 8"], "at most twice the config")
+        self.configure({"budget": None})
+        self.assertEqual(self.blockers(budget={"max_wall_minutes": 9999}, costs={"wall_minutes": 481}),
+                         ["wall_minutes 481 > 480"], "at most twice the default")
+        self.assertEqual(self.blockers(budget={"max_sheep": 1, "max_rounds": None}, costs={}), [], "unknown keys do nothing")
+
+    def test_a_repeat_in_the_ledger(self):
+        self.put("verification/ledger.json", {
+            "z": {"rounds": [2, 1], "status": "open"}, "b": {"rounds": [1, 2], "status": "open"},
+            "old": {"rounds": [1], "status": "open"}})
+        self.assertEqual(self.blockers(), ['repeat open fingerprint "b" in rounds 1 and 2',
+                                           'repeat open fingerprint "z" in rounds 1 and 2'])
+        self.put("verification/ledger.json", {"x\n\x1b[31m\x7f\u202e": {"rounds": [1, 2], "status": "open"}})
+        self.assertEqual(self.blockers(),
+                         ['repeat open fingerprint "x\\n\\u001b[31m\\u007f\\u202e" in rounds 1 and 2'])
+
+    def test_a_repeat_in_the_ci_findings(self):
+        line = "### F-2-1 fingerprint: ci-x repeat-of: %s\n"
+        self.put("nurse/ci-findings.md", "# CI findings round 2\n" + line % "none")
+        self.assertEqual(self.blockers(), [])
+        self.put("nurse/ci-findings.md", line % "F-0-1" + "# CI findings round 1\n### F-1-1 fingerprint: b repeat-of:\n")
+        self.assertEqual(self.blockers(), [], "before any section, or repeat-of left empty")
+        for rnd in (1, 2):
+            self.put("nurse/ci-findings.md", "# CI findings round %d\n" % rnd + line % "F-1-1")
+            self.assertEqual(self.blockers(), ['repeat CI finding "ci-x" in round %d' % rnd])
+        self.verdicts("FINDINGS", "FINDINGS", "FINDINGS", "FINDINGS")
+        self.assertEqual(self.blockers(round=4), [], "too old")
+
+    def test_two_bad_rounds_in_a_row(self):
+        for name in ("BLOCKED", "INVALID"):
+            self.verdicts(name, name)
+            self.assertEqual(self.blockers(), ["two consecutive %s rounds (1, 2)" % name])
+        self.verdicts("BLOCKED", "INVALID")
+        self.assertEqual(self.blockers(lane="spec"), [])
+        self.verdicts("BLOCKED-ish", "BLOCKED")
+        self.assertEqual(self.blockers(), [], "a look-alike is no verdict")
+
+    def test_a_decision_ends_at_the_next_heading(self):
+        report = "# Builder\n\n## Decisions needed\n- (none)\n\n# Appendix\n- not a decision\n"
+        self.put("build/round-2/builder.md", report)
+        self.assertEqual(self.blockers(), [])
+        self.put("build/round-2/builder-fix-1.md", "## Decisions needed\n- which exit code?\n")
+        self.assertTrue(self.blockers())
+
+    def test_spawns_and_wall_take_the_larger_record(self):
+        row = {"stage": "spec", "role": "qa"}
+        for text in (json.dumps([row] * 61), "\n".join([json.dumps(row)] * 61)):
+            self.put("costs.json", text)
+            self.assertEqual(self.blockers(), ["spawns 61 > 60"])
+        self.put("costs.json", [dict(row, isolation="same-session")] * 61)
+        self.assertEqual(self.blockers(), [], "same-session roles are not spawns")
+        ck = "%s checkpoint round=2 spawns=1/60 wall=%s/240min\n"
+        self.put("run.log", ck % ("2026-01-01T00:00:00Z", "250.5"))
+        self.assertEqual(self.blockers(), ["wall_minutes 250 > 240"])
+        self.put("run.log", ck % ("2026-01-01T00:00:00Z", "250") + ck % ("2026-01-02T00:00:00Z", "20"))
+        self.assertEqual(self.blockers(), [], "the last checkpoint counts")
+        self.put("run.log", ck % ("2026-01-01T00:00:00Z", "250") + "2026-01-02T00:00:00Z costs rebased spawns=1 wall=250min\n")
+        self.assertEqual(self.blockers(), [], "a checkpoint of the window before the resume does not count")
+        for stamp in ("stderr: 2026-01-01T00:00:00Z", "2026-13-01T00:00:00Z", "2026-01-00T00:00:00Z", "2026-01-01T24:00:00Z",
+                      "2026-01-01T00:60:00Z", "2026-01-01T00:00:00.5Z", "2026-01-01T00:00:00+00:00", "20260101T000000Z",
+                      " 2026-01-01T00:00:00Z", "2026-01-01T00:00:00Zx"):
+            self.put("run.log", ck % (stamp, "250"))
+            self.assertEqual(self.blockers(), [], stamp)
+
+    def test_inner_passes_count_a_pass_that_left_no_report(self):
+        for k in range(1, 5):
+            self.put("build/round-2/fix-pass-%d.md" % k, "x")
+        self.put("build/round-2/builder-fix-1.md", "x")
+        self.put("build/round-2/summary.md", "outcome: complete\n")
+        self.assertEqual(self.blockers(), ["inner_passes 4 > 3"])
+
+    def test_every_condition_is_listed_in_order(self):
+        self.verdicts("BLOCKED", "BLOCKED")
+        self.configure({"budget": {"max_rounds": 2, "max_agent_spawns": 1, "max_wall_minutes": 1}})
+        self.put("verification/ledger.json", {"b": {"rounds": [1, 2], "status": "open"}})
+        self.assertEqual([b.split()[0] for b in self.blockers()], ["max_rounds", "repeat", "two", "spawns", "wall_minutes"])
+
+    def test_an_input_it_cannot_evaluate_escalates(self):
+        def bad(want, **fields):
+            got = self.blockers(**fields)
+            self.assertEqual(len(got), 1)
+            self.assertTrue(got[0].startswith("valve could not evaluate: " + want), got)
+        for value in ("{", [], {"a": 1}, {"a": {"rounds": "1", "status": "open"}}, {"a": {"rounds": [1]}}):
+            self.put("verification/ledger.json", value)
+            bad("verification/ledger.json")
+        os.remove(os.path.join(self.v, "ledger.json"))
+        for text in ("", "  \n", "{oops", "[1]"):
+            self.put("costs.json", text)
+            bad("costs.json")
+        os.remove(os.path.join(self.run_dir, "costs.json"))
+        os.makedirs(os.path.join(self.v, "ledger.json"))
+        bad("verification/ledger.json: not a readable file")
+        os.rmdir(os.path.join(self.v, "ledger.json"))
+        self.put("nurse/ci-findings.md", "# CI findings round 2\n### F-2-1 repeat-of: F-1-1\n")
+        bad("nurse/ci-findings.md")
+        os.remove(os.path.join(self.run_dir, "nurse", "ci-findings.md"))
+        for value in ("big", [], {"max_rounds": 0}, {"max_rounds": -1}, {"max_rounds": 1.5}, {"max_cost_usd": "5"}):
+            bad("status.json: budget", budget=value)
+        self.st.pop("budget")
+        for value in ("big", [], {"max_rounds": 0}):
+            self.configure({"budget": value})
+            bad("config.json: budget")
+        self.configure({})
+        bad("status.json: costs.spawns", costs={"spawns": "10"})
+
+    def test_a_config_that_is_not_json_exits_2_with_nothing_on_stdout(self):
+        self.put("status.json", self.st)
+        for text in ("", " \n", "{oops"):
+            write(os.path.join(os.path.dirname(self.run_dir), "config.json"), text)
+            code, out, err = run_script("clock.py", "decide", "--run", self.run_dir, "--no-fetch")
+            self.assertEqual((code, out), (2, ""))
+            self.assertIn("config.json", err)
 
 
 class VersionTest(Base):

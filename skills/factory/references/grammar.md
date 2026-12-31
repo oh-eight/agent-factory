@@ -7,9 +7,9 @@ together.
 
 | Form | What happens |
 |---|---|
-| `/factory` | `pipeline dashboard`: render `_dashboard.md`, print it, resume runs whose lock expired or whose gate received an instruction |
+| `/factory` | `pipeline dashboard`: run the pipeline skill's `scripts/dashboard.py --home "$FACTORY_HOME"` to write `_dashboard.md` and `_dashboard.html`, print `_dashboard.md`, and resume runs in `resumable` (expired lock or answered gate/escalation) |
 | `/factory <input…>` | classify (kinds, then intent), print the reading, create or load tickets, run `pipeline KEY` for each |
-| `/factory <KEY> go` | the pending gate on KEY passes: clear `pending_gate`, restore the guarded stage, `pipeline KEY`. On a `stopped` run, reopen it |
+| `/factory <KEY> go` | run the pipeline skill's `scripts/clock.py go --run "<run dir>"` (passes the pending gate and records `gate <name> go`, or rebases budgets on an `escalated` run, or reopens a `stopped` run), then `pipeline KEY` |
 | `/factory <KEY> stop` | `stage: stopped`; the heartbeat skips it until `go` |
 | `/factory <KEY> <instruction>` | append the text to `status.json.instructions[]` with a timestamp in `history[]`, then `pipeline KEY`; the next stage reads and applies it |
 | `/factory tick` | one heartbeat pass (`pipeline tick`) |

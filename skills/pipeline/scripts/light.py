@@ -8,8 +8,8 @@ the mutation run is incomplete, most burn-in runs and the stranger persona
 (spec-task and adversarial-review say how). It turns full for good the first
 time it looks bigger than it was sized: a security claim or a confirmed
 security finding, a large diff, two rounds that did not come back CLEAN, or
-more spawns or wall minutes than the light limits. Switching to full never
-escalates; the valve and its budgets are unchanged.
+more spawns or wall minutes than the light limits. An explicit rigor of
+standard or strict is never light. Switching to full never escalates; the valve and its budgets are unchanged.
 
     light.py decide --run <run dir> [--changed-lines N]
 
@@ -80,6 +80,14 @@ def security_finding(run):
     return None
 
 
+def explicit_rigor(run, status):
+    """The rigor set for this run or in config.json when it is not auto, or None."""
+    cfg = load(os.path.join(os.path.dirname(os.path.abspath(run)), "config.json"), {})
+    raw = (status.get("overrides") or {}).get("rigor") or status.get("rigor") or cfg.get("rigor") or "auto"
+    raw = str(raw).strip().lower()
+    return None if raw == "auto" else raw
+
+
 def why_full(run, status, lim, changed_lines):
     """The first reason this run cannot be (or stay) light, or None."""
     if str(lim.get("mode")) == "off":
@@ -89,6 +97,9 @@ def why_full(run, status, lim, changed_lines):
     size = ((status.get("ticket") or {}).get("size") or "").upper()
     if size != "S":
         return "size %s" % (size or "unknown")
+    rigor = explicit_rigor(run, status)
+    if rigor in ("standard", "strict"):
+        return "rigor %s" % rigor
     spec_path = os.path.join(run, "spec.md")
     if os.path.exists(spec_path):
         for c in speclib.parse_claims(speclib.read(spec_path)):
@@ -112,21 +123,25 @@ def why_full(run, status, lim, changed_lines):
     return None
 
 
-def cmd_decide(a):
-    spath = os.path.join(a.run, "status.json")
-    with open(spath, encoding="utf-8") as fh:
-        status = json.load(fh)
-    lim = limits(a.run)
+def decide(run, status, changed_lines=None):
+    """(line, changed): decide and record it in `status`, which the caller writes (clock.py does on a new round)."""
     if status.get("light") is False:
-        return "full", status, False  # sticky: a run that turned full stays full
-    reason = why_full(a.run, status, lim, a.changed_lines)
+        return "full", False  # sticky: a run that turned full stays full
+    reason = why_full(run, status, limits(run), changed_lines)
     was = status.get("light")
     status["light"] = reason is None
     changed = was is not status["light"]
     if changed:
         event = "light on" if reason is None else "light off: " + reason
         status.setdefault("history", []).append({"ts": now(), "event": event})
-    return ("light" if reason is None else "full: " + reason), status, changed
+    return ("light" if reason is None else "full: " + reason), changed
+
+
+def cmd_decide(a):
+    with open(os.path.join(a.run, "status.json"), encoding="utf-8") as fh:
+        status = json.load(fh)
+    line, changed = decide(a.run, status, a.changed_lines)
+    return line, status, changed
 
 
 def main(argv=None):

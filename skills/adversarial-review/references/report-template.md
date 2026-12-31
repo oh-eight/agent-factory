@@ -11,7 +11,7 @@ says.
 # Verification round N — KEY
 verdict: CLEAN | FINDINGS | BLOCKED
 head: <sha>  base: <sha>  spec_hash: <sha256 of spec.md>
-isolation: subagent | same-session
+isolation: subagent | subsession | same-session
 personas: fuzzer, attacker, stranger          # merged file only; single-persona files name one
 scope: full | delta                           # delta: see "Delta rounds"
 started: <iso>  finished: <iso>
@@ -181,7 +181,9 @@ them to `verification/clusters-round-N.json` (`{"<member slug>":
 
 ## Lint (`report.py lint` and `report.py finish` on the merged file)
 
-1. `verdict:` line present with one of the three values.
+1. `verdict:` line present with one of the three values; when `isolation:`
+   is present in the header, its value is `subagent`, `subsession`, or
+   `same-session` (`R1 isolation <value>` otherwise).
 2. Every `### C<n>:` in `spec.md` (except `status: removed-*`) appears as
    `### C<n> — PASS|FAIL|UNVERIFIABLE`.
 3. Every PASS that is not carried or scripted has at least the fewest attempts the

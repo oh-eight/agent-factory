@@ -12,7 +12,9 @@ Inputs: `key`, `round`, `mode` (`full` | `delta` | `respec` | `revise`),
 `cartography` (the repository map), `status` (status.json, for the header
 fields), `format` (spec-format.md; follow it exactly), `spec` (path to
 write or edit), `impl_notes` (path to write or edit), `instructions`
-(text or `none`). Mode-specific, each a path or `none`:
+(text or `none`), and optional `waves_raw` (path to write `waves.raw.json`
+when multi-package waves apply, default `<dirname(spec)>/waves.raw.json`).
+Mode-specific, each a path or `none`:
 `previous_verification`, `previous_gaps`, `previous_critique`,
 `previous_builder`, `notes` (delta, respec); `intent_checks`, `intent_gaps`,
 `critique`, `builder_report`, `lint` (revise).
@@ -73,8 +75,19 @@ the impl notes.
    there.
 9. Write `spec-impl-notes.md` (shape below) with everything the builder
    needs that the verifier must not see: approach, nearest similar code,
-   files likely touched, risks, open decisions.
-10. Re-read every claim against the validity sentence.
+   files likely touched, callers and existing tests or fixtures encoding
+   old behaviour beside each claim (so the builder updates them in the
+   same package), risks, open decisions.
+10. When a single-repo change spans 2 or more disjoint file groups (`M`
+    work, or multi-area work kept in one run without splitting into
+    tracker tickets), write `waves.raw.json` (`.tmp` then rename) with
+    `{"packages": [...]}`: each package has `id` (`P1`, `P2`, ...),
+    `title`, `summary`, `parallel_group` (`0`, `1`, ...), `depends_on`,
+    `files` (`<= 15` relative paths, disjoint within each
+    `parallel_group`), and `claims` (live claim ids). Co-locate owning
+    tests, callers, and fixtures in the same package as the code they
+    test; never defer tests for wave 0 code to a later wave.
+11. Re-read every claim against the validity sentence.
 
 ### `mode: full` (round 1)
 
@@ -140,12 +153,17 @@ Edit in place. For every row in `intent_gaps`:
   and says why.
 
 For every `### SC-n` under `## Blocking` in `critique`: apply the
-proposed fix or a better one, add `critique SC-n` to the affected claim's
-`source:`, and name `SC-n` in the Changelog line. Advisory items: take or
-decline, one Changelog clause each (`SC-7 declined: …`). Use the critic's
-proposed "Flags and rollback" text when it is better than yours. `lint`
-output → fix exactly what it lists. `builder_report` `## Spec problems` →
-resolve each, Changelog cites the claim.
+critic's concrete replacement claim block (or a strictly tighter one), add
+`critique SC-n` to the affected claim's `source:`, and name `SC-n` in the
+Changelog line. When `critique` contains a JSON `packages` block under
+`## Proposed wave packages`, write it directly to `waves.raw.json` rather
+than guessing from prose notes. Advisory items: take or decline, one
+Changelog clause each (`SC-7 declined: …`). Use the critic's proposed
+"Flags and rollback" text when it is better than yours. `lint` output
+(from `spec.py` or `waves.py normalise`) → fix every reported line in
+`spec` or `waves.raw.json`. `builder_report` `## Spec problems` → resolve
+each (and re-slice `waves.raw.json` if a package hit an undeclared shared
+file), Changelog cites the claim.
 
 ## Output
 
@@ -163,7 +181,7 @@ useful.
 <paths and why they are the pattern to follow>
 ## Files likely touched
 ## Claim → implementation sketch
-| claim | where | how | test level suggested |
+| claim | where | callers & old-behaviour tests/fixtures | how | test level suggested |
 ## Risks and open decisions
 <decisions the spec does not make; the builder must not guess these>
 ## Changelog

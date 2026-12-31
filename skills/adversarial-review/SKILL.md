@@ -23,6 +23,7 @@ triage, the verdict, the ledger and the lane are scripts
 Read before acting: `references/report-template.md` (shape, bounds, delta
 rounds, lint), `references/triage.md` (the blocking rule, ledger),
 `agents/verifier.md` (what a persona may and may not do),
+`../spec-task/references/rigor.md` (rigor tiers),
 `../pipeline/references/{state-schema,config-schema,harness,governor,hygiene}.md`.
 
 ## Workflow
@@ -54,10 +55,10 @@ Every script prints what it did; a non-zero exit is described per step.
    `verify`; otherwise stop and say what it is. `python3` missing → stop
    and say so.
 2. From config: `verify.check_timeout` (120), `verify.delta` (true),
-   `triage.defer_below` (`medium`). Who attacks which claim (`personas`,
-   `verify.partition`) and how many attempts a claim gets
+   `triage.defer_below` (`medium`). Rigor (`rigor`, `strict_security`), who
+   attacks which claim (`personas`, `verify.partition`), and attempt ranges
    (`verify.min_attempts`, `verify.max_attempts`, `verify.attempts`) are
-   read by `report.py plan`: take them from the plan, never from config.
+   resolved by `report.py plan`: take them from the plan, never from config.
 3. In `repo.path`: `git rev-parse --abbrev-ref HEAD` equals `branch.name`
    and `git status --porcelain` prints nothing. A dirty tree here is the
    pipeline's problem, not the verifier's: stop and report it.
@@ -83,7 +84,9 @@ repository. On exit 2, 3 or 6 (the printed `dirty` list is not empty) save
 `git status --porcelain` to `$V/round-$N-tree.txt`, restore the tree as in
 step 4, add `check left files: <the "dirty" list>` to `run.log`, continue.
 
-The plan decides who runs:
+The plan resolves `rigor` (`--rigor` -> `status.overrides.rigor` ->
+`status.rigor` -> `config.rigor` -> `auto`; `../spec-task/references/rigor.md`)
+and decides who runs:
 
 - `preflight` set (reason `setup failed`) → the system does not come up,
   so no verifier could exercise a claim. Spawn nobody, skip steps 3 and 4,
@@ -93,28 +96,33 @@ The plan decides who runs:
   on lane `spec`.
 - `scope: full` (round 1, or the reason the plan prints) → the plan's
   `personas` map, persona → claim ids. Each persona gets its list as
-  `targets`, with `baseline_only: none`. A claim goes to the personas that
-  fit its type (`report-template.md`, "Who attacks what"); a persona with
-  no claim is not in the map and is not spawned. On a light run
-  (`status.json.light`) the plan gives ux claims to the fuzzer and has no
-  stranger. `personas: null`
-  (`verify.partition: false`) → every persona in config `personas`, each
-  with `targets: all`. A claim in the plan's `scripted` list is in nobody's
-  list: its `check:` covers its whole bound (`cover: exhaustive` in the
-  spec), passes at this head and was seen failing at the base commit
-  (`$V/red.json`, written by `spec-task`), so the check is its verdict.
-  `verify.scripted: false` sends those claims to the personas as well.
+  `targets`, with `baseline_only: none`. In `standard` rigor a claim goes to
+  the personas that fit its type (`report-template.md`, "Who attacks what");
+  in `lean` rigor (unless `verify.partition` is set) all non-scripted
+  targets go to a single verifier (`stranger` when every target is `ux`,
+  else `fuzzer`) with `[1, 2]` attempts; in `strict` rigor `security` and
+  `negative` claims go to every configured persona with `[3, 6]` attempts
+  across non-UX types. A persona with no claim is not in the map and is not
+  spawned. On a light run (`status.json.light`) ux claims go to the fuzzer
+  and there is no stranger, whatever the tier. `personas: null` (`verify.partition: false`) → every persona in
+  config `personas`, each with `targets: all`. A claim in the plan's
+  `scripted` list is in nobody's list: its `check:` covers its whole bound
+  (`cover: exhaustive` in the spec), passes at this head and was seen
+  failing at the base commit (`$V/red.json`, written by `spec-task`), so the
+  check is its verdict. `verify.scripted: false` sends those claims to the
+  personas as well.
 - `scope: delta` → the plan's `personas` map again. `retest` gets `targets` = the plan's `targets`, `baseline_only` = the
   plan's `baseline_only` and `recheck` = the plan's `recheck` list: every
   finding the previous round sent back (`triage: loop`), including those
   on a claim that kept its PASS and the spec-level and env ones. A claim
   with such a finding is a target; a list with no claim behind it still
-  brings `retest`, with `targets: none`. `attacker` appears only when a
-  target is a `type: security` claim and gets those ids as `targets`,
-  `baseline_only: none`, `recheck: none`. Every other claim is carried
-  from the round that last attacked it. After an INVALID round the plan
-  builds on the newest valid round before it (`previous`) and also
-  targets every claim the invalid round failed or reported a finding on.
+  brings `retest`, with `targets: none`. `attacker` appears when a target is
+  a `type: security` claim (or `type: negative` under `strict` rigor) and
+  gets those ids as `targets`, `baseline_only: none`, `recheck: none`. Every
+  other claim is carried from the round that last attacked it. After an
+  INVALID round the plan builds on the newest valid round before it
+  (`previous`) and also targets every claim the invalid round failed or
+  reported a finding on.
 - A persona the plan gives more than `verify.shard_claims` (12) claims
   comes back split into shards of near-equal size, at most
   `verify.max_shards` (3): `fuzzer`, `fuzzer-2`, `fuzzer-3`. Each shard is
@@ -151,10 +159,16 @@ setup passed in `<repo.path>` in step 2) → that persona uses
 `<repo.path>` and `run.log` gets `verify round $N <persona> shares the
 checkout: <why>`. One persona uses `<repo.path>` itself.
 
-One `Agent` call per persona in the plan, all in **one message** so they
-run in parallel. `subagent_type: general-purpose`, model `inherit`
-(`governor.md`), `description: "verifier <persona> for KEY"`, prompt = the
-full text of `agents/verifier.md` followed by:
+Resolve `ISOLATION` from `profile.md` (`../pipeline/references/harness.md`):
+`subagent` when `agent: yes`, `subsession` when `agent: no` and `## session`
+is not `none`, else `same-session`. Under `subagent`, issue one `Agent` call
+per persona in **one message** (`subagent_type: general-purpose`, model
+`inherit`, `description: "verifier <persona> for KEY"`). Under `subsession`,
+call `session.spawn(prompt, label="verifier <persona> for KEY")` for every
+planned persona first so all zero-context child sessions run in parallel in
+their `$W` worktrees, record `<persona> -> session_id`, then call
+`session.wait(session_id)` for each. Prompt = the full text of
+`agents/verifier.md` followed by:
 
 ```
 ## Inputs
@@ -178,7 +192,7 @@ full text of `agents/verifier.md` followed by:
 - catalogue: <absolute path of this skill's references/attack-catalogue.md>
 - template: <absolute path of this skill's references/report-template.md>
 - output: $V/round-N-<persona>.md
-- isolation: subagent
+- isolation: <subagent | subsession | same-session>
 ```
 
 `previous_reports`: for `fuzzer`, `attacker` and `stranger`, that
@@ -194,13 +208,15 @@ round, the plan's `why`, anything from your own conversation. The
 verifier's isolation is prompt-level; the only things that enforce it are
 this inputs list and the checks in steps 4 and 6.
 
-Before spawning: `status.costs.spawns` + the number of verifiers over
-`budget.max_agent_spawns` → spawn nobody, `$RP finish --invalid budget`,
-go to step 8. After each verifier returns:
+Before spawning (`subagent` or `subsession`): `(status.costs.spawns - baseline_spawns)`
++ the number of verifiers over `budget.max_agent_spawns` → spawn nobody,
+`$RP finish --invalid budget`, go to step 8. After each verifier returns:
 
 ```bash
 python3 "$SCRIPTS/costs.py" add --run "$D" --stage verify \
-  --role "verifier:<persona>" --started "<iso taken before the call>"
+  --role "verifier:<persona>" --isolation "$ISOLATION" \
+  --started "<iso taken before the call>"
+# pass --subsession / --same-session (or --isolation), plus --cost-usd, --tokens-in, --tokens-out when reported
 ```
 
 ### 4. Repository integrity
@@ -229,7 +245,7 @@ spawned, so a claim never passes because its attacker was left out.
 
 ```bash
 $RP merge --personas "<personas spawned, in order | none>" \
-  --head "$head" --base "$base" --isolation subagent
+  --head "$head" --base "$base" --isolation "$ISOLATION"
 ```
 
 The script writes `$R` in the shape of `report-template.md`: one verdict
@@ -237,10 +253,12 @@ per live claim (FAIL beats UNVERIFIABLE beats PASS; a claim outside a delta
 round's targets is `PASS (carried rK)`, a claim in the plan's `scripted`
 list is `PASS (scripted)`), one finding block per fingerprint
 renumbered `F-N-1…`, `repeat-of:` from earlier rounds, the union of
-environments and files opened, `- triage: pending` on every finding. A
-persona file whose `head:` is not this round's head is a verdict on other
-code: the merge drops it and treats that persona as having returned
-nothing.
+environments and files opened, `- triage: pending` on every finding. If any
+merged persona report carries `isolation: same-session`, `report.py merge`
+downgrades the merged header to `isolation: same-session` even when
+`--isolation` was `subagent` or `subsession`. A persona file whose `head:`
+is not this round's head is a verdict on other code: the merge drops it and
+treats that persona as having returned nothing.
 
 Then the one judgement of this step. Read `## Findings` and
 `## Spec-level findings` in `$R` next to the `open` entries of
@@ -273,7 +291,7 @@ prints one line per problem:
 
 | Line | Meaning |
 |---|---|
-| `R1 verdict` | no single verdict line |
+| `R1 verdict` / `R1 isolation <val>` | no single verdict line, or `isolation:` outside `subagent|subsession|same-session` |
 | `R2 missing C7 (personas)` / `R2 unknown C9` | a live claim without a verdict / a verdict for no claim |
 | `R3 C2 attacker 1` | a PASS with fewer attempts than the plan's minimum for the claim's type, by a persona that owed the claim |
 | `R3 C2 scripted, but the plan does not say so` | a `PASS (scripted)` on a claim the plan gave to the personas: re-run step 5 |
@@ -282,10 +300,14 @@ prints one line per problem:
 | `R7 …` / `R8 …` | coverage line or `repeat-of:` wrong: a merge problem, re-run step 5 |
 | `R9 no recheck: F-1-2 <fingerprint> (retest)` / `R9 no rerun: …` | a finding the previous round sent back is neither reported again under its fingerprint nor marked `fixed` under `## Rechecks` / is marked `fixed` without the rerun |
 
-The lines name the persona at fault. Re-prompt that persona **once**: the
-same inputs plus `- relint: <the failing lines>` and
-`- draft: <its existing report path>`; record the spawn with `costs.py`.
-Re-merge and re-lint. Still failing →
+The lines name the persona at fault. Re-prompt that persona **once**: under
+`subagent`, spawn a fresh `Agent` with the same inputs plus
+`- relint: <the failing lines>` and `- draft: <its existing report path>`;
+under `subsession`, call `session.send(session_id, prompt)` on that persona's
+`session_id` with `- relint: <the failing lines>` and `- draft: <path>` (or a
+fresh `session.spawn` if closed) followed by `session.wait(session_id)`.
+Record the spawn with `costs.py add --isolation "$ISOLATION"`. Re-merge and
+re-lint. Still failing →
 `$RP finish --invalid "<the lines joined with '; '>"`, skip step 7. Two
 INVALID rounds in a row trip the valve in `pipeline`; this skill only
 records.
@@ -362,16 +384,22 @@ re-prompt happened, path of `$R`, and the next stage.
 
 ## Harness notes
 
-Without `Agent` (Cursor, Codex): read `agents/verifier.md` and run the
-planned personas **sequentially in this session**, one at a time, writing
-each persona's report before starting the next. Pass
-`- isolation: same-session` in every `## Inputs` block, pass
-`--isolation same-session` to the merge, and add `--same-session` to
-`costs.py add`. Follow the verifier's forbidden list strictly even though
-the session has seen the code; the `git status` and `Files opened` checks
-still apply. Without `Skill`, `voice.polish` means applying
-`pipeline/references/prose.md` inline. Without a tracker, `tracker.create`
-is the file tracker and still produces a key.
+- Without `Agent` (`agent: no`, e.g. Cursor, Codex) when `## session` is
+  present (`subsession`): spawn planned personas in parallel zero-context
+  child sessions inside their `$W` worktrees via `session.spawn` +
+  `session.wait`, pass `- isolation: subsession`, merge with
+  `--isolation subsession`, re-prompt in step 6 via `session.send`, and
+  record spawns with `costs.py add --subsession`.
+- Only when both `agent: no` and `subsession: none` hold (`same-session`):
+  read `agents/verifier.md` and run the planned personas **sequentially in
+  this session**, writing each persona's report before starting the next.
+  Pass `- isolation: same-session`, merge with `--isolation same-session`,
+  and record with `costs.py add --same-session`. Follow the verifier's
+  forbidden list strictly even though the session has seen the code; the
+  `git status` and `Files opened` checks still apply.
+- Without `Skill`, `voice.polish` means applying
+  `pipeline/references/prose.md` inline. Without a tracker, `tracker.create`
+  is the file tracker and still produces a key.
 
 ## Hard rules
 

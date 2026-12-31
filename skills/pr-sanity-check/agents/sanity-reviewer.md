@@ -114,7 +114,7 @@ gets its Outcome column filled, nothing else about it changes):
 ```markdown
 # Sanity check — <owner/repo>#<n>
 verdict: MATCH | MISMATCHES
-head: <sha>  base: <branch>  context: subagent | same-session
+head: <sha>  base: <branch>  context: subagent | subsession | same-session
 title: <PR title>
 
 ## Pre-registration
