@@ -53,6 +53,7 @@ $FACTORY_HOME/
       builder.md  builder-<id>.md  builder-consolidate.md  consolidation-conflicts.json  integration.md
       qa.md  security.md  ux.md  mutation.md  burn-in.md
       findings.json           # the reviewers' findings as report.py triage routed them
+      fix-files.json  fixers/X<k>.md  fixers/waves.json  builder-X<k>.md   # parallel fixers (spec-task/references/fixers.md)
       mutants/mutate.json  fix-pass-K.md  fix-lane/  diff.patch  changed-files.txt
       summary.md  shots/
     verification/

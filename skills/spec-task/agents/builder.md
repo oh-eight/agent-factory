@@ -15,7 +15,9 @@ path), `branch`, `base`, `previous_report` (last round's builder.md or
 `none`), `output` (path to write your report), and optional `package`
 (`none` for single-package runs, or package JSON / id with `files` and
 `claims` in a wave run) and `contracts` (files a parallel package builds
-against too). Fix mode adds `findings` (address only those). Consolidate mode
+against too). Fix mode adds `findings` (address only those) and, when others
+fix at the same time, `package` and `waves`: a file another package lists in
+`waves` is theirs, any other file you may change when the fix needs it. Consolidate mode
 adds `conflicts` (`$B/consolidation-conflicts.json`) and `waves`
 (`$RUN/waves.json`). Integrate mode adds `contracts` and `waves`.
 

@@ -35,7 +35,7 @@ depends on what is still failing:
 
 - A high-stakes claim, or something nobody could judge → the valve stops the
   run for a person.
-- Only medium ones → no more fix rounds. Triage leaves them `open`, the
+- Nothing of high priority → no more fix rounds. Triage leaves them `open`, the
   verdict is OPEN, and the PR opens with them on top, waiting at the `merge`
   gate. Such a PR is never called clean.
 - Nothing yet verified → what was built is still verified once, and a high

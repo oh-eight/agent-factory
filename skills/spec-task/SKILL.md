@@ -100,14 +100,14 @@ Copy this and track it:
 ### Fix lane (`LANE` is `fix` and N > 1)
 
 The last round found only code bugs against a spec that stands. Nothing is
-re-specified: one builder fixes the whole batch, from verifiers and reviewers
-alike, and verification looks again at exactly what it touched. Track this
+re-specified: the whole batch, from verifiers and reviewers alike, is fixed at
+once by parallel builders, and verification looks again at exactly what it touched. Track this
 list instead:
 
 ```
 - [ ] a. cp "$RUN/spec.md" "$RUN/history/spec-round-$N.md"
 - [ ] b. python3 "$SCRIPTS/report.py" loop-findings --run "$RUN" --round $((N-1)) > "$B/fix-pass-1.md"
-- [ ] c. One builder, `mode: fix`, `findings: $B/fix-pass-1.md`, `output: $B/builder-fix-1.md`; confirm the push
+- [ ] c. Builders, `mode: fix`, one per batch that shares no file: `references/fixers.md` → `$B/builder-fix-1.md`; confirm the push
 - [ ] d. Steps 6 and 7
 ```
 
@@ -115,7 +115,7 @@ list instead:
   `stage: prepare`, return `lane: spec — no looped findings`. Its file
   ends with `## Premise checks` when a claim was sent back two rounds
   running (`agents/builder.md`, step 9).
-- c: a non-empty `## Disputed` in the builder's report (the finding is the
+- c: a non-empty `## Disputed` in a builder's report (the finding is the
   spec's fault or needs a decision) ends the lane: write `summary.md` with
   `outcome: rerouted`, move everything in `$B` into `$B/fix-lane/` (so the
   resume rule does not take it for this round's output), set
@@ -241,6 +241,9 @@ one package, or the package JSON in wave runs), `previous_report`
 When `$RUN/waves.json` has 2+ actionable packages, run the loop in
 `references/waves.md` instead; it ends with one branch and, for each contract
 the packages shared, a checked seam in `$B/integration.md`.
+Round N > 1 outside `mode: respec`: write `$B/fix-pass-1.md` as in the fix
+lane (b) and run `references/fixers.md`. A claim the new spec adds or rewords goes to the builder whose
+files it touches.
 
 Afterwards, in `REPO`:
 
@@ -283,7 +286,8 @@ python3 "$SCRIPTS/baseline.py" --spec "$RUN/spec.md" --repo "$REPO" --setup \
   a result.
 - The checks: `references/check-results.md`. Skip the third command in `lean`
   unless a claim has `cover: exhaustive`.
-- Fix pass k = 1 … `budget.max_inner_passes`: write what failed (suite,
+- Fix pass k = 1 … `budget.max_inner_passes` (from 2 when this round already has
+  a `fix-pass-1.md`): write what failed (suite,
   checks, `## Not done`) to `$B/fix-pass-k.md`, spawn one builder `mode: fix`
   with `output: $B/builder-fix-k.md`, confirm the push, run the commands above
   again. Nothing else buys a pass here: what reviewers and verifiers find is

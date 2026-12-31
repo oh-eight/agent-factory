@@ -25,7 +25,8 @@ every change on the dashboard.
 | `verify.check_timeout` | 120 | | seconds one claim's `check:` command may run |
 | `verify.scripted` | true | | a claim marked `cover: exhaustive` whose check passes at the head and failed at the base commit is verified by that check, with no persona; `false` sends every claim to the personas |
 | `stakes.always_high` | `[]` | yes | areas whose claims are always high: words looked for in the claim, e.g. `["auth", "billing"]`; or by repository, `{"owner/repo": [...], "*": [...]}` |
-| `stakes.medium_fix_rounds` | 2 | | fix rounds a medium claim gets before its problem stays open |
+| `stakes.medium_fix_rounds` | 1 | | fix rounds a run has for everything below high priority; after them such problems go in the PR |
+| `fix.max_parallel` | 6 | | most builders that fix what a round sent back at the same time (`spec-task/references/fixers.md`) |
 | `rigor` | `"auto"` | | `auto`, `lean`, `standard` or `strict` (`spec-task/references/rigor.md`). Overridable on `status.rigor` or `status.overrides.rigor` |
 | `steps` | `{mutation:true, ux:true, sentinel:true, split_pr:false, request_reviewers:false}` | | step toggles (`spec-task/references/rigor.md`); `config.mutation: false` or `steps.mutation: false` both disable mutation |
 | `max_files_per_package` | `15` | yes | max files one in-run wave package in `waves.json` may touch (`scripts/waves.py normalise`) |

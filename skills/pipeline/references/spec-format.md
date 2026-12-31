@@ -102,8 +102,8 @@ in `adversarial-review/references/triage.md`; `report.py` applies it.
 | Stakes | When it fails | Verified | A finding |
 |---|---|---|---|
 | high | access is open, money is wrong, data is lost or leaked, or it cannot be undone | full attack | is fixed until clean; at the budget the run stops for a person |
-| medium | someone acts on a wrong result | normal checks | gets at most two fix rounds, then the PR opens with it on top |
-| low | it annoys, and is easy to redo | one check | becomes a known limit, never a fix round |
+| medium | someone acts on a wrong result | normal checks | is fixed in the run's one round for such things, then the PR opens with what is left on top |
+| low | it annoys, and is easy to redo | one check | is fixed only along with others, else a known limit |
 
 - Judge the failure, not the feature's name: a typo on a payment page is
   low, a wrong total on an internal report is medium.

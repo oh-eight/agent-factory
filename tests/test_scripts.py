@@ -651,6 +651,8 @@ class RoundTest(Base):
         self.assertEqual(self.ledger()["c1-float-crash"]["status"], "fixed")
 
     def test_a_looped_break_that_is_still_there_stays_open(self):
+        path = os.path.join(self.tmp, "home", "config.json")
+        self.configure(dict(json.loads(read(path)) if os.path.exists(path) else {}, stakes={"medium_fix_rounds": 2}))
         self.passing_round_one(lambda t: t.replace("- severity: medium\n- scope: out-of-bound",
                                                    "- severity: high\n- scope: out-of-bound"))
         self.json("plan", 2)
@@ -934,18 +936,17 @@ class StakesTest(Base):
         self.assertIn("### Known limits\n\n- c3-trailing-space seen", notes)
         self.assertNotIn("Open problems", notes)
 
-    def test_medium_gets_two_fix_rounds_then_the_pr_opens_with_it_on_top(self):
-        for n in (1, 2):
-            done = self.play(n, [("C1", "c1-wrong-%d" % n, {})])
-            self.assertEqual((done["verdict"], done["lane"]), ("FINDINGS", "fix"), n)
-            self.assertEqual(self.clock()["action"], "next_round")
-        done = self.play(3, [("C1", "c1-wrong-3", {})])
-        self.assertEqual((done["verdict"], done["loop"], done["open"]), ("OPEN", [], ["F-3-1"]))
+    def test_medium_gets_one_fix_round_then_the_pr_opens_with_it_on_top(self):
+        done = self.play(1, [("C1", "c1-wrong-1", {})])
+        self.assertEqual((done["verdict"], done["lane"]), ("FINDINGS", "fix"))
+        self.assertEqual(self.clock()["action"], "next_round")
+        done = self.play(2, [("C1", "c1-wrong-2", {})])
+        self.assertEqual((done["verdict"], done["loop"], done["open"]), ("OPEN", [], ["F-2-1"]))
         self.assertEqual(self.clock()["next_stage"], "pr")
         run_script("clock.py", "burst", "--run", self.run_dir, "--apply", "--no-fetch")
         st = json.loads(read(os.path.join(self.run_dir, "status.json")))
         self.assertEqual((st["stage"], st["open_problems"]), ("pr", 1))
-        self.assertIn("### Open problems\n\nVerification stopped with one problem still open.", self.report("pr-notes", 3)[1])
+        self.assertIn("### Open problems\n\nVerification stopped with one problem still open.", self.report("pr-notes", 2)[1])
 
         # The PR is up without saying so: it is sent back to be told, and nothing merges it without a person.
         self.status(pr={"number": 7, "url": "https://example.test/7", "draft": True})
@@ -956,13 +957,28 @@ class StakesTest(Base):
         import clock as clocklib
         self.assertIn("merge", clocklib.effective_gates(json.loads(read(os.path.join(self.run_dir, "status.json"))), {}))
 
-    def test_another_claim_has_fix_rounds_of_its_own_and_the_number_can_be_set(self):
+    def test_the_one_round_is_the_run_s_and_the_number_can_be_set(self):
         self.play(1, [("C1", "c1-a", {})])
-        self.play(2, [("C1", "c1-b", {})])
-        done = self.play(3, [("C1", "c1-c", {}), ("C5", "c5-a", {})])
-        self.assertEqual((done["verdict"], done["loop"], done["open"]), ("FINDINGS", ["F-3-2"], ["F-3-1"]))
+        done = self.play(2, [("C2", "c2-hole", {}), ("C5", "c5-a", {}), ("C2", "c2-slip", {"severity": "low"})])
+        self.assertEqual((done["verdict"], done["loop"], done["open"]), ("FINDINGS", ["F-2-1"], ["F-2-2", "F-2-3"]),
+                         "a new medium or low one is not fixed, even beside a high one")
+        self.configure({"verify": {"delta": False}, "stakes": {"medium_fix_rounds": 2}})
+        self.assertEqual(self.play(2, [("C5", "c5-a", {})])["verdict"], "FINDINGS")
         self.configure({"verify": {"delta": False}, "stakes": {"medium_fix_rounds": 0}})
         self.assertEqual(self.play(1, [("C1", "c1-a", {})])["verdict"], "OPEN")
+
+    def test_high_findings_alone_do_not_use_up_the_round_for_the_rest(self):
+        self.play(1, [("C2", "c2-hole", {})])
+        self.assertEqual(self.play(2, [("C1", "c1-late", {})])["loop"], ["F-2-1"])
+        self.assertEqual(self.play(3, [("C1", "c1-later", {})])["open"], ["F-3-1"])
+
+    def test_low_findings_start_no_round_but_go_along_with_one(self):
+        self.stakes(C3="low")
+        low = [("C3", "c3-space", {}), ("C2", "c2-slip", {"severity": "low"}), ("C1", "c1-slip", {"severity": "low"})]
+        done = self.play(1, low)
+        self.assertEqual((done["verdict"], done["loop"], done["open"]), ("OPEN", [], ["F-1-2"]),
+                         "a high claim that fails is on top of the PR, however small the failure")
+        self.assertEqual(self.play(1, low + [("C5", "c5-wrong", {})])["loop"], ["F-1-1", "F-1-2", "F-1-3", "F-1-4"])
 
     def test_high_loops_past_two_rounds_and_at_the_budget_stops_for_a_person(self):
         for n in (1, 2, 3):
@@ -1055,7 +1071,8 @@ class StakesTest(Base):
 
     def test_a_failure_nobody_fixes_is_carried_and_not_attacked_again(self):
         self.stakes(C3="low")
-        self.play(1, [("C3", "c3-space", {}), ("C1", "c1-wrong", {})])
+        self.play(1, [("C3", "c3-space", {})])
+        self.assertEqual(self.ledger()["c3-space"]["status"], "limit")
         self.configure({})
         spec_path = os.path.join(self.run_dir, "spec.md")
         write(os.path.join(self.run_dir, "history", "spec-round-1.md"), read(spec_path))
@@ -1065,6 +1082,46 @@ class StakesTest(Base):
               "# Fix\n\n## Claims\n| claim | state | note |\n|---|---|---|\n| C1 | done | x |\n")
         plan = self.json("plan", 2)
         self.assertEqual((plan["scope"], plan["targets"], list(plan["settled"])), ("delta", ["C1"], ["C3"]))
+
+    def test_what_is_sent_back_is_split_into_batches_that_share_no_file(self):
+        """...and the batches, built at the same time, join on the branch (spec-task/references/fixers.md)."""
+        self.play(1, [("C1", "c1-a", {}), ("C2", "c2-a", {}), ("C5", "c5-a", {}), ("C6", "c6-a", {})])
+        out = os.path.join(self.run_dir, "build", "round-2", "fixers")
+        names = os.path.join(self.tmp, "files.json")
+        cut = lambda: self.report("fix-groups", 1, "--files", names, "--out", out)
+        write(names, json.dumps({"F-1-1": ["a.py"], "F-1-2": ["b.py", "shared.py"], "F-1-3": ["./shared.py"]}))
+        self.assertEqual(cut()[:2], (1, "no files named for: F-1-4\n"))
+        write(names, json.dumps({"F-1-1": ["a.py"], "F-1-2": ["b.py", "shared.py"], "F-1-3": ["./shared.py"], "F-1-4": ["d.py"]}))
+        got = json.loads(cut()[1])
+        self.assertEqual([p["findings"] for p in got["packages"]], [["F-1-1"], ["F-1-2", "F-1-3"], ["F-1-4"]])
+        self.assertIn("### F-1-3 ", read(os.path.join(out, "X2.md")))
+        self.configure({"fix": {"max_parallel": 2}})
+        self.assertEqual(json.loads(cut()[1])["fixers"], 2)
+        self.configure({})
+        cut()
+
+        repo = os.path.join(self.tmp, "fixrepo")
+        for n in ("a.py", "b.py", "shared.py", "d.py", "extra.py"):
+            write(os.path.join(repo, n), "old\n")
+        git(repo, "init", "-q", "-b", "main")
+        git(repo, "add", ".")
+        git(repo, "commit", "-qm", "one")
+        git(repo, "checkout", "-qb", "feat")
+        wave = lambda cmd, *args: run_script("waves.py", cmd, "--run", out, *args)
+        at = ("--repo", repo, "--target-branch", "feat", "--base", "main", "--round", "2")
+        for pid, changed in (("X1", ["a.py"]), ("X2", ["b.py", "shared.py"]), ("X3", ["d.py", "extra.py"])):
+            wt = os.path.join(out, "waves", "wt-" + pid)
+            self.assertEqual(wave("seed-wave", "--package", pid, "--worktree", wt, *at)[0], 0)
+            for n in changed:
+                write(os.path.join(wt, n), "fixed by %s\n" % pid)
+            git(wt, "commit", "-qam", pid)
+            self.assertEqual(wave("mark", "--package", pid, "--status", "done")[0], 0)
+        code, text, err = wave("consolidate", *at)
+        self.assertEqual(code, 0, text + err)
+        self.assertEqual([read(os.path.join(repo, n)) for n in ("a.py", "shared.py", "extra.py")],
+                         ["fixed by X1\n", "fixed by X2\n", "fixed by X3\n"])
+        self.assertEqual(git_out(repo, "status", "--porcelain"), "")
+        self.assertEqual(len(git_out(repo, "worktree", "list").strip().split("\n")), 1)
 
     def test_a_person_drops_a_claim_or_sets_its_stakes(self):
         self.status(stage="spec", instructions=["drop C6", "stakes C1 high: money depends on it", "make it fast"])
@@ -1620,11 +1677,13 @@ class BlockingRuleTest(unittest.TestCase):
             (f(claim="spec", category="spec-gap"), "medium", False, True, ("note", "medium")),
             (f(category="test-gap", severity="high"), "medium", False, True, ("note", "medium")),
             (f(category="test-gap", severity="medium"), "high", False, True, ("loop", "high")),
-            # Low never loops, not even when nobody could check it.
+            # Low never starts a round, not even when nobody could check it.
             (f(severity="high"), "low", False, True, ("limit", "low")),
             (f(category="env", severity="high"), "low", True, True, ("limit", "low")),
-            # High loops until clean, whatever is left of the budget.
-            (f(), "high", False, True, ("loop", "high")),
+            # High loops until clean, whatever is left of the budget; a small failure of a high claim is not high.
+            (f(severity="medium"), "high", False, False, ("loop", "high")),
+            (f(), "high", False, True, ("open", "high")),
+            (f(category="test-gap", severity="medium"), "high", False, False, ("note", "high")),
             (f(severity="high"), "high", False, False, ("loop", "high")),
             (low_out, "high", False, True, ("deferred", "high")),
             (f(severity="high", scope="out-of-bound"), "high", False, True, ("loop", "high")),
@@ -1640,7 +1699,10 @@ class BlockingRuleTest(unittest.TestCase):
         for fields, stakes, blocks, left, want in rows:
             self.assertEqual(report.decide(fields, stakes, blocks, "medium", left), want, (fields, stakes, blocks, left))
         self.assertEqual(report.decide(f(severity="medium"), "medium", False, "high")[0], "deferred")
-        self.assertEqual(report.decide(f(severity="low"), "medium", False, "low")[0], "loop")
+        self.assertEqual(report.decide(f(severity="low"), "medium", False, "low")[0], "open")
+        for stakes in ("low", "medium", "high"):  # with a round due anyway, what is low goes along, once
+            self.assertEqual(report.decide(f(), stakes, along=True), ("loop", stakes))
+            self.assertNotEqual(report.decide(f(), stakes, tries_left=False, along=True)[0], "loop")
         self.assertEqual(report.decide({"claim": "C1", "severity": "medium"}, "medium")[0], "loop", "no scope is in-bound")
 
 

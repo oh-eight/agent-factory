@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Verification round tools: plan, merge, selfcheck, lint, triage, ticket, finish, loop-findings, pr-notes.
+"""Verification round tools: plan, merge, selfcheck, lint, triage, ticket, finish, loop-findings,
+fix-groups, pr-notes.
 
 Shapes and rules: adversarial-review/references/report-template.md and triage.md.
 Every command takes --run <state dir of the ticket> and --round N.
@@ -40,7 +41,8 @@ HIGH = ["attacker", "fuzzer"]
 ATTEMPTS = {"high": [3, 6], "medium": [2, 4], "low": [1, 1]}
 # A finding that shows one of these is high whatever its claim says.
 IMPACTS = ("data-loss", "leak", "access")
-FIX_ROUNDS = 2  # fix rounds a medium claim may ask for (config stakes.medium_fix_rounds)
+FIX_ROUNDS = 1  # fix rounds of a run for anything below high priority (config stakes.medium_fix_rounds)
+FIXERS = 6  # most builders that fix at the same time (config fix.max_parallel)
 FRONTEND = re.compile(r"\.(?:tsx|jsx|vue|svelte|css|scss|html)$")
 # Build reviewers whose report finish waits for, and the report each writes in build/round-N/.
 REVIEWS = OrderedDict([("qa", "qa.md"), ("security", "security.md"), ("ux", "ux.md"),
@@ -1106,36 +1108,56 @@ def cmd_lint(run, a):
 
 # ---------------------------------------------------------------- triage
 
-def decide(fields, stakes, blocks_a_claim=False, defer_below="medium", tries_left=True):
-    """(triage, stakes) of a finding: the table of triage.md, first matching row."""
+def rank(fields, stakes, blocks_a_claim=False):
+    """How much a finding matters: high is fixed until clean, medium and low get the run's one round at most."""
+    sev = SEV.get(fields.get("severity", "low").strip(), 0)
+    category = fields.get("category", "").strip()
+    impact = fields.get("impact", "").strip()
+    if impact in IMPACTS or (not impact and category == "security" and sev >= SEV["high"]):
+        return "high"
+    if stakes == "low" or (sev < SEV["medium"] and not blocks_a_claim):
+        return "low"
+    return "high" if stakes == "high" and category != "test-gap" else "medium"
+
+
+def decide(fields, stakes, blocks_a_claim=False, defer_below="medium", tries_left=True, along=False):
+    """(triage, stakes) of a finding: the table of triage.md, first matching row.
+
+    along: a round is due anyway, so what is low is fixed with it."""
     sev = SEV.get(fields.get("severity", "low").strip(), 0)
     category = fields.get("category", "").strip()
     spec_level = fields.get("claim", "spec").strip() == "spec"
-    impact = fields.get("impact", "").strip()
-    if impact in IMPACTS or (not impact and category == "security" and sev >= SEV["high"]):
+    on_claim = not (blocks_a_claim or category == "env" or spec_level)
+    level = rank(fields, stakes, blocks_a_claim)
+    if fields.get("impact", "").strip() in IMPACTS or (level == "high" and category == "security" and stakes != "high"):
         return "loop", "high"
     if (category == "env" or spec_level) and not blocks_a_claim and sev < SEV["medium"]:
         return "note", stakes
+    if category == "test-gap" and stakes != "high":
+        return "note" if stakes == "medium" else "limit", stakes
+    if on_claim and stakes != "low" and sev < SEV["high"] and fields.get("scope", "in-bound").strip() == "out-of-bound":
+        return "deferred", stakes
+    if on_claim and level == "medium" and stakes == "medium" and sev < SEV.get(defer_below, 1):
+        return "deferred", stakes
+    if level == "high" or (tries_left and (level == "medium" or along)):
+        return "loop", stakes
+    if category == "test-gap":
+        return "note", stakes
     if stakes == "low":
         return "limit", stakes
-    if category == "test-gap" and stakes != "high":
-        return "note", stakes
-    if not (blocks_a_claim or category == "env" or spec_level):
-        if fields.get("scope", "in-bound").strip() == "out-of-bound":
-            if sev < SEV["high"]:
-                return "deferred", stakes
-        elif stakes == "medium" and sev < SEV.get(defer_below, 1):
-            return "deferred", stakes
-    return "loop" if stakes == "high" or tries_left else "open", stakes
+    if on_claim and stakes == "medium" and sev < SEV.get(defer_below, 1):
+        return "deferred", stakes
+    return "open", stakes
 
 
-def sent_back_in(run, n):
-    """Claims (or `spec`) with a finding round n sent back, from the verifiers and the build reviewers."""
-    out = {f["claim"] for f in build_findings(run, n) if f.get("triage") == "loop"}
+def sent_back_below_high(run, n):
+    """Whether round n sent back a finding that is not high priority: the run's one round for those is used."""
+    got = [(f, f.get("stakes", "medium")) for f in build_findings(run, n)]
     if os.path.exists(run.merged(n)):
-        out |= {f["fields"].get("claim", "spec").strip() for f in parse_report(speclib.read(run.merged(n)))["findings"]
-                if f["fields"].get("triage", "").strip() == "loop"}
-    return out
+        got += [(f["fields"], f["fields"].get("stakes", "medium").strip())
+                for f in parse_report(speclib.read(run.merged(n)))["findings"]]
+    return any(f.get("triage", "").strip() == "loop" and f.get("category", "").strip() != "env"
+               and rank(f, stakes) != "high" for f, stakes in got)
 
 
 class Judge:
@@ -1143,21 +1165,32 @@ class Judge:
 
     def __init__(self, run, defer_below):
         cfg, status = run.config(), run.status()
-        self.run, self.defer_below = run, defer_below
+        self.run, self.defer_below, self.along = run, defer_below, False
         self.most = int((cfg.get("stakes") or {}).get("medium_fix_rounds", FIX_ROUNDS))
         self.spent = costslib.spent(run.dir, run.n, status, cfg)
         first = int((status.get("costs") or {}).get("baseline_rounds") or 0) + 1
         # A high finding of the first round is fixed past the time limit too; what else was found goes along.
         self.spent_beside_high = self.spent if run.n > first else \
             costslib.spent(run.dir, run.n, status, cfg, minutes=costslib.FIRST_FIX)
-        self.used = [sent_back_in(run, n) for n in range(first, run.n)]
+        self.used = sum(sent_back_below_high(run, n) for n in range(first, run.n))
 
-    def __call__(self, fields, blocks=()):
+    def see(self, found):
+        """Look at the whole round first: a high finding stretches the time, and any fix round takes the low ones along."""
+        if any(self.level(*f) == "high" and self(*f)[0] == "loop" for f in found):
+            self.spent = self.spent_beside_high
+        self.along = any(self(*f)[0] == "loop" for f in found)
+
+    def stakes(self, fields, blocks=()):
         claim = fields.get("claim", "spec").strip()
         ranks = [speclib.STAKES.index(self.run.stakes[c]) for c in list(blocks) + [claim] if c in self.run.stakes]
-        stakes = speclib.STAKES[max(ranks)] if ranks else "medium"
-        left = not self.spent and sum(claim in u for u in self.used) < self.most
-        return decide(fields, stakes, bool(blocks), self.defer_below, left)
+        return speclib.STAKES[max(ranks)] if ranks else "medium"
+
+    def level(self, fields, blocks=()):
+        return rank(fields, self.stakes(fields, blocks), bool(blocks))
+
+    def __call__(self, fields, blocks=()):
+        left = not self.spent and self.used < self.most
+        return decide(fields, self.stakes(fields, blocks), bool(blocks), self.defer_below, left, self.along)
 
 
 def build_findings(run, n):
@@ -1222,8 +1255,7 @@ def cmd_triage(run, a):
     fields = {f["id"]: f["fields"] for f in rep["findings"]}
     found = [(f["fields"], blocked.get(f["id"], ())) for f in rep["findings"]] + \
         [(f["fields"], ()) for f in read_build_findings(run)]
-    if any(judge(*f) == ("loop", "high") for f in found):
-        judge.spent = judge.spent_beside_high
+    judge.see(found)
 
     dpath = os.path.join(run.v, "deferred-findings.md")
     old = speclib.read(dpath).split("\n") if os.path.exists(dpath) else ["# Deferred findings: " + run.key, ""]
@@ -1548,6 +1580,58 @@ def cmd_loop_findings(run, a):
     return 0
 
 
+def cmd_fix_groups(run, a):
+    """Split what the round sent back into batches that share no file, one builder each (spec-task/references/fixers.md)."""
+    text = io.StringIO()
+    with contextlib.redirect_stdout(text):
+        cmd_loop_findings(run, a)
+    body, _, premise = text.getvalue().partition("## Premise checks\n")
+    blocks = OrderedDict()
+    for part in re.split(r"(?m)^(?=### F-)", body):
+        m = re.match(r"### (F-\S+)", part)
+        if m:
+            blocks[m.group(1)] = part.strip()
+    files = load_json(a.files, {})
+    files = {k: sorted({os.path.normpath(p) for p in v}) for k, v in files.items() if isinstance(v, list)} \
+        if isinstance(files, dict) else {}
+    lost = [i for i in blocks if not files.get(i)]
+    if lost or not blocks:
+        print("no files named for: " + ", ".join(lost) if lost else "round %d sent nothing back" % run.n)
+        return 1
+
+    groups = []  # [finding ids, files]: findings with a file in common end in one group
+    for i in blocks:
+        mine = [[i], set(files[i])]
+        for g in [g for g in groups if g[1] & mine[1]]:
+            groups.remove(g)
+            mine = [g[0] + mine[0], g[1] | mine[1]]
+        groups.append(mine)
+    most = max(1, int((run.config().get("fix") or {}).get("max_parallel", FIXERS)))
+    while len(groups) > most:
+        groups.sort(key=lambda g: -len(g[0]))
+        ids, names = groups.pop()
+        groups[-1] = [groups[-1][0] + ids, groups[-1][1] | names]
+    order = list(blocks)
+    groups.sort(key=lambda g: min(order.index(i) for i in g[0]))
+
+    os.makedirs(a.out, exist_ok=True)
+    packages = []
+    for k, (ids, names) in enumerate(groups, 1):
+        ids.sort(key=order.index)
+        claims = sorted({c for i in ids for c in re.findall(r"(?m)^- claim:\s*(C\d+)", blocks[i])}, key=lambda c: int(c[1:]))
+        out = "\n\n".join(blocks[i] for i in ids) + "\n"
+        checks = [l for l in premise.splitlines() if re.match(r"- (C\d+):", l) and l[2:].split(":")[0] in claims]
+        if checks:
+            out += "\n## Premise checks\n" + premise.splitlines()[0] + "\n" + "\n".join(checks) + "\n"
+        speclib.write_whole(os.path.join(a.out, "X%d.md" % k), out)
+        packages.append({"id": "X%d" % k, "title": "fix " + ", ".join(ids), "findings": ids, "files": sorted(names),
+                         "claims": claims, "parallel_group": 0, "depends_on": [], "status": "pending", "branch": None})
+    speclib.write_whole(os.path.join(a.out, "waves.json"), json.dumps({"packages": packages}, indent=2) + "\n")
+    print(json.dumps({"fixers": len(packages), "packages": [
+        {k: p[k] for k in ("id", "findings", "files")} for p in packages]}, indent=1))
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1585,6 +1669,9 @@ def main(argv=None):
     p = cmd("finish", cmd_finish, "coverage, verdict, ledger, claim statuses; prints the lane for the next round")
     p.add_argument("--invalid", help="record INVALID with this lint line")
     cmd("loop-findings", cmd_loop_findings, "print every finding the round sent back, verifiers' and reviewers' alike")
+    p = cmd("fix-groups", cmd_fix_groups, "split what the round sent back into batches that share no file, one builder each")
+    p.add_argument("--files", required=True, help='JSON: {"F-1-2": ["src/a.py", "tests/test_a.py"], ...}')
+    p.add_argument("--out", required=True, help="directory for X1.md, X2.md, ... and waves.json")
     cmd("pr-notes", cmd_pr_notes, "what the PR body must open and close with: open problems, known limits, not promised")
     a = ap.parse_args(argv)
     # An input that cannot be read is not a lint failure: exit 2 with nothing

@@ -132,7 +132,7 @@ Each claim in the spec says what breaks if it fails and where it comes from:
 | Stakes | For | A finding |
 |---|---|---|
 | high | access, money, lost or leaked data, anything that can't be undone | is fixed until nothing is left; at a limit the run stops for you |
-| medium | wrong results someone would act on | gets at most two fix rounds, then the PR opens with the problem at the top |
+| medium | wrong results someone would act on | gets one fix round, then the PR opens with what is left at the top |
 | low | annoying, easy to redo | becomes a known limit in the PR, never another round |
 
 A finding that shows data loss, a leak or an access hole counts as high

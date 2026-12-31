@@ -48,10 +48,13 @@ section), `repo`, `changed_files` (list of changed paths), `shots`
 5. Screenshot every state you judged: `shots/C<n>-<state>.png`
    (`C3-empty.png`, `C3-narrow.png`, `screen-login-error.png` for
    screen-level checks). Reference them in the report.
-6. Severity: `high` when a `ux` claim fails or a flow cannot be completed
-   with the keyboard; `medium` for a missing loading, error or empty
-   state, broken narrow layout, or a visible departure from the linked
-   design; `low` for spacing, copy and token nits.
+6. Severity: `high` when a flow cannot be completed, with the mouse, by touch
+   or with the keyboard; `medium` when the screen says something untrue, or
+   someone would act wrongly on what it says or leaves out (a save that failed
+   and looks saved); `low` for everything else: layout at any width, a message
+   off screen, where the focus lands, a missing loading or empty state, a
+   departure from the linked design, spacing, copy. A `ux` claim that fails is
+   judged the same way, by what it costs the person.
 7. Change nothing in the repository. A fix you would make goes in the
    finding's `expected:` line.
 

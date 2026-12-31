@@ -10,24 +10,38 @@ defined in `report-template.md`, stakes in
 
 A finding has the stakes of its claim. A spec-level one counts as medium, an
 `env` one as the highest stakes among the claims it kept from being verified.
-No `scope:` line counts as `in-bound`. The first row that matches decides:
+No `scope:` line counts as `in-bound`. Stakes and severity together give its
+priority:
+
+| Priority | Finding | Fixed |
+|---|---|---|
+| high | `impact` is `data-loss`, `leak` or `access`; a `high` `security` finding that names no impact; or severity medium or more on a high claim, unless it is a `test-gap` | until clean |
+| medium | severity medium or more on a medium claim; a `test-gap` like that on a high claim; whatever kept a medium claim from being verified | in the run's one round |
+| low | severity low, or stakes low | along with that round, when there is one |
+
+The first row that matches decides:
 
 | # | Finding | Triage |
 |---|---|---|
-| 1 | `impact` is `data-loss`, `leak` or `access`, or a `high` `security` finding that names no impact | `loop`, as high |
-| 2 | `env` or spec-level, `low`, and every claim could still be verified | `note` |
-| 3 | stakes low | `limit` |
-| 4 | `test-gap`, stakes not high | `note` |
-| 5 | on a claim, out-of-bound, below `high` | `deferred` |
-| 6 | on a medium claim, in-bound, below `config.triage.defer_below` (default `medium`) | `deferred` |
-| 7 | stakes high | `loop` |
-| 8 | stakes medium, a fix round is left | `loop` |
-| 9 | stakes medium, none is left | `open` |
+| 1 | an `impact` or a `high` `security` finding as above | `loop`, as high |
+| 2 | `env` or spec-level, severity low, and every claim could still be verified | `note` |
+| 3 | `test-gap`, stakes medium / low | `note` / `limit` |
+| 4 | on a claim, out-of-bound, below `high` | `deferred` |
+| 5 | priority high | `loop` |
+| 6 | priority medium, the round is left (a claim's finding below `triage.defer_below` is `deferred` instead) | `loop` |
+| 7 | priority low, the round is left and this round sends something else back | `loop` |
+| 8 | `test-gap` | `note` |
+| 9 | stakes low | `limit` |
+| 10 | on a medium claim, below `config.triage.defer_below` (default `medium`) | `deferred` |
+| 11 | anything else: a real problem that is not high priority | `open` |
 
-A medium claim has two fix rounds (`stakes.medium_fix_rounds`), counted since
-the last `go`; none is left either when the run's rounds, time or agents are
-used up (time counts double beside a high finding of the first round). High is not capped here: at the budget the valve stops the run for a
-person (`../../pipeline/references/governor.md`).
+A run has one fix round for everything below high priority
+(`stakes.medium_fix_rounds`), counted since the last `go`: the first round that
+sends one back uses it. After it, what is found below high goes in the PR, also
+when a high finding still starts another round. None is left either when the
+run's rounds, time or agents are used up (time counts double beside a high
+finding of the first round). High is not capped here: at the budget the valve
+stops the run for a person (`../../pipeline/references/governor.md`).
 
 - `loop`: fixed in the next round, in one batch with everything else.
 - `open`: a real problem nobody will fix in this run. The verdict is OPEN and

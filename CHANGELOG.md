@@ -21,8 +21,9 @@ otherwise.
 
 ### Added
 
-- Each claim has stakes (high, medium or low) with a reason. Medium claims get
-  at most two fix rounds, low ones none. `/factory <KEY> stakes C7 low` changes
+- Each claim has stakes (high, medium or low) with a reason. What is of
+  high priority is fixed until clean. Everything else gets one fix round in the
+  whole run, then goes in the pull request. `/factory <KEY> stakes C7 low` changes
   them, and `stakes.always_high` lists areas that are always high.
 - Each claim says whether it comes from the ticket, from an assumed criterion or
   from an agent. The dashboard lists the added ones with the command that drops
@@ -41,6 +42,8 @@ otherwise.
   report counts both.
 - Roles stop only processes they started, by PID. In a benchmark run a `pkill`
   by name had closed the person's own apps.
+- Problems a round finds are fixed at the same time, one builder per problem;
+  those that touch the same file share one (`fix.max_parallel`, 6).
 - `benchmark/timing.py` shows where the time of finished runs went, side by
   side.
 
@@ -57,6 +60,8 @@ otherwise.
 - Roles run only the tests their work affects, never wait in `sleep` loops, and
   keep scratch files out of shared paths in `/tmp`, where runs overwrote each
   other's.
+- Layout problems (off screen, cut off, misplaced) are low unless they stop
+  someone from finishing what they came to do.
 - `rigor: auto` picks `lean` or `standard`; `strict` is yours to set.
 
 ### Removed

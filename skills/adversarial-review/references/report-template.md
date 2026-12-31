@@ -181,7 +181,9 @@ them to `verification/clusters-round-N.json` (`{"<member slug>":
   criterion not met; a crash on plausible input.
 - `medium`: a wrong result on edge input; a misleading error; a rejection
   the spec promised that does not happen.
-- `low`: cosmetic, wording, a nice-to-have the spec did not promise.
+- `low`: cosmetic, wording, a nice-to-have the spec did not promise. Layout too:
+  something off screen, cut off, misplaced or badly focused, as long as the
+  person can still finish what they came to do.
 
 ## Lint (`report.py lint` and `report.py finish` on the merged file)
 
