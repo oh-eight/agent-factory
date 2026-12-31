@@ -106,7 +106,7 @@ evaluates `(used - baseline)` against the active budget window, appends the
 checkpoint line to `run.log`, and exits 1 when a budget is exceeded:
 
 ```
-<iso> checkpoint round=2 spawns=14/60 wall=58/240min inner=1/3 round_wall=41/60min cost_usd=1.85/5.00
+<iso> checkpoint round=2 spawns=14/60 wall=58/240min inner=1/3 round_wall=41/60min cost=$<used>/$<max>
 ```
 
 (`cost=$<used>/$<max>` appears when `max_cost_usd > 0`, `cost=$<used>` when

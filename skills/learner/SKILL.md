@@ -35,11 +35,11 @@ learner --all          every <KEY>/ with stage done or escalated and no lesson f
 | `learner.apply_config` | true | edit learnable config keys and data files now |
 | `learner.open_prs` | true | open draft PRs for repeated skill lessons |
 | `learner.branch_prefix` | `config.branch_prefix` | prefix for learner branches |
-| `skill_repos.engine` | `gero-factory` | URL or path of the repository that owns engine skills |
+| `skill_repos.engine` | the `origin` remote of the installed checkout (`config-schema.md`) | URL or path of the repository that owns engine skills |
 | `skill_repos.profile` | null | URL or path of the repository that owns the active profile and its data files |
 
 `skill_repos` values are a clone URL or a local path. A bare name such as
-`gero-factory` is resolved against the profile's `## pr` host, else treated
+`agent-factory` is resolved against the profile's `## pr` host, else treated
 as a path under `$HOME`; when neither resolves, the PR path is skipped
 with a gap. Engine skills: `pipeline`, `epic-intake`, `prepare`,
 `spec-task`, `adversarial-review`, `build-nurse`, `pr-sanity-check`,
@@ -126,7 +126,7 @@ updated: <iso>
 ## Fingerprints
 | Fingerprint | Kind | Count | First | Last | Status | Target | PR | Lessons |
 |---|---|---|---|---|---|---|---|---|
-| spec-empty-input-claim | skill | 2 | 2026-10-02 | 2026-10-21 | pr-open | engine:skills/spec-task/references/claim-checklist.md | <url> | 2026-10-02-ABC-1.md, 2026-10-21-ABC-9.md |
+| spec-empty-input-claim | skill | 2 | 2026-10-02 | 2026-10-21 | pr-open | engine:skills/pipeline/references/spec-format.md | <url> | 2026-10-02-ABC-1.md, 2026-10-21-ABC-9.md |
 | config-default_project | config | 3 | … | … | applied | config.json | | … |
 
 ## Applied
