@@ -39,6 +39,8 @@ otherwise.
   them: a builder, QA or a verifier that asks for the full suite gets the result
   recorded for that commit, or is told to name the tests it needs. The final
   report counts both.
+- Roles stop only processes they started, by PID. In a benchmark run a `pkill`
+  by name had closed the person's own apps.
 - `benchmark/timing.py` shows where the time of finished runs went, side by
   side.
 

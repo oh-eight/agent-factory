@@ -1243,7 +1243,7 @@ class DirectivesTest(Base):
         git(self.repo, "commit", "-qm", "one")
 
     def go(self, *cmd):
-        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "directives.py"), "test", "--run", self.run_dir,
+        r = subprocess.run([sys.executable, "-B", os.path.join(SCRIPTS, "directives.py"), "test", "--run", self.run_dir,
                             "--role", "qa", "--round", "1", "--"] + list(cmd), cwd=self.repo, stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE, universal_newlines=True)
         return r.returncode, r.stdout, r.stderr

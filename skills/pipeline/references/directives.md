@@ -20,7 +20,10 @@ the script when one can be checked.
   by the session that spawned you.
 - Pass text with newlines or JSON through a file, not a shell variable (zsh
   `echo` rewrites `\n`). Write a file others read as `<file>.tmp`, then `mv`.
-- Stop every process you started before you finish.
+- Stop every process you started before you finish, by the PID you saved when
+  you started it (`cmd & echo $! > <scratch>/server.pid`). Never use `pkill`,
+  `killall` or a name pattern, not even a narrow one: they reach the person's
+  own apps, and other runs.
 
 ## builder
 
