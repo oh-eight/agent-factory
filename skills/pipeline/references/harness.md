@@ -112,6 +112,7 @@ same-session CLEAN still counts, with that label.
 
 ## Shell
 
-`directives.py show` goes into every role's prompt. Its `## Everyone` part
+The full output of `directives.py show` goes into every role's prompt, copied and
+never summed up, also for a role that only reads. Its `## Everyone` part
 (`directives.md`) binds the session that runs a skill just the same, except that
 the session makes the round's one full suite run, through `suite.py`.

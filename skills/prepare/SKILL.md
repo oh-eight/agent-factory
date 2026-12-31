@@ -300,8 +300,8 @@ from here.
 
 Per `pipeline/references/harness.md`. `Agent` tool,
 `subagent_type: general-purpose`, prompt = the role file, the
-output of `pipeline/scripts/directives.py show --role <role>` and an `## Inputs`
-block, every path absolute.
+full output of `pipeline/scripts/directives.py show --role <role>` (copied, never
+summed up) and an `## Inputs` block, every path absolute.
 
 | Role | File | `model` (governor.md) | Inputs |
 |---|---|---|---|

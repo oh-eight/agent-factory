@@ -104,6 +104,9 @@ each guess with the command that changes it.
 
 ### 2. Gap analysis
 
+The prompt is the role file, then the full output of
+`python3 ../pipeline/scripts/directives.py show --role gap-analyst` (copied, never
+summed up), then the inputs.
 Spawn `agents/gap-analyst.md` (model `sonnet`) with inputs `original` (the
 human-written files, as paths), `derived` (the factory-written files, as
 paths, or `none`), `cartography` (path or `none`), `thinness`

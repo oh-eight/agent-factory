@@ -58,6 +58,12 @@ for f in skills/*/agents/*.md; do
   fi
 done
 
+for d in skills/*/agents; do
+  [ -d "$d" ] || continue
+  grep -rqF 'directives.py' "${d%/agents}/SKILL.md" "${d%/agents}/references" 2>/dev/null \
+    || bad "${d%/agents}: spawns roles but never says to give them their directives (directives.py show)"
+done
+
 # 6. Shell scripts parse. A skill script path that is not a readable regular
 #    file (a dangling symlink, a directory) fails too: the skill could not
 #    run it. A pattern that matches nothing is skipped.

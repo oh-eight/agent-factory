@@ -35,7 +35,7 @@ otherwise.
   against a contract written first, with one check where they meet.
 - `suite.py` runs the full test suite once per commit and keeps the result for
   every role.
-- Each role gets its own directives right before it starts
+- Each role, also one that only reads, gets its own directives right before it starts
   (`references/directives.md`), and `directives.py` holds its test runs to
   them: a builder, QA or a verifier that asks for the full suite gets the result
   recorded for that commit, or is told to name the tests it needs. The final
