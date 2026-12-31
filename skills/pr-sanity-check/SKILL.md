@@ -67,7 +67,7 @@ isolation from `profile.md` (`pipeline/references/harness.md`): `Agent` when
 
 ```
 prompt = <full text of agents/sanity-reviewer.md>
-         + <full text of ../pipeline/references/shell-rules.md>
+         + <output of: python3 ../pipeline/scripts/directives.py show --role sanity-reviewer>
          + "\n\n## Inputs\n"
          + "- pr: <n>\n"
          + "- repo: <owner/repo>\n"

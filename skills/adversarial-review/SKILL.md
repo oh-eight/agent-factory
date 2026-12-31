@@ -157,7 +157,8 @@ per persona, and one per reviewer that can start now, in **one message** (`subag
 call `session.spawn(prompt, label="verifier <persona> for KEY")` for all of
 them first, record `<persona> -> session_id`, then call
 `session.wait(session_id)` for each. A verifier's prompt = the full text of
-`agents/verifier.md`, then `../pipeline/references/shell-rules.md`, then:
+`agents/verifier.md`, then what `python3 "$SCRIPTS/directives.py" show --role
+<persona> --run "$D" --round $N` prints, then:
 
 ```
 ## Inputs

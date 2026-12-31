@@ -31,7 +31,7 @@ Agent(
   model: <from governor.md>,
   description: "<role> for <KEY>",
   prompt: <full text of skills/<skill>/agents/<role>.md>
-          + <full text of skills/pipeline/references/shell-rules.md>
+          + <output of: python3 skills/pipeline/scripts/directives.py show --role <role> --run <run dir> --round <N>>
           + "\n\n## Inputs\n" + one `- name: /absolute/path or value` line per input
 )
 ```
@@ -112,5 +112,6 @@ same-session CLEAN still counts, with that label.
 
 ## Shell
 
-`shell-rules.md` goes into every role's prompt and binds the session that runs
-a skill just the same: scratch files, waiting, test runs.
+`directives.py show` goes into every role's prompt. Its `## Everyone` part
+(`directives.md`) binds the session that runs a skill just the same, except that
+the session makes the round's one full suite run, through `suite.py`.

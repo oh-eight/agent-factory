@@ -299,8 +299,9 @@ from here.
 ## Spawning roles
 
 Per `pipeline/references/harness.md`. `Agent` tool,
-`subagent_type: general-purpose`, prompt = the role file, `shell-rules.md` and
-an `## Inputs` block, every path absolute.
+`subagent_type: general-purpose`, prompt = the role file, the
+output of `pipeline/scripts/directives.py show --role <role>` and an `## Inputs`
+block, every path absolute.
 
 | Role | File | `model` (governor.md) | Inputs |
 |---|---|---|---|

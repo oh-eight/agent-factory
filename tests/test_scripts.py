@@ -1232,6 +1232,83 @@ class SuiteTest(Base):
         self.assertEqual(self.runs(), 2 * first)
 
 
+class DirectivesTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.repo = os.path.join(self.tmp, "repo")
+        self.mark = os.path.join(self.tmp, "ran")
+        write(os.path.join(self.repo, "Makefile"), "test:\n\t@echo ran >> %s\n" % self.mark)
+        git(self.repo, "init", "-q")
+        git(self.repo, "add", ".")
+        git(self.repo, "commit", "-qm", "one")
+
+    def go(self, *cmd):
+        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "directives.py"), "test", "--run", self.run_dir,
+                            "--role", "qa", "--round", "1", "--"] + list(cmd), cwd=self.repo, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, universal_newlines=True)
+        return r.returncode, r.stdout, r.stderr
+
+    def test_what_counts_as_the_full_suite(self):
+        import directives as d
+        full = ["make test", "make -s test && echo ok", "cd x && CI=1 timeout 60 make test 2>&1 | tail -5",
+                "python3 -B -m unittest discover -s tests", "python3.12 -m pytest -q", "node --test 'test/**/*.test.js'",
+                "node --test --test-reporter=tap", "go test -race ./...", "npm run test", "bash -c 'make test'",
+                "./all.sh", "./all.sh -v",
+                "env -u PORT A=1 make test", "$p -W error -m unittest discover -s tests -t . --durations 14",
+                "node --test test/*.test.js"]
+        part = ["python3 -m unittest tests.test_a.B", "python3 -m unittest discover -s tests -p test_a.py",
+                "pytest tests/test_a.py", "pytest -k name", "node --test test/a.test.js", "npm test -- a.test.js",
+                "node --test --test-name-pattern='^C7:' 'test/**/*.test.js'", "go test ./pkg", "go test ./... -run X",
+                "make run", "node --test tests/frontend/*.test.mjs", "make test TEST=a", "echo 'make test'", "npm ci", "git status"]
+        for c in full:
+            self.assertTrue(d.full_run([c], "npm ci && ./all.sh", self.repo), c)
+        for c in part:
+            self.assertIsNone(d.full_run([c], "npm ci && ./all.sh", self.repo), c)
+
+    def test_a_glob_the_shell_expanded_is_the_full_suite(self):
+        import directives as d
+        names = ["test/%s.test.js" % n for n in "abcde"]
+        for n in names:
+            write(os.path.join(self.repo, n), "")
+        self.assertTrue(d.full_run(["node", "--test"] + names, None, self.repo))
+        self.assertIsNone(d.full_run(["node", "--test"] + names[:4], None, self.repo))
+
+    def test_the_full_suite_is_refused_then_answered(self):
+        code, _, err = self.go("make", "test")
+        self.assertEqual(code, 4)
+        self.assertIn("runs once per round", err)
+        run_script("suite.py", "run", "--run", self.run_dir, "--repo", self.repo, "--cmd", "make test")
+        self.assertEqual(read(self.mark).count("ran"), 1)
+        code, out, _ = self.go("make", "test")
+        self.assertEqual(code, 0)
+        self.assertIn("suite pass", out)
+        write(os.path.join(self.repo, "Makefile"), "test:\n\tfalse\n")
+        self.assertEqual(self.go("make", "test")[0], 4, "the recorded result is not about uncommitted work")
+        self.assertEqual(read(self.mark).count("ran"), 1)
+
+    def test_other_commands_pass_through(self):
+        self.assertEqual(self.go("bash", "-c", "echo hi; exit 3")[:2], (3, "hi\n"))
+        self.assertEqual(self.go("echo a | tr a b")[:2], (0, "b\n"))
+        self.go("make", "test")
+        self.assertIn("qa: 2 runs, 0.0 min, 1 full runs stopped",
+                      run_script("directives.py", "report", "--run", self.run_dir)[1])
+
+    def test_each_role_gets_its_own(self):
+        def show(role, *args):
+            return run_script("directives.py", "show", "--role", role, *args)[1]
+        run = ("--run", self.run_dir, "--round", "2")
+        self.assertIn("Run only your own attacks", show("fuzzer-2", *run))
+        self.assertIn("--role fuzzer-2 --round 2 --", show("fuzzer-2", *run))
+        self.assertIn("Run only the tests your change affects", show("builder-P1", *run))
+        self.assertNotIn("attacks", show("qa", *run))
+        for text in (show("sanity-reviewer"), show("cartographer"), show("qa")):
+            self.assertIn("Never run the full test suite", text)
+            self.assertNotIn("{test}", text)
+        show("builder", "--suite", "./all.sh", *run)
+        import suite as suitelib
+        self.assertEqual(suitelib.load(self.run_dir)["cmd"], "./all.sh")
+
+
 class ContractPackagesTest(Base):
     A = {"id": "P1", "parallel_group": 0, "files": ["server/app.py", "server/db.py", "docs/api.md", "tests/test_app.py"],
          "claims": ["C1", "C2"]}

@@ -78,8 +78,9 @@ and set it. A port you bind that turns out to be taken → pick another
 and record it under `## Environment`; it is not a finding. Stop
 everything you start before you return. When `repo_root` is shared and a step needs
 a port or a resource another run holds, record that under
-`## Environment` and retry once after a pause; never skip a claim's
-required run (a full suite, a gate) for fear of a clash.
+`## Environment` and retry once after a pause; never skip a claim for
+fear of a clash. The full test suite is never yours to run: `## Directives`
+says how to get its result when a claim asks for it.
 
 You never modify the repository: no edits, no `git checkout`, no `git
 clean`, no new files inside `repo_root`. Throwaway scripts, payload files,

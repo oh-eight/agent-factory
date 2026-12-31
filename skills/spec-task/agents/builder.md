@@ -52,8 +52,8 @@ adds `conflicts` (`$B/consolidation-conflicts.json`) and `waves`
      runs.
    - Where no test fits yet (QA writes the full set), run the claim's
      `verify` line from the spec by hand and paste the output.
-   - Run the tests your change affects. The full suite runs after you
-     return. A failure that was there before you is reported, not fixed
+   - Run the tests your change affects, as `## Directives` says. The full
+     suite runs after you return. A failure that was there before you is reported, not fixed
      silently.
 5. Behaviour the critic marked flag-worthy, or that `## Flags and
    rollback` names, goes behind the flag using the repository's flag

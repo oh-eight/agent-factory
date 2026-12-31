@@ -89,7 +89,7 @@ for s in skills/*/scripts/*.py tests/*.py benchmark/*.py; do
     || bad "$s: does not compile"
 done
 if [ -f tests/test_scripts.py ]; then
-  test_out="$(python3 -B tests/test_scripts.py 2>&1)" || bad "tests/test_scripts.py: $(printf '%s
+  test_out="$(python3 -B tests/run.py 2>&1)" || bad "tests/test_scripts.py: $(printf '%s
 ' "$test_out" | tail -1)"
 fi
 
@@ -104,12 +104,12 @@ report_lines "dollar-digit in skill markdown (write awk fields as \$(N))" \
   "$(grep -nE '\$[0-9]' skills/*/references/*.md skills/*/agents/*.md 2>/dev/null)"
 
 # 10. Runs share one machine: skill text names no fixed scratch file in /tmp,
-#     and each place that builds a role's prompt puts the shell rules in it.
+#     and each place that builds a role's prompt puts its directives in it.
 report_lines "fixed file in /tmp (use the run directory or mktemp -d)" \
   "$(grep -rnE '(^|[^A-Za-z0-9_$}/])/tmp/[A-Za-z0-9_.-]+' skills/ --include='*.md' 2>/dev/null)"
 for f in skills/pipeline/references/harness.md skills/spec-task/SKILL.md skills/adversarial-review/SKILL.md \
   skills/prepare/SKILL.md skills/pr-sanity-check/SKILL.md; do
-  grep -q 'shell-rules\.md' "$f" || bad "$f: spawns a role without shell-rules.md"
+  grep -q 'directives\.py.* show' "$f" || bad "$f: spawns a role without directives.py show"
 done
 
 if [ "$fail" -eq 0 ]; then

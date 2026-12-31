@@ -46,7 +46,8 @@ $FACTORY_HOME/
     spec-impl-notes.md        # builder-only implementation notes
     history/spec-round-N.md   # spec as built in round N; the next round's delta plan diffs against it
     intent/checks-round-N.md  # copy of round N's intent checks, the next intent-verifier's previous_checks (it may not open build/)
-    build/suite.json          # full suite result by commit (scripts/suite.py)
+    build/suite.json          # full suite command and its result by commit (scripts/suite.py)
+    directives.jsonl          # append-only: each test command a role ran, or was stopped from running (scripts/directives.py)
     build/round-N/
       intent-checks.md  intent-gaps.md  spec-critique.md
       builder.md  builder-<id>.md  builder-consolidate.md  consolidation-conflicts.json  integration.md

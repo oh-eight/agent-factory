@@ -58,7 +58,7 @@ when `agent: yes`), `subsession` (`session.spawn` + `session.wait` when
 
 ```
 prompt = <full text of $SKILL_DIR/agents/<role>.md>
-         + <full text of $SKILL_DIR/../pipeline/references/shell-rules.md>
+         + <output of: python3 "$SCRIPTS/directives.py" show --role <role> --run "$RUN" --round $N --suite "<cartography's full suite command>">
          + "\n\n## Inputs\n" + one `- name: /absolute/path or value` line per input
 # subagent:   Agent(subagent_type="general-purpose", model=<model>, description="<role> for <KEY> r<N>", prompt=prompt)
 # subsession: sid = session.spawn(prompt=prompt, label="<role> for <KEY> r<N>", model=<model>); session.wait(sid)
@@ -265,8 +265,8 @@ Output: `$B/builder.md`.
 
 ### 6. Suite and checks
 
-This is the round's one full suite run. Every role reads its result instead of
-running the suite again.
+This is the round's one full suite run. `directives.py` stops a role that asks
+for another and gives it this result.
 
 ```bash
 python3 "$SCRIPTS/suite.py" run --run "$RUN" --repo "$REPO" --cmd "<cartography's full suite command>"

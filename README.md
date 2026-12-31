@@ -172,6 +172,7 @@ every run:
 | `waves.py` | plans which packages of a ticket build in parallel, and joins their branches |
 | `baseline.py` | runs every claim's `check:` command at `HEAD` or at the base commit |
 | `suite.py` | runs the full test suite once per commit and keeps the result for every role |
+| `directives.py` | gives each role its rules before it starts, and stops it from running the full suite again |
 | `mutate.py` | breaks the added lines on purpose to see whether the tests notice |
 | `report.py` | plans each verification round, merges the verifiers' reports and writes the verdict |
 | `split_pr.py` | splits a large diff into stacked pull requests |
@@ -411,7 +412,7 @@ writing and checking the scenes.
 ```bash
 tests/lint.sh          # name/dir match, SKILL.md length, home paths, secrets, vendor words, role headers, parse, scripts and their tests
 tests/scripts.sh       # runs every skills/*/scripts/*.sh against its fixture cases
-python3 tests/test_scripts.py   # the Python script tests on their own
+python3 tests/run.py            # the Python script tests on their own
 tests/toy-repo.sh      # creates $HOME/tmp/pipeline-toy (a sum CLI with two tests); --reset to recreate
 ```
 

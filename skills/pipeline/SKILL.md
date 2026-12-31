@@ -14,7 +14,7 @@ The per-ticket engine. Everything it needs is in the run directory under
 capabilities (`references/capabilities.md`).
 
 Read before acting: `references/state-schema.md`, `references/capabilities.md`,
-`references/gates.md`, `references/governor.md`, `references/shell-rules.md`. Read `references/modes.md`
+`references/gates.md`, `references/governor.md`, `references/directives.md`. Read `references/modes.md`
 when the mode is not `code`.
 
 ## Entry forms
@@ -343,7 +343,8 @@ Open problems first, when there are any. Key, mode, defaults and assumptions
 still standing (`decisions.py list --active`), rounds (with scope and lane of each), claims and attempts from
 the last merged report, known limits, findings deferred to follow-ups, notes left in
 `verification/deferred-findings.md`, PR url and merge sha, sentinel verdict,
-lessons written, last checkpoint, and the path of the state directory.
+what `directives.py report --run <run dir>` prints (test runs per role, full
+runs stopped), lessons written, last checkpoint, and the path of the state directory.
 
 ## `pipeline tick` and `pipeline dashboard`
 

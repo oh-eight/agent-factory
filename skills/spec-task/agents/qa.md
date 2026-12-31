@@ -40,7 +40,7 @@ work: push tests only, and only when they pass.
    starting point; add at least one case the spec did not list. Spend your
    time by stakes: a low claim gets one plain test, or none.
 5. Run the tests you added or changed and those in the files you touched,
-   not the full suite. Then run the `check:` of every claim you added a
+   as `## Directives` says. Then run the `check:` of every claim you added a
    test for, and write its exit and seconds under `## Tests run`: a new
    test its filter matches makes it slower, and a filter that matches no
    test makes it pass on nothing.
