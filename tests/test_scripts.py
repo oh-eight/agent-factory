@@ -14,6 +14,7 @@ SCRIPTS = os.path.join(ROOT, "skills", "pipeline", "scripts")
 sys.dont_write_bytecode = True
 sys.path.insert(0, SCRIPTS)
 import dashboard  # noqa: E402
+import decisions  # noqa: E402
 import mutate  # noqa: E402
 import pain_points  # noqa: E402
 import report  # noqa: E402
@@ -3866,6 +3867,241 @@ class SplitPrTest(unittest.TestCase):
         self.assertEqual(self.clock_json("decide")["action"], "merge")
 
 
+class DecisionsTest(unittest.TestCase):
+    """decisions.py, and the scripts that record what they decide."""
+
+    def setUp(self):
+        self.fhome = tempfile.mkdtemp(prefix="factory-decisions-")
+        self.addCleanup(shutil.rmtree, self.fhome, ignore_errors=True)
+        self.run_dir = os.path.join(self.fhome, "T-1")
+        self.status(stage="spec", round=2, ticket={"size": "S"})
+        self.ledger = os.path.join(self.run_dir, "decisions.jsonl")
+
+    def status(self, **fields):
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(dict({"key": "T-1", "mode": "code"}, **fields)))
+
+    def add(self, *args):
+        return run_script("decisions.py", "add", "--run", self.run_dir, *args)
+
+    def rows(self):
+        rows, problems = decisions.read(self.run_dir)
+        self.assertEqual(problems, [])
+        return rows
+
+    def test_add_fills_stage_and_round_and_repeats_nothing(self):
+        args = ("--by", "agent", "--role", "builder", "--question", "Which lock?", "--choice", "flock",
+                "--alt", "a pid file", "--alt", "none", "--why", "freed on kill", "--ref", "C3")
+        self.assertEqual(self.add(*args), (0, "D1\n", ""))
+        self.assertEqual(self.add(*args), (0, "D1 (already recorded)\n", ""))
+        row, = self.rows()
+        self.assertEqual((row["stage"], row["round"], row["role"], row["ref"]), ("spec", 2, "builder", "C3"))
+        self.assertEqual(row["alternatives"], ["a pid file", "none"])
+        self.assertEqual(self.add("--by", "human", "--question", "Which lock?", "--choice", "flock")[1], "D2\n",
+                         "a person confirming an agent's choice is a decision of its own")
+
+    def test_a_reversal_is_a_new_line_and_the_old_one_is_untouched(self):
+        self.add("--by", "default", "--question", "Port?", "--choice", "8080")
+        before = read(self.ledger)
+        self.assertEqual(self.add("--by", "human", "--question", "Port?", "--choice", "9090", "--supersedes", "D1")[:2], (0, "D2\n"))
+        self.assertTrue(read(self.ledger).startswith(before))
+        old, new = self.rows()
+        self.assertEqual((old["superseded_by"], new["superseded_by"]), ("D2", None))
+        code, out, _ = run_script("decisions.py", "list", "--run", self.run_dir, "--active", "--json")
+        self.assertEqual((code, [r["id"] for r in json.loads(out)]), (0, ["D2"]))
+        code, _, err = self.add("--by", "human", "--question", "Port?", "--choice", "1", "--supersedes", "D1")
+        self.assertEqual(code, 2)
+        self.assertIn("already superseded by D2", err)
+
+    def test_bad_input_is_refused_with_a_reason_and_writes_nothing(self):
+        for args, want in (
+            (("--by", "agent", "--question", "q", "--choice", "c"), "needs a role"),
+            (("--by", "human", "--question", " ", "--choice", "c"), "question is empty"),
+            (("--by", "human", "--question", "q", "--choice", "c" * 1001), "limit 1000"),
+            (("--by", "human", "--question", "q", "--choice", "c", "--round", "0"), "round must be 1"),
+            (("--by", "robot", "--question", "q", "--choice", "c"), "invalid choice"),
+            (("--by", "human", "--question", "q", "--choice", "c", "--supersedes", "D9"), "no such decision"),
+        ):
+            code, out, err = self.add(*args)
+            self.assertEqual((code, out), (2, ""), args)
+            self.assertIn(want, err)
+        self.assertEqual(self.rows(), [])
+        code, _, err = run_script("decisions.py", "add", "--run", self.run_dir + "-typo", "--by", "human",
+                                  "--question", "q", "--choice", "c")
+        self.assertEqual(code, 2)
+        self.assertIn("no such directory", err)
+
+    def test_reading_skips_damaged_lines_and_appending_after_one_keeps_both(self):
+        good = {"id": "D1", "ts": "2026-12-17T10:00:00Z", "stage": "spec", "round": 1, "by": "human",
+                "question": "a\u2028b?", "choice": "yes"}
+        write(self.ledger, json.dumps(good, ensure_ascii=False) + "\nnot json\n[1]\n{\"id\": \"D7\", \"question\": \"cut o")
+        self.assertEqual(self.add("--by", "human", "--question", "next", "--choice", "ok")[1], "D8\n")
+        rows, problems = decisions.read(self.run_dir)
+        self.assertEqual([r["id"] for r in rows], ["D1", "D8"])
+        self.assertEqual(len(problems), 3)
+        code, out, _ = run_script("decisions.py", "validate", "--run", self.run_dir)
+        self.assertEqual((code, len(out.splitlines())), (1, 3))
+        self.assertIn("line 2: not JSON", out)
+
+    def test_parallel_builders_lose_no_line_and_share_no_id(self):
+        cmd = [sys.executable, "-B", os.path.join(SCRIPTS, "decisions.py"), "add", "--run", self.run_dir,
+               "--by", "agent", "--role", "builder", "--choice", "x" * 900, "--question"]
+        for batch in range(6):
+            procs = [subprocess.Popen(cmd + ["q%d-%d" % (batch, i)], stdout=subprocess.DEVNULL) for i in range(4)]
+            self.assertEqual([p.wait() for p in procs], [0] * 4)
+        self.assertEqual(sorted(int(r["id"][1:]) for r in self.rows()), list(range(1, 25)))
+
+    def test_appends_from_many_handles_at_once(self):
+        import threading
+        ts = [threading.Thread(target=lambda n=n: [decisions.append(self.run_dir, "spec", "human", "q%d-%d" % (n, i), "c")
+                                                   for i in range(10)]) for n in range(4)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(len({r["id"] for r in self.rows()}), 40)
+
+    def test_light_is_recorded_once_and_again_when_it_turns_full(self):
+        self.status(stage="prepare", round=1, ticket={"size": "S"})
+        for _ in range(2):
+            self.assertEqual(run_script("light.py", "decide", "--run", self.run_dir)[1], "light\n")
+        self.assertEqual([(r["choice"], r["role"]) for r in self.rows()], [("light", "light.py")])
+        run_script("light.py", "decide", "--run", self.run_dir, "--changed-lines", "900")
+        run_script("light.py", "decide", "--run", self.run_dir, "--changed-lines", "900")
+        light, full = self.rows()
+        self.assertEqual((full["choice"], full["why"], light["superseded_by"]), ("full", "diff 900 lines > 150", "D2"))
+
+    def test_a_ledger_that_cannot_be_written_stops_nothing(self):
+        os.mkdir(self.ledger)
+        code, out, err = run_script("light.py", "decide", "--run", self.run_dir)
+        self.assertEqual((code, out), (0, "light\n"))
+        self.assertIn("not recorded", err)
+
+    def test_clock_records_escalation_and_the_answer_only_when_it_applies(self):
+        self.status(stage="verify", round=5, ticket={"size": "M"}, light=False)
+        write(os.path.join(self.run_dir, "verification", "round-5.md"), "# Verification\nverdict: FINDINGS\n")
+        write(os.path.join(self.run_dir, "build", "round-5", "summary.md"), "outcome: complete\n")
+        for f in ("intent-gaps.md", "spec-critique.md", "builder.md"):
+            write(os.path.join(self.run_dir, "build", "round-5", f), "x\n")
+        out = json.loads(run_script("clock.py", "burst", "--run", self.run_dir)[1])
+        self.assertEqual(out["stopped_on"], "escalate")
+        self.assertEqual(self.rows(), [], "a dry run records nothing")
+        for _ in range(2):
+            run_script("clock.py", "burst", "--run", self.run_dir, "--apply")
+        row, = self.rows()
+        self.assertEqual((row["stage"], row["by"], row["choice"]), ("verify", "script", "no, escalate"))
+        self.assertIn("max_rounds reached (5/5)", row["why"])
+
+        run_script("clock.py", "transition", "--run", self.run_dir, "--to", "escalated", "--event", "escalated: max_rounds")
+        st = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        st["instructions"] = ["answer: accept C4 as it is"]
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(st))
+        run_script("clock.py", "burst", "--run", self.run_dir, "--apply")
+        run_script("clock.py", "go", "--run", self.run_dir)
+        self.assertEqual([(r["by"], r["choice"]) for r in self.rows()[1:]], [("human", "answer: accept C4 as it is")])
+
+    def test_clock_records_gate_answers(self):
+        self.status(stage="pr", round=1, pr={"number": 7})
+        run_script("clock.py", "transition", "--run", self.run_dir, "--to", "gated", "--pending-gate", "merge")
+        run_script("clock.py", "go", "--run", self.run_dir)
+        row, = self.rows()
+        self.assertEqual((row["by"], row["stage"], row["topic"], row["ref"], row["choice"]), ("human", "merge", "gate", "merge", "go"))
+        self.assertIn("PR #7", row["question"])
+        run_script("clock.py", "transition", "--run", self.run_dir, "--to", "gated", "--pending-gate", "spec")
+        run_script("clock.py", "transition", "--run", self.run_dir, "--to", "stopped")
+        self.assertEqual(self.rows()[1]["choice"], "stop")
+
+    def test_waves_normalise_records_the_split_with_its_reason(self):
+        raw = {"why": "the parser and the CLI share no file", "packages": [
+            {"id": "P1", "files": ["a.py"], "parallel_group": 0}, {"id": "P2", "files": ["b.py"], "parallel_group": 0}]}
+        write(os.path.join(self.run_dir, "waves.raw.json"), json.dumps(raw))
+        args = ("normalise", "--in", os.path.join(self.run_dir, "waves.raw.json"), "--out", os.path.join(self.run_dir, "waves.json"))
+        for _ in range(2):
+            self.assertEqual(run_script("waves.py", *args)[0], 0)
+        row, = self.rows()
+        self.assertEqual((row["choice"], row["why"], row["topic"]),
+                         ("2 packages in 1 wave: P1, P2", "the parser and the CLI share no file", "packages"))
+
+    def owed(self):
+        code, out, _ = run_script("decisions.py", "check", "--run", self.run_dir)
+        self.assertEqual(code, 0)
+        return re.findall(r"(?:: |; )(size|assumptions|design|packages|deviations) \(", out)
+
+    def ran(self, role, stage):
+        """What costs.py says on stderr when `role` came back."""
+        code, out, err = run_script("costs.py", "add", "--run", self.run_dir, "--stage", stage, "--role", role,
+                                    "--isolation", "subagent", "--started", "2026-12-17T10:00:00Z")
+        self.assertEqual((code, json.loads(out)["role"]), (0, role), err)
+        return err
+
+    def kinds(self):
+        return [(r["kind"], r["stage"], r["topic"]) for r in self.rows()]
+
+    def built(self, **fields):
+        self.status(**dict({"stage": "spec", "round": 1, "factory_version": "0.4.2", "light": False}, **fields))
+        for f in ("context.md", "spec.md", "build/round-1/builder.md", "build/round-2/builder-P1.md"):
+            write(os.path.join(self.run_dir, f), "x\n")
+
+    def test_a_stage_start_lists_what_to_log_and_the_command(self):
+        def topics(stage, **fields):
+            self.built(**fields)
+            return run_script("decisions.py", "expect", "--run", self.run_dir, "--stage", stage)[1]
+        full = topics("spec")
+        for want in ("design (", "packages (", "deviations (", " add --run ", "--none"):
+            self.assertIn(want, full)
+        self.assertIn("assumptions (", topics("prepare"))
+        light = topics("spec", light=True)
+        self.assertIn("design (", light)
+        self.assertNotIn("packages (", light)
+        again = topics("spec", round=2)
+        self.assertIn("deviations (", again)
+        self.assertNotIn("design (", again)
+        for quiet in ({"factory_version": "0.4.1"}, {"factory_version": None}, {"mode": "spike"},
+                      {"history": [{"event": "factory version accepted: 0.4.1 -> 0.4.2"}]}):
+            self.assertEqual(topics("spec", **quiet), "", quiet)
+
+    def test_a_missing_decision_is_asked_for_once_then_shown_as_a_gap(self):
+        self.built()
+        self.add("--by", "agent", "--role", "decomposer", "--stage", "prepare", "--topic", "size", "--question", "Size?", "--choice", "M")
+        self.add("--by", "agent", "--role", "decomposer", "--stage", "prepare", "--topic", "assumptions", "--none", "the ticket settles it")
+        self.assertEqual(self.owed(), [])
+        err = self.ran("spec-writer", "spec")
+        self.assertIn("design (", err)
+        self.assertNotIn("deviations (", err, "the builder has not run yet")
+        self.assertEqual(self.ran("spec-writer", "spec"), "", "asked once, and the stage is not over")
+        self.assertNotIn("gap", [k for k, _, _ in self.kinds()])
+        self.add("--by", "agent", "--role", "spec-writer", "--topic", "design", "--question", "Store?", "--choice", "a file")
+        self.assertIn("deviations (", self.ran("builder", "spec"))
+        self.status(stage="verify", round=1, factory_version="0.4.2", light=False)
+        for _ in range(2):
+            self.assertEqual(self.ran("verifier-fuzzer", "verify"), "")
+        self.assertEqual([k for k in self.kinds() if k[0] == "gap"],
+                         [("gap", "spec", "packages"), ("gap", "spec", "deviations")])
+        self.add("--by", "agent", "--role", "builder", "--stage", "spec", "--topic", "deviations", "--none", "built as specified")
+        gap = [r for r in self.rows() if r["kind"] == "gap"]
+        self.assertEqual([bool(r["superseded_by"]) for r in gap], [False, True])
+        self.assertNotIn("Asked for:", run_script("decisions.py", "list", "--run", self.run_dir)[1])
+
+    def test_the_clock_names_expected_and_missing_decisions_and_goes_on(self):
+        self.built(stage="verify")
+        first = json.loads(run_script("clock.py", "transition", "--run", self.run_dir, "--to", "pr")[1])
+        self.assertEqual((first["stage"], len(first["decisions_missing"])), ("pr", 6))
+        second = json.loads(run_script("clock.py", "transition", "--run", self.run_dir, "--to", "nurse")[1])
+        self.assertEqual(second["stage"], "nurse")
+        self.assertNotIn("decisions_missing", second)
+        self.assertEqual(sum(k == "gap" for k, _, _ in self.kinds()), 5)
+        self.built(factory_version="0.4.1", stage="verify")
+        os.remove(self.ledger)
+        old = json.loads(run_script("clock.py", "transition", "--run", self.run_dir, "--to", "pr")[1])
+        self.assertNotIn("decisions_missing", old)
+        self.assertFalse(os.path.exists(self.ledger))
+
+    def test_a_run_that_skipped_the_build_owes_nothing_for_it(self):
+        self.status(stage="nurse", round=1, factory_version="0.4.2")
+        self.assertEqual(self.owed(), [])
+
+    def test_the_verifier_check_catches_an_opened_ledger(self):
+        self.assertEqual(report.builder_only(["- /h/T-1/decisions.jsonl", "`/h/T-1/spec-impl-notes.md`", "/h/T-1/spec.md"]),
+                         {"/h/T-1/decisions.jsonl", "/h/T-1/spec-impl-notes.md"})
+
+
 class DashboardTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="factory-dash-")
@@ -4140,6 +4376,194 @@ class DashboardTest(unittest.TestCase):
         self.assertIn("UI-19", [x["key"] for x in jdoc2["needs_you"]])
         ui_need = next(x for x in jdoc2["needs_you"] if x["key"] == "UI-19")
         self.assertEqual((ui_need["waiting_on"], ui_need["resume_cmd"]), ("gate merge", "/factory UI-19 go"))
+
+
+class DashboardDecisionsTest(unittest.TestCase):
+    """What the dashboard shows of decisions and pending questions, and its watch mode."""
+
+    def setUp(self):
+        self.fhome = tempfile.mkdtemp(prefix="factory-dashdec-")
+        self.addCleanup(shutil.rmtree, self.fhome, ignore_errors=True)
+
+    def config(self, *pending):
+        write(os.path.join(self.fhome, "config.json"), json.dumps({"front_door": "/factory", "pending_questions": list(pending)}))
+
+    def run_home(self, key, **fields):
+        st = {"key": key, "mode": "code", "stage": "spec", "round": 1, "ticket": {"summary": "s", "size": "S"}}
+        st.update(fields)
+        write(os.path.join(self.fhome, key, "status.json"), json.dumps(st))
+        return os.path.join(self.fhome, key)
+
+    def show(self):
+        """(json summary, markdown, html)"""
+        code, out, err = run_script("dashboard.py", "--home", self.fhome, "--json")
+        self.assertEqual(code, 0, err)
+        return json.loads(out), read(os.path.join(self.fhome, "_dashboard.md")), read(os.path.join(self.fhome, "_dashboard.html"))
+
+    def test_both_old_shapes_with_a_default_are_defaults_and_not_needs_you(self):
+        self.config(
+            {"id": "notify.chat", "ts": "2026-12-17T10:00:00Z", "question": "Send DMs?", "options": ["yes", "no"], "default_taken": "yes"},
+            {"key": "auto_merge", "question": "Allow unattended merge? Default taken: no, the merge gate stays.",
+             "resume": "/factory config auto merge <yes|no>"},
+            {"key": "rigor", "ts": "2026-12-17T10:00:00Z", "question": "How strict?", "options": ["auto", "strict", "light"],
+             "default_taken": "auto", "change": "/factory config rigor <strict|light>"})
+        out, md, page = self.show()
+        self.assertEqual((out["needs_you"], out["kpis"]["needs_you"]), ([], 0))
+        self.assertNotIn("## Needs you", md)
+        self.assertEqual([(d["ref"], d["question"], d["choice"], d["mark"], d["change"]) for d in out["home_decisions"]], [
+            ("notify.chat", "Send DMs?", "yes", "default", "/factory config notify.chat no"),
+            ("auto_merge", "Allow unattended merge?", "no", "default", "/factory config auto merge yes"),
+            ("rigor", "How strict?", "auto", "default", "/factory config rigor <strict|light>")])
+        self.assertEqual(out["home_decisions"][1]["why"], "the merge gate stays")
+        self.assertIn("| factory | default | Send DMs? yes | `/factory config notify.chat no` |", md)
+        self.assertIn("Factory defaults", page)
+
+    def test_a_question_without_a_default_blocks_in_every_shape(self):
+        self.config({"key": "default_project", "question": "Which project?", "options": ["A", "B"], "default_taken": None},
+                    {"id": "repo", "question": "Which repo? Default taken: none", "options": []},
+                    "Who reviews?", {"key": "empty"}, 7, None)
+        out, _, _ = self.show()
+        self.assertEqual([(n["key"], n["question"], n["resume_cmd"]) for n in out["needs_you"]], [
+            ("default_project", "Which project?", "/factory config default_project <A|B>"),
+            ("repo", "Which repo?", "/factory config repo <value>"),
+            ("config", "Who reviews?", "/factory config <answer>"),
+            ("config", "7", "/factory config <answer>")])
+        self.assertEqual(out["home_decisions"], [])
+
+    def test_a_logged_config_decision_replaces_the_pending_default(self):
+        self.config({"key": "auto_merge", "question": "Merge alone?", "options": ["no", "yes"], "default_taken": "no"})
+        decisions.append(self.fhome, "config", "default", "Merge alone?", "no", ref="auto_merge")
+        decisions.append(self.fhome, "config", "human", "Merge alone?", "yes", ref="auto_merge", supersedes="D1")
+        out, md, _ = self.show()
+        self.assertEqual([(d["id"], d["superseded_by"], d["change"]) for d in out["home_decisions"]], [("D1", "D2", None), ("D2", None, None)])
+        self.assertNotIn("## Defaults and assumptions", md)
+
+    def test_a_run_shows_marks_changes_and_superseded_decisions_by_stage(self):
+        run = self.run_home("T-1")
+        write(os.path.join(run, "waves.json"), json.dumps({"packages": [{"id": "P1", "files": ["a"], "parallel_group": 0}]}))
+        decisions.append(run, "prepare", "agent", "In flight?", "finish", role="decomposer", assumed=True, round_n=1)
+        decisions.append(run, "spec", "default", "Batch?", "100", round_n=1, ref="P1")
+        decisions.append(run, "spec", "human", "Batch?", "500", round_n=1, ref="P1", supersedes="D2")
+        decisions.log(run, "spec", "script", "What?", "not logged", role="decisions.py", topic="deviations", kind="gap", round_n=1)
+        decisions.log(run, "spec", "script", "Asked", "asked", role="decisions.py", topic="design", kind="asked", round_n=1)
+        out, md, page = self.show()
+        rows = {d["id"]: d for d in out["runs"]["T-1"]["decisions"] if d["id"]}
+        self.assertEqual(sorted(rows), ["D1", "D2", "D3", "D4"], "reminders are not shown")
+        self.assertEqual([rows["D%d" % i]["mark"] for i in (1, 2, 3, 4)], ["assumption", "default", "", "gap"])
+        self.assertEqual(rows["D1"]["change"], '/factory T-1 "D1: <what you want instead>"')
+        self.assertIsNone(rows["D2"]["change"], "a superseded default offers nothing to change")
+        self.assertEqual(rows["D3"]["nodes"], ["stage:spec", "wave:P1"])
+        self.assertIn('| T-1 | assumption | In flight? finish | `/factory T-1 "D1: <what you want instead>"` |', md)
+        self.assertIn("| T-1 | not logged | nothing logged on deviations in spec round 1 | – |", md)
+        self.assertNotIn("Batch?", md)
+        self.assertIn("superseded by D3", page)
+        self.assertRegex(page, r'<li class="decision is-old m-default" data-stage="spec" data-review="0" data-nodes="stage:spec wave:P1">')
+
+    def test_a_run_without_a_ledger_falls_back_to_its_other_files(self):
+        run = self.run_home("OLD-1", instructions=["use exit 2"], history=[
+            {"ts": "2026-12-17T10:00:00Z", "event": "light off: size M"}, {"ts": "2026-12-17T11:00:00Z", "event": "applied: use exit 2"}])
+        write(os.path.join(run, "intake.md"), "# Intake\n\n## Assumptions\n- the CLI is the surface\n- none for the rest\n\n## Links\n- x\n")
+        out, _, page = self.show()
+        self.assertEqual([(d["question"], d["choice"], d["by"], d["mark"]) for d in out["runs"]["OLD-1"]["decisions"]], [
+            ("Assumed at intake", "the CLI is the surface", "agent", "assumption"), ("Ticket size?", "S", "agent", ""),
+            ("Light or full run?", "full", "script", ""), ("Instruction from a person", "use exit 2", "human", "")])
+        self.assertTrue(all(d["derived"] for d in out["runs"]["OLD-1"]["decisions"]))
+        self.assertIn("from status.json", page)
+        self.assertFalse(os.path.exists(os.path.join(run, "decisions.jsonl")))
+        write(os.path.join(run, "intake.md"), "## Assumptions\n- none taken at intake\n")
+        self.assertNotIn("Assumed at intake", self.show()[2])
+
+    def test_decision_text_cannot_break_out_of_the_page_or_its_script(self):
+        run = self.run_home("X-1")
+        evil = '</script><img src=x onerror=alert(1)>"\'&\u2028`|'
+        decisions.append(run, "spec", "agent", evil, evil, role=evil, why=evil, alternatives=[evil], change=evil, assumed=True, ref=evil, round_n=1)
+        with open(os.path.join(run, "decisions.jsonl"), "ab") as fh:
+            fh.write(b'{"question": "a\\ud800b", "choice": "c\\ud800"}\n\xff\xfe broken\n')
+        self.config({"key": evil, "question": evil, "default_taken": evil}, {"key": evil, "question": evil, "options": [evil]})
+        _, _, page = self.show()
+        self.assertNotIn("<img", page)
+        self.assertEqual(page.count("</script>"), 3)
+        payload = re.search(r'<script id="factory-lattice-data" type="application/json">(.*?)</script>', page, re.S).group(1)
+        self.assertNotIn("\u2028", payload)
+        self.assertIn("</script><img", json.loads(payload)["runs"][0]["decisions"][-2]["choice"])
+
+    def test_the_page_names_no_outside_address_and_no_font_file(self):
+        self.run_home("T-1")
+        page = self.show()[2]
+        self.assertIsNone(re.search(r"https?://|@font-face|@import|url\((?!#)", page))
+
+    def sidecar(self):
+        try:
+            m = re.search(r'factoryRevision\("(\w+)", (\d+), [\d.]+, (true|false)\);\n$', read(os.path.join(self.fhome, "_dashboard.rev.js")))
+        except FileNotFoundError:
+            return None
+        return m and (m.group(1), m.group(3))
+
+    def wait(self, what, seconds=20):
+        import time
+        end = time.time() + seconds
+        while time.time() < end:
+            if what():
+                return True
+            time.sleep(0.1)
+        return False
+
+    def watcher(self, *args):
+        p = subprocess.Popen([sys.executable, "-B", os.path.join(SCRIPTS, "dashboard.py"), "--home", self.fhome, "--watch", "0.2"] + list(args),
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (p.poll() is None and p.kill(), p.communicate()))
+        return p
+
+    def test_the_revision_changes_with_the_state_and_not_with_the_time(self):
+        self.run_home("T-1")
+        self.show()
+        first = self.sidecar()
+        self.assertEqual(first[1], "false", "a single render does not claim to be live")
+        self.assertIn('data-rev="%s" data-sidecar="_dashboard.rev.js"' % first[0], read(os.path.join(self.fhome, "_dashboard.html")))
+        self.show()
+        self.assertEqual(self.sidecar(), first)
+        self.run_home("T-1", round=2)
+        self.show()
+        self.assertNotEqual(self.sidecar()[0], first[0])
+
+    def test_watch_follows_the_state_without_touching_it_and_stops_on_interrupt(self):
+        import signal
+        run = self.run_home("T-1")
+        write(os.path.join(self.fhome, "_heartbeat.json"), '{"last_view": "2026-12-17T10:00:00Z"}\n')
+        p = self.watcher()
+        self.assertTrue(self.wait(lambda: self.sidecar() and self.sidecar()[1] == "true"))
+        first = self.sidecar()[0]
+        status = os.path.join(run, "status.json")
+        good = read(status)
+        write(status, good[:20])
+        self.assertFalse(self.wait(lambda: self.sidecar()[0] != first, 0.6), "a half-written file is waited for")
+        self.assertIn("T-1", read(os.path.join(self.fhome, "_dashboard.md")))
+        write(status, good.replace('"round": 1', '"round": 2'))
+        self.assertTrue(self.wait(lambda: self.sidecar()[0] != first))
+        second = self.watcher()
+        self.assertEqual(second.wait(20), 0)
+        self.assertIn("already being watched", second.stderr.read())
+        self.show()
+        self.assertTrue(self.wait(lambda: self.sidecar()[1] == "true", 2), "a single render leaves the watcher's sidecar alone")
+        p.send_signal(signal.SIGINT)
+        self.assertEqual(p.wait(20), 0)
+        self.assertEqual(self.sidecar()[1], "false")
+        self.assertEqual(sorted(os.listdir(run)), ["status.json"])
+
+    def test_watch_does_not_count_as_a_view_and_ends_when_idle(self):
+        self.run_home("T-1")
+        hb = os.path.join(self.fhome, "_heartbeat.json")
+        write(hb, '{"last_view": "2026-12-17T10:00:00Z", "last_tick": "x"}\n')
+        p = self.watcher("--idle", "0.01")
+        self.assertEqual(p.wait(20), 0)
+        self.assertIn("nothing changed", p.stderr.read())
+        self.assertEqual(read(hb), '{"last_view": "2026-12-17T10:00:00Z", "last_tick": "x"}\n')
+        self.assertEqual(self.sidecar()[1], "false")
+
+    def test_watch_refuses_options_that_do_not_go_with_it(self):
+        for args in (("--watch", "--json"), ("--watch", "--tick"), ("--open",), ("--watch", "0"), ("--watch", "nan")):
+            self.assertEqual(run_script("dashboard.py", "--home", self.fhome, *args)[0], 2, args)
+        self.assertEqual(os.listdir(self.fhome), [])
 
 
 class AuditEdgeCaseTest(unittest.TestCase):
@@ -7248,9 +7672,11 @@ class VersionTest(Base):
         first = re.search(r"^## \[([^\]]+)\]", log, re.M)
         self.assertEqual(first.group(1), self.cur)
 
-    def test_a_new_run_is_stamped_silently_and_then_passes(self):
+    def test_a_new_run_is_stamped_with_a_watch_command_and_then_passes(self):
         self.status()
-        self.assertEqual(self.check(), (0, "", ""))
+        code, out, err = self.check()
+        self.assertEqual((code, err, out.count("\n")), (0, "", 1))
+        self.assertRegex(out, r'^note: watch this run live: python3 ".*dashboard\.py" --home ".+" --watch --open\n$')
         self.assertEqual(self.stamped(), (self.cur, []))
         self.assertEqual(self.check(), (0, "", ""))
 

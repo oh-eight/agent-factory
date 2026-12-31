@@ -44,8 +44,8 @@ says; read it before step 2 and follow its row at each of those steps.
   stop and say `prepare` has not run). Resolve `rigor` (`lean`, `standard`,
   `strict`) and `steps.*` per `references/rigor.md`.
 - Set `stage: spec`, append `<iso> spec start round=N` to `run.log`. Apply
-  `status.instructions[]` (skip a role, decision answers, gates) and append
-  `applied: <text>` to `history[]`.
+  `status.instructions[]` (skip a role, decision answers, gates), append
+  `applied: <text>` to `history[]` and log each (`decisions.py add --by human`).
 - Resume: skip any step whose output file is complete; `$B/summary.md` with
   `outcome: complete` returns at once.
 - `REPO` is `status.repo.path` (expand `$HOME`), `BRANCH` is
@@ -77,7 +77,9 @@ with the valve return. After each call: `python3 "$SCRIPTS/costs.py" add --run
 "$RUN" --stage spec --role <role> --model <model> --started <iso>` (pass
 `--subsession` under `subsession`, `--same-session` when inline; add
 `--cost-usd`, `--tokens-in`, `--tokens-out` when reported). Every input path is
-absolute (`$HOME` expanded). Read-only roles (`spec-writer`, `intent-verifier`,
+absolute (`$HOME` expanded). `spec-writer` and `builder` also get `decide:
+python3 "$SCRIPTS/decisions.py" add --run "$RUN" --stage spec --round $N --by
+agent --role <role>`; no other role gets it or `decisions.jsonl`. Read-only roles (`spec-writer`, `intent-verifier`,
 `spec-critic`, `security`) never create extra worktrees (`references/waves.md`).
 Missing output file → retry once (`Agent`, or `session.send` + `session.wait`
 under `subsession`) with `"Your output file is missing; write it first"`, then
@@ -166,7 +168,7 @@ Spawn both blind roles in parallel (`Agent` in one message, or two
 Intent-verifier inputs: `key`, `round`, `intake`, `context`, `sources`,
 `previous_checks` (`$RUN/intent/checks-round-$((N-1)).md`, or `none` in
 round 1), `output` (`$B/intent-checks.md`). Never pass or mention `spec.md`,
-`spec-impl-notes.md` or any `build/` path; copy its output out at once:
+`spec-impl-notes.md`, `decisions.jsonl` or any `build/` path; copy its output out at once:
 `mkdir -p "$RUN/intent" && cp "$B/intent-checks.md" "$RUN/intent/checks-round-$N.md"`
 (backfill from `build/round-$((N-1))/intent-checks.md` if an older run lacks it).
 

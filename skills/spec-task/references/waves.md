@@ -8,7 +8,7 @@ rollout trains stay in `prepare`'s `train.json` (`../../prepare/SKILL.md`).
 
 `spec-writer` writes `$RUN/waves.raw.json` (`{"packages": [...]}` or `[...]`)
 when a change spans 2 or more disjoint file groups. Step 3 normalises it into
-`$RUN/waves.json`:
+`$RUN/waves.json` and logs the split with the raw file's `why`:
 
 ```json
 {

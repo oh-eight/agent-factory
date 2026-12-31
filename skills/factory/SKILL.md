@@ -47,7 +47,11 @@ Claude Code); otherwise `cursor` or `codex` from the environment, and every
 later step follows the sequential column. When no question can be asked
 (no `AskUserQuestion`, an `intake-context` trailer, or `config.offline`),
 every question below takes its recommended default and is written to
-`config.json.pending_questions[]` for the dashboard.
+`config.json.pending_questions[]` in the one shape of `config-schema.md`,
+with `default_taken` set. Log each default taken here or by discovery:
+`python3 pipeline/scripts/decisions.py add --home "$FACTORY_HOME" --by
+default --ref <config key> --question … --choice … --why … --change
+"/factory config <key> <other value>"`; answers are logged `--by human`.
 
 If `$FACTORY_HOME/config.json` is missing, bootstrap:
 
@@ -94,7 +98,7 @@ capability only and update the profile.
 | nothing | `pipeline dashboard` (its `scripts/dashboard.py --home "$FACTORY_HOME"`: writes `_dashboard.md` and `_dashboard.html`, prints Markdown, resumes `resumable` runs) |
 | `tick` | `pipeline tick` |
 | `config` | print the effective config with the source of every value |
-| `config <text>` | edit one key from the sentence per `config-schema.md`; show the diff first |
+| `config <text>` | edit one key from the sentence per `config-schema.md`; show the diff first; then drop the key's `pending_questions[]` entry and log the change (`decisions.py add --home … --by human --ref <key>`, `--supersedes` the default it replaces) |
 | `config rediscover` | rerun discovery, rewrite `profile.md`, print the summary and the diff against the old profile; reuse stored answers |
 | `config ignore <family or server>` | add to `discovery.ignore`, then rediscover |
 | `refine <input…>` | classify as usual, then `ticket-refiner --always` before the ticket is drafted or loaded |
@@ -190,8 +194,8 @@ Follow `references/classifier.md`.
    thinness check fails (`ticket-refiner/references/thinness.md`), up to
    `refine.max_rounds` questions, then rewrites `intake.md` from the
    answers. Unattended or offline it defers: questions land in
-   `## Open questions` and `pending_questions[]`, and the run continues on
-   best guesses as before.
+   `## Open questions` and the guesses in the draft's `decisions.jsonl`,
+   and the run continues on them.
 5. Draft the fields from `references/ticket-template.md`: summary, problem,
    context with links, approach (only when a source carries one), out of
    scope, open questions, acceptance criteria as observable behaviours.
@@ -205,7 +209,8 @@ Follow `references/classifier.md`.
    Record the returned KEY and URL.
 10. `mv "$FACTORY_HOME/_drafts/<slug>" "$FACTORY_HOME/<KEY>"`. Update
     `intake.md` (the brief as understood, acceptance criteria as `AC-n`,
-    sources, gaps, assumptions). Seed `status.json` per `state-schema.md`
+    sources, gaps, assumptions). Log each assumption and each answer given
+    here (`decisions.py add --run`, `--assumed` for a guess). Seed `status.json` per `state-schema.md`
     with `profile: "discovered"`, `mode`, `harness`, `stage: "prepare"`,
     `round: 1`, `gates` from config, `history: [{ts, event: "created from
     /factory"}]`.

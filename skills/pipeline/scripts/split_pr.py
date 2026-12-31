@@ -16,6 +16,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import decisions as decisionlib  # noqa: E402
+
 CODEOWNERS_LOCATIONS = (
     ".github/CODEOWNERS",
     "CODEOWNERS",
@@ -1556,6 +1559,14 @@ def update_and_render_stack(slices_doc, set_prs=(), set_urls=(), set_states=()):
 # ---------------------------------------------------------------- CLI
 
 
+def record_stack(run_dir, choice, why, alternative):
+    """Put "one PR or a stack" in the run's ledger; `run_dir` is a run only when it holds status.json."""
+    if os.path.isfile(os.path.join(run_dir, "status.json")):
+        decisionlib.log(run_dir, "pr", "script", role="split_pr.py", topic="split", replace=True,
+                        round_n=decisionlib.load_status(run_dir).get("round"),
+                        question="One pull request or a stack?", choice=choice, alternatives=[alternative], why=why)
+
+
 def cmd_plan(a):
     out_path = os.path.abspath(expand_path(a.out))
     run_dir = os.path.dirname(out_path)
@@ -1576,6 +1587,8 @@ def cmd_plan(a):
         return 1
 
     write_whole(out_path, json.dumps(plan_doc, indent=2) + "\n")
+    if plan_doc["changed_files"] and not plan_doc["needs_split"]:  # a plan that wants a split is decided at gate `split` or by `apply`
+        record_stack(run_dir, "one pull request", plan_doc["reason"], "a stack")
     print(json.dumps({
         "ok": True,
         "needs_split": plan_doc["needs_split"],
@@ -1614,6 +1627,8 @@ def cmd_apply(a):
         return 1
 
     write_whole(out_path, json.dumps(slices_doc, indent=2) + "\n")
+    record_stack(run_dir, "%d stacked pull requests" % len(slices_doc["slices"]), plan_doc.get("reason"),
+                 "one pull request")
     print(json.dumps({
         "ok": True,
         "verified_identical": slices_doc["verified_identical"],

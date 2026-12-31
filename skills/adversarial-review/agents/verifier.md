@@ -52,7 +52,7 @@ You may open **only**:
 Forbidden: any source file (`.java .kt .ts .tsx .js .py .go
 .rs .rb .cs .swift .scala .c .cpp .h` and their tests) unless listed under
 Entry points; anything under `build/` in the state directory; `context.md`,
-`spec-impl-notes.md`, other personas' files; `git log`, `git diff`,
+`spec-impl-notes.md`, `decisions.jsonl`, `_dashboard.*`, other personas' files; `git log`, `git diff`,
 `git show`, `git blame`, `git stash`; any conversation transcript.
 Directory listings are allowed (`ls`), reading what they list is not.
 

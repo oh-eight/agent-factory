@@ -65,7 +65,7 @@ Otherwise, in order, take the first that resolves:
 2. `config.repos`: match the ticket's component, project or labels (from
    `tracker.get`) against its keys; the value is the path.
 3. An instruction in `instructions[]` that names a path.
-4. Ask once. Interactive: `AskUserQuestion` with the best guess first.
+4. Ask once, and log the answer (`decisions.py add --by human --ref repo`). Interactive: `AskUserQuestion` with the best guess first.
    Unattended: `stage: gated`, `pending_gate: repo`, `chat.dm` with the
    question and `<front door> KEY <path>` as the answer form, exit.
 
@@ -208,6 +208,11 @@ Spawn per **Spawning roles** with inputs `context`, `intake`,
 `status.json.ticket.size` is already set and `N > 1`, or when this run is
 itself a train child (`status.json.epic` names a parent whose `train.json`
 lists this key): record the size the parent gave it.
+
+Log the size with its reason from the scoring table (`decisions.py add
+--by agent --role decomposer --topic size --question "Ticket size?"`), the
+split into tickets when there is one, and each guess the ticket does not
+settle (`--topic assumptions --assumed`, or `--none "<reason>"`).
 
 Return `S` or `M`: set `ticket.size`, run
 `python3 <this skill's directory>/../pipeline/scripts/light.py decide --run "$FACTORY_HOME/<KEY>"`

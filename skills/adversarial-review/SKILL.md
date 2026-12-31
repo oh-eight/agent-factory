@@ -203,8 +203,8 @@ hold the repros it reruns. `mkdir` each scratch dir first (under `$V`,
 outside the repo).
 
 Never pass: code, diffs, builder output, `context.md`, `build/` paths,
-`spec-impl-notes.md`, other personas' reports or scratch dirs from this
-round, the plan's `why`, anything from your own conversation. The
+`spec-impl-notes.md`, `decisions.jsonl`, other personas' reports or scratch
+dirs from this round, the plan's `why`, anything from your own conversation. The
 verifier's isolation is prompt-level; the only things that enforce it are
 this inputs list and the checks in steps 4 and 6.
 
@@ -296,7 +296,7 @@ prints one line per problem:
 | `R3 C2 attacker 1` | a PASS with fewer attempts than the plan's minimum for the claim's type, by a persona that owed the claim |
 | `R3 C2 scripted, but the plan does not say so` | a `PASS (scripted)` on a claim the plan gave to the personas: re-run step 5 |
 | `R4 no finding: C7` / `R4 no repro: C4 F-N-2` | FAIL or UNVERIFIABLE without a finding that has `repro:` or `reason:` |
-| `R5 src/foo.ts (personas)` | a repository source file opened outside `## Entry points` |
+| `R5 src/foo.ts (personas)` | a repository source file opened outside `## Entry points`, or a builder-only state file (`decisions.jsonl`, `spec-impl-notes.md`) |
 | `R7 …` / `R8 …` | coverage line or `repeat-of:` wrong: a merge problem, re-run step 5 |
 | `R9 no recheck: F-1-2 <fingerprint> (retest)` / `R9 no rerun: …` | a finding the previous round sent back is neither reported again under its fingerprint nor marked `fixed` under `## Rechecks` / is marked `fixed` without the rerun |
 

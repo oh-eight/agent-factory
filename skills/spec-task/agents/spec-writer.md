@@ -86,8 +86,16 @@ the impl notes.
     `files` (`<= 15` relative paths, disjoint within each
     `parallel_group`), and `claims` (live claim ids). Co-locate owning
     tests, callers, and fixtures in the same package as the code they
-    test; never defer tests for wave 0 code to a later wave.
-11. Re-read every claim against the validity sentence.
+    test; never defer tests for wave 0 code to a later wave. Put why the
+    work splits there in a top-level `"why"`. With one package, run `decide`
+    (`--topic packages --question "One package or several?" --choice "one
+    package" --why …`).
+11. Run `decide` once per choice a person might have made differently (a
+    bound, a flag default, a format, an approach): `--question --choice --alt
+    --why --ref C<n>`, and `--assumed` when the ticket is silent; with no
+    such choice, `--topic design --none "<reason>"`. Without a `decide`
+    input, skip this.
+12. Re-read every claim against the validity sentence.
 
 ### `mode: full` (round 1)
 

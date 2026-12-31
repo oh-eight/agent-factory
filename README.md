@@ -24,7 +24,7 @@ machine has. `/factory` writes that profile by discovery on first run.
 ```bash
 git clone <this repo> ~/projects/agent-factory
 cd ~/projects/agent-factory
-git checkout v0.4.1     # optional: pin a release (see Releases below)
+git checkout v0.4.2     # optional: pin a release (see Releases below)
 ./install.sh            # symlinks skills/* into every harness found
 ./install.sh --check    # version, and what is linked where
 ./install.sh --version
@@ -157,7 +157,8 @@ every run:
 | `split_pr.py` | splits a large diff into stacked pull requests |
 | `costs.py` | records agents, minutes and spend, and compares them with the budget |
 | `pain_points.py` | decides whether a finished run has anything to learn from |
-| `dashboard.py` | writes `_dashboard.md` and `_dashboard.html` |
+| `dashboard.py` | writes `_dashboard.md` and `_dashboard.html` (drawn by `lattice.py`), and keeps them current with `--watch` |
+| `decisions.py` | keeps the ledger of what was decided in a run, by whom and why |
 | `check-status.sh` | checks `status.json` after every stage change |
 | `version.py` | stamps each run with the factory version, and stops one whose version changed incompatibly |
 
@@ -219,10 +220,20 @@ merges from the bottom up.
 
 `/factory` with nothing after it prints the dashboard and writes the same state
 to `$FACTORY_HOME/_dashboard.html`. Open that file in a browser to see each
-run's stages, parallel packages, stacked pull requests and spend. Selecting a
-stage shows why the run is there and the command that moves it on. The page
-loads nothing from the network. Details:
-`skills/pipeline/references/dashboard.md`.
+run's stages, parallel packages, stacked pull requests and spend in a graph you
+can zoom and move. Selecting a stage shows what was decided there, why the run
+is where it is and the command that moves it on. Defaults and assumptions
+nobody confirmed are marked, with the command that changes them. The page
+loads nothing from the network.
+
+To follow runs live, keep this running in a second terminal; it stops by
+itself after an hour without changes:
+
+```bash
+python3 skills/pipeline/scripts/dashboard.py --watch --open
+```
+
+Details: `skills/pipeline/references/dashboard.md`.
 
 ### Harnesses without subagents
 
@@ -239,8 +250,10 @@ a repository:
 ```
 $FACTORY_HOME/
   config.json  profile.md  _dashboard.md  _dashboard.html  _heartbeat.json
+  decisions.jsonl
   _repos/      _epics/     _lessons/      _drafts/         tickets/
   <KEY>/       status.json  run.log  costs.json  intake.md  spec.md
+               decisions.jsonl
                waves.json   split-plan.json      slices.json  pain_points.json
                build/       verification/ (ledger.json, soak.json, …)  pr.md  …
 ```
@@ -298,7 +311,7 @@ Releases are git tags (`v0.2.0`) with a GitHub release, its notes taken from
 your clone, so the checked-out commit is the installed version:
 
 ```bash
-git fetch --tags && git checkout v0.4.1 && ./install.sh   # pin or upgrade
+git fetch --tags && git checkout v0.4.2 && ./install.sh   # pin or upgrade
 git checkout main && ./install.sh                          # follow main
 ```
 

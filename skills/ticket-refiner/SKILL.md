@@ -95,11 +95,12 @@ the gap-analyst so its options can reuse good guesses. Then:
 No way to ask (no `AskUserQuestion`, an `intake-context` trailer,
 `config.offline`, or a dispatched run): do not interview. Run step 2 anyway,
 copy its questions into `intake.md` under `## Open questions` with the best
-guess marked `(assumed)`, append each to `config.json.pending_questions[]`
-as `{key, question, guess, ts}`, set readiness `needs-ac` or
+guess marked `(assumed)`, log each guess with `decisions.py add --run R
+--stage refine --by default --assumed --question … --choice <guess>
+[--alt …] --why …` (`R` is `_epics/<E>` for a child), set readiness `needs-ac` or
 `needs-decision` where the front door or epic-intake records it, and return
-`refine: deferred (N questions pending)`. This is exactly what the factory
-did before this skill existed, so unattended behaviour does not change.
+`refine: deferred (N questions pending)`. Nothing blocks: the dashboard shows
+each guess with the command that changes it.
 
 ### 2. Gap analysis
 
@@ -169,6 +170,9 @@ original text plus the answers. Rules:
   limited. A criterion the human did not state but accepted as a guess
   carries `(confirmed)`; an assumed one carries `(assumed)`.
 - `## Assumptions` lists every guess taken without an answer.
+- Log every answer (`decisions.py add --stage refine --by human`) and every
+  such guess (`--by agent --role ticket-refiner --assumed`), the options not
+  taken as `--alt`.
 - Summary under 80 characters, imperative, names the component when known.
 - `voice.polish(body, durable)` once, after the fields are final.
 

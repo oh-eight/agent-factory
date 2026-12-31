@@ -16,6 +16,7 @@ import sys
 from collections import OrderedDict
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import decisions as decisionlib  # noqa: E402
 import spec as speclib  # noqa: E402
 
 HEAD_RE = speclib.HEAD_RE
@@ -876,6 +877,11 @@ def source_paths(files):
     return found
 
 
+def builder_only(files):
+    """Listed state files that hold the implementation, which a verifier may not open."""
+    return {m.group(1) for m in (re.search(r"([^\s`]*\b(?:decisions\.jsonl|spec-impl-notes\.md))`?$", l) for l in files) if m}
+
+
 def unfounded(rep, who=lambda test: ""):
     """R4 lines: a FAIL or UNVERIFIABLE with no finding, or a finding with neither repro nor reason."""
     out = []
@@ -924,7 +930,7 @@ def cmd_selfcheck(run, a):
             out.append("R3 %s %s %d (needs %d)" % (c, a.persona, have, need))
     out += unfounded(rep)
     entry = "\n".join(speclib.sections(run.spec_text).get("Entry points", []))
-    out += ["R5 " + f for f in sorted(source_paths(rep["files"])) if f not in entry]
+    out += ["R5 " + f for f in sorted(source_paths(rep["files"]) | builder_only(rep["files"])) if f not in entry]
     if a.persona == "retest":
         out += recheck_gaps(run, rep)
     for l in out:
@@ -977,9 +983,9 @@ def cmd_lint(run, a):
     out += unfounded(rep, who)
 
     entry = "\n".join(speclib.sections(run.spec_text).get("Entry points", []))
-    for f in sorted(source_paths(rep["files"])):
+    for f in sorted(source_paths(rep["files"]) | builder_only(rep["files"])):
         if f not in entry:
-            out.append("R5 %s%s" % (f, who(lambda r: f in source_paths(r["files"]))))
+            out.append("R5 %s%s" % (f, who(lambda r: f in source_paths(r["files"]) | builder_only(r["files"]))))
 
     want = coverage_line(lines)
     if squash(want) != squash(rep["coverage"]):
@@ -1306,6 +1312,9 @@ def main(argv=None):
               file=sys.stderr)
         return 2
     sys.stdout.write(held.getvalue())
+    if a.cmd in ("plan", "finish"):  # the build is over: ask the caller, never a verifier, for what it did not log
+        for line in decisionlib.follow_up(a.run, decisionlib.load_status(a.run), at="verify"):
+            print(line, file=sys.stderr)
     return code
 
 
