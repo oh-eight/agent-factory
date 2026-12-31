@@ -9,6 +9,9 @@ brief, or defaults to `code`.
 The full machine in `pipeline/SKILL.md`: prepare → spec-task → verify
 (loop) → pr → nurse → merge → sentinel → learn → done.
 
+Every role spawned here gets the full output of `directives.py show --role
+<role>` in its prompt (`harness.md`).
+
 ## `research`
 
 For tickets that ask a question or want a proposal, investigation or

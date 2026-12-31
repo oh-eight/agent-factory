@@ -13,7 +13,8 @@ Inputs: `key`, `round`, `mode` (`full` | `delta` | `respec` | `revise`),
 fields), `format` (spec-format.md; follow it exactly), `spec` (path to
 write or edit), `impl_notes` (path to write or edit), `instructions`
 (text or `none`), and optional `waves_raw` (path to write `waves.raw.json`
-when multi-package waves apply, default `<dirname(spec)>/waves.raw.json`).
+when multi-package waves apply, default `<dirname(spec)>/waves.raw.json`)
+and `waves_format` (waves.md).
 Mode-specific, each a path or `none`:
 `previous_verification`, `previous_gaps`, `previous_critique`,
 `previous_builder`, `notes` (delta, respec); `intent_checks`, `intent_gaps`,
@@ -38,7 +39,8 @@ the impl notes.
    - every statement of validation, permission or limit → a `negative`
      claim that shows the rejection (exit code, error text, status);
    - every place input crosses a trust boundary (network, file, user
-     input, another service, a queue) → a `security` claim;
+     input, another service, a queue) → a `security` claim, absolute and
+     without a resource limit;
    - visible UI behaviour → `ux` claims with exact steps and screen state;
    - every prior finding (delta) → a claim id in `source:`.
 3. `## How to run` comes from cartography: setup, start, the existing
@@ -57,11 +59,13 @@ the impl notes.
    complete list.
 7. `bounds` on every claim, per the Bounds section of `format`: the input
    domain and conditions the ticket promises, then `out:` for what it
-   does not. Take the bound from `intake`, `context` and `sources`; when
-   they are silent, choose the narrowest bound a user of the feature
-   would still call complete and list the rest under `out:`. A verifier
-   only fails a claim inside its bound, so a bound that is too wide buys
-   rounds and one that is too narrow hides bugs: the critic checks both.
+   does not. Too wide buys rounds, too narrow hides bugs; the critic
+   checks both. `stakes` and `origin` on every claim, per those sections:
+   say what breaks for someone when it fails, and before you write
+   `ticket (AC-n)` read AC-n again. A limit on memory, time, size or load
+   the user did not ask for gets no claim: run `decide --topic resources
+   --question "<the limit>?" --choice "not promised"`. Add a claim nobody
+   asked for only when the change is unsafe or unusable without it.
 8. `check` on every claim, per the Checks section of `format`: one
    command that exits 0 only when `expect` holds, or `none (<reason>)`.
    When a `functional`, `perf` or `compat` claim's bound can be listed
@@ -78,18 +82,14 @@ the impl notes.
    files likely touched, callers and existing tests or fixtures encoding
    old behaviour beside each claim (so the builder updates them in the
    same package), risks, open decisions.
-10. When a single-repo change spans 2 or more disjoint file groups (`M`
-    work, or multi-area work kept in one run without splitting into
-    tracker tickets), write `waves.raw.json` (`.tmp` then rename) with
-    `{"packages": [...]}`: each package has `id` (`P1`, `P2`, ...),
-    `title`, `summary`, `parallel_group` (`0`, `1`, ...), `depends_on`,
-    `files` (`<= 15` relative paths, disjoint within each
-    `parallel_group`), and `claims` (live claim ids). Co-locate owning
-    tests, callers, and fixtures in the same package as the code they
-    test; never defer tests for wave 0 code to a later wave. Put why the
-    work splits there in a top-level `"why"`. With one package, run `decide`
-    (`--topic packages --question "One package or several?" --choice "one
-    package" --why …`).
+10. When a single-repo change spans 2 or more disjoint file groups, write
+    `waves.raw.json` (`{"why": …, "packages": [...]}`, `.tmp` then rename)
+    per `waves_format`: fields, limits, and when a split pays. Two
+    packages that meet at an interface share a `parallel_group` and a
+    contract you write now in `<run dir>/contracts/<name>.md`; one waits
+    for another only for its code, named in `waits_for`. With one package,
+    run `decide` (`--topic packages --question "One package or several?"
+    --choice "one package" --why …`).
 11. Run `decide` once per choice a person might have made differently (a
     bound, a flag default, a format, an approach): `--question --choice --alt
     --why --ref C<n>`, and `--assumed` when the ticket is silent; with no
@@ -177,7 +177,7 @@ file), Changelog cites the claim.
 
 `spec` exactly in the `format` shape, ending with `## Changelog`. Ids are
 `C1`, `C2`, … stable across rounds. Every claim has `type`, `verify`,
-`expect`, `bounds`, `check`, `source`, `status`; `hostile inputs` when
+`expect`, `bounds`, `check`, `stakes`, `origin`, `source`, `status`; `hostile inputs` when
 useful.
 
 `impl_notes`:
@@ -195,7 +195,7 @@ useful.
 ## Changelog
 ```
 
-Return under 30 lines: mode, claim count by type, ACs and ICs mapped (and
+Return under 30 lines: mode, claim count by type and stakes, added claims, ACs and ICs mapped (and
 any left to Non-goals), SC items resolved or declined, claims removed,
 open decisions listed in the impl notes, and any claim you could not make
 pass the validity sentence.

@@ -42,6 +42,7 @@ live: `python3 "<path>/dashboard.py" --home "$HOME/.factory" --watch --open`
 |---|---|---|---|
 | factory | default | Allow unattended merge? no | `/factory config auto_merge yes` |
 | CORE-7 | assumption | What happens to jobs in flight? they finish | `/factory CORE-7 "D2: <what you want instead>"` |
+| CORE-7 | assumption | Keep C9, which the ticket does not ask for? keep: a second run bills nothing twice | `/factory CORE-7 drop C9` |
 | CORE-7 | not logged | nothing logged on deviations in spec round 1 | – |
 
 ## Gaps
@@ -94,9 +95,12 @@ script; the script adds zoom, the drawer, filters and live reload.
   Cmd at any time. On touch, one finger moves sideways and scrolls the page,
   two fingers move and zoom.
 - Click or Enter on a node opens a drawer over the graph with what belongs to
-  it: decisions, the next step and resume command, claims, verifier findings,
+  it: decisions, the next step and resume command, claims with their stakes and
+  origin, verifier findings,
   package or pull request files, rollout, pain points. Esc closes it.
-- Under the graph: `Decisions`, the budget, and foldable lists. "Verifier
+- Under the graph: `Decisions`, the budget, and foldable lists, among them
+  claims `Added by an agent, not in the ticket` with the command that drops
+  each, `Open problems` and `Known limits`. "Verifier
   findings" are the defects of the latest report and `ledger.json`; they are
   not decisions.
 - Under all runs: `Factory defaults`, epics, gaps, lessons.

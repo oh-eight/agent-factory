@@ -40,22 +40,27 @@ $FACTORY_HOME/
     slices.json               # post-build stacked PR slice chain ({id, branch, base_branch, head_sha, owners, reviewers, pr_number, state, pr_body_stack})
     waves.raw.json            # raw multi-package wave proposal from spec-writer
     waves.json                # normalised in-run wave DAG (scripts/waves.py)
+    contracts/*               # interfaces parallel packages build against, written before the builders start
     waves/wt-<id>/            # transient per-package git worktrees during spec-task step 5
     spec.md                   # verifier-safe spec (spec-format.md)
     spec-impl-notes.md        # builder-only implementation notes
     history/spec-round-N.md   # spec as built in round N; the next round's delta plan diffs against it
     intent/checks-round-N.md  # copy of round N's intent checks, the next intent-verifier's previous_checks (it may not open build/)
+    build/suite.json          # full suite command and its result by commit (scripts/suite.py)
+    directives.jsonl          # append-only: each test command a role ran, or was stopped from running (scripts/directives.py)
     build/round-N/
       intent-checks.md  intent-gaps.md  spec-critique.md
-      builder.md  builder-<id>.md  builder-consolidate.md  consolidation-conflicts.json
+      builder.md  builder-<id>.md  builder-consolidate.md  consolidation-conflicts.json  integration.md
       qa.md  security.md  ux.md  mutation.md  burn-in.md
-      checks.json  mutants/mutate.json  fix-pass-K.md  fix-lane/
-      summary.md  deferred.md  shots/
+      findings.json           # the reviewers' findings as report.py triage routed them
+      fix-files.json  fixers/X<k>.md  fixers/waves.json  builder-X<k>.md   # parallel fixers (spec-task/references/fixers.md)
+      mutants/mutate.json  fix-pass-K.md  fix-lane/  diff.patch  changed-files.txt
+      summary.md  shots/
     verification/
       round-N-<persona>.md  round-N.md  ledger.json    # <persona> may be a shard: fuzzer-2, retest-2
       deferred-findings.md    # deferred findings (with their tickets) and notes, by round
       baseline-round-N.json   # scripts/baseline.py: the setup command and every claim's check at the verified head
-      plan-round-N.json       # scripts/report.py plan: scope, head, rigor, steps, rigor_settings, targets, carried and scripted claims, findings to recheck, personas and their claims, attempt ranges, preflight when setup failed
+      plan-round-N.json       # scripts/report.py plan: scope, head, rigor, steps, stakes, targets, carried, settled and scripted claims, findings to recheck, personas and their claims, attempts, reviewers and why the others do not run, preflight when setup failed
       red.json                # scripts/baseline.py --red-at: each claim's check as run at the base commit; "red": true means it was seen failing
       soak.json               # {wait_minutes, started_at, settled, settled_at}; mechanical post-merge soak timer settled by scripts/clock.py
       clusters-round-N.json   # fingerprints judged to be the same break (optional)
@@ -138,6 +143,8 @@ line per problem and exit 1, and never repairs the file):
 - `gate_instruction_cursor` and `escalation_instruction_cursor`: how many
   `instructions[]` there were when the run was gated or escalated, so only a
   later one resumes it. Written by `clock.py`, gone when the run moves on.
+- `open_problems`: how many medium problems the run went to its PR with.
+  Written by `clock.py` when a round ends OPEN; it turns gate `merge` on.
 - `lane` ∈ `null | fix | spec | verify`: how the next round starts. Written by
   `adversarial-review` from `report.py finish` (`fix` when every finding
   that loops is an in-bound code bug on a claim, `verify` when the round
@@ -239,7 +246,7 @@ or removed.
 | `id` | `D<n>`, unique in the file, given by the script |
 | `ts` | UTC time it was written |
 | `stage`, `round` | where the run was: a `status.json` stage, `refine`, or `config` (home level, `round` null) |
-| `topic` | `size`, `assumptions`, `design`, `packages`, `deviations`, `light`, `split`, `gate`, `escalation`, `budget`, `config`; or null |
+| `topic` | `size`, `assumptions`, `resources`, `stakes`, `added`, `design`, `packages`, `deviations`, `light`, `split`, `gate`, `escalation`, `budget`, `config`; or null |
 | `kind` | `decision`; `none`: there was nothing to decide on `topic`, `why` says why; `asked`: a script asked for a missing one (hidden everywhere); `gap`: it stayed missing, shown as "not logged" |
 | `by` | `human` (a person said so), `default` (nobody was asked, the default was taken), `agent`, `script` |
 | `role` | the agent role or the script's name; required for `agent` and `script` |
@@ -258,8 +265,9 @@ or removed.
   Readers skip a damaged line; `decisions.py validate --run <dir>` names it.
 - Logged by scripts: light or full (`light.py`), an escalation, gate answers
   and the answer to an escalation (`clock.py`), one PR or a stack
-  (`split_pr.py`), several packages (`waves.py normalise`, with the `why` of
-  `waves.raw.json`). Everything else is logged by the skill or role that
+  (`split_pr.py`), several packages and why one waits (`waves.py normalise`),
+  every claim's stakes and each claim nobody asked for (`spec.py lint --run`),
+  and a person's `drop` or `stakes` (`clock.py burst`). Everything else is logged by the skill or role that
   decides it, because its prompt says so.
 - Each stage of a code run owes an entry, or a `none` with its reason, per
   topic in the table below. Scripts the run calls anyway ask for it:

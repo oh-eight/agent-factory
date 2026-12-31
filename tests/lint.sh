@@ -58,6 +58,12 @@ for f in skills/*/agents/*.md; do
   fi
 done
 
+for d in skills/*/agents; do
+  [ -d "$d" ] || continue
+  grep -rqF 'directives.py' "${d%/agents}/SKILL.md" "${d%/agents}/references" 2>/dev/null \
+    || bad "${d%/agents}: spawns roles but never says to give them their directives (directives.py show)"
+done
+
 # 6. Shell scripts parse. A skill script path that is not a readable regular
 #    file (a dangling symlink, a directory) fails too: the skill could not
 #    run it. A pattern that matches nothing is skipped.
@@ -89,7 +95,7 @@ for s in skills/*/scripts/*.py tests/*.py benchmark/*.py; do
     || bad "$s: does not compile"
 done
 if [ -f tests/test_scripts.py ]; then
-  test_out="$(python3 -B tests/test_scripts.py 2>&1)" || bad "tests/test_scripts.py: $(printf '%s
+  test_out="$(python3 -B tests/run.py 2>&1)" || bad "tests/test_scripts.py: $(printf '%s
 ' "$test_out" | tail -1)"
 fi
 
@@ -102,6 +108,15 @@ report_lines "argument placeholder in SKILL.md (write awk fields as \$(N))" \
   "$(grep -nE '\$[0-9]|\$ARGUMENTS' skills/*/SKILL.md 2>/dev/null)"
 report_lines "dollar-digit in skill markdown (write awk fields as \$(N))" \
   "$(grep -nE '\$[0-9]' skills/*/references/*.md skills/*/agents/*.md 2>/dev/null)"
+
+# 10. Runs share one machine: skill text names no fixed scratch file in /tmp,
+#     and each place that builds a role's prompt puts its directives in it.
+report_lines "fixed file in /tmp (use the run directory or mktemp -d)" \
+  "$(grep -rnE '(^|[^A-Za-z0-9_$}/])/tmp/[A-Za-z0-9_.-]+' skills/ --include='*.md' 2>/dev/null)"
+for f in skills/pipeline/references/harness.md skills/spec-task/SKILL.md skills/adversarial-review/SKILL.md \
+  skills/prepare/SKILL.md skills/pr-sanity-check/SKILL.md; do
+  grep -q 'directives\.py.* show' "$f" || bad "$f: spawns a role without directives.py show"
+done
 
 if [ "$fail" -eq 0 ]; then
   echo "lint ok"

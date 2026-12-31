@@ -106,6 +106,9 @@ Nothing is written to the tracker in this step.
 
 ### 4a. No children: plan
 
+The prompt is the role file, then the full output of
+`python3 ../pipeline/scripts/directives.py show --role <role>` (copied, never
+summed up), then the inputs.
 Spawn `agents/epic-planner.md` (model `inherit`) with `context`,
 `sources`, `cartography` (`$FACTORY_HOME/_repos/<owner>-<repo>.md` when
 the container names a repository and the file exists, else `none`),

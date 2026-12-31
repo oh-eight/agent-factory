@@ -31,6 +31,7 @@ Agent(
   model: <from governor.md>,
   description: "<role> for <KEY>",
   prompt: <full text of skills/<skill>/agents/<role>.md>
+          + <output of: python3 skills/pipeline/scripts/directives.py show --role <role> --run <run dir> --round <N>>
           + "\n\n## Inputs\n" + one `- name: /absolute/path or value` line per input
 )
 ```
@@ -39,13 +40,26 @@ Under `subsession` (`agent: no` and `## session` active):
 
 ```
 sid = session.spawn(
-  prompt: <full text of skills/<skill>/agents/<role>.md>
-          + "\n\n## Inputs\n" + one `- name: /absolute/path or value` line per input,
+  prompt: <the same three parts>,
   label: "<role> for <KEY>",
   model: <from governor.md, when supported by the session tool>
 )
-session.wait(sid)   # poll session.wait / session.status until idle or terminal
+session.wait(sid)
 ```
+
+## Waiting
+
+Never wait with `sleep`, a loop over a file, or repeated status calls: each
+look costs a turn, and the measured runs lost 20 to 25 minutes to it.
+
+| Harness | Agents | Commands |
+|---|---|---|
+| Claude Code | An `Agent` call returns when it ends. One in the background sends a notification: go on with other work, and with none left, end the turn | Up to 10 minutes: foreground with a `timeout` that fits. Longer: `run_in_background`, whose end notifies you |
+| Cursor, Codex and others with sessions | `session.wait(sid)` blocks; when it returns early, call it again with its longest timeout | Foreground with the longest timeout the tool takes; for longer ones save the exit code and use the shell tool's own wait |
+| Same session | Nothing to wait for | As above for the tool at hand |
+
+A deploy, a CI run or a review is waited for by ending the pass: the
+heartbeat looks again.
 
 Both `subagent` and `subsession` start with a clean context: no conversation
 history, no skills, no open files. Pass absolute paths (`$HOME` and
@@ -60,11 +74,11 @@ output file named in its inputs. Record `subagent` calls with `costs.py add`,
 A run that can spawn the verifier personas (via `Agent` or `session.spawn`)
 can spawn `spec-task`'s roles. Never replace a `spec-task` round with an
 inline edit of the deliverable, including delta rounds on docs-only tickets.
-Before setting `stage: verify`, check that `build/round-N/` holds
+`clock.py` holds a round in `spec` until `build/round-N/` has
 `intent-gaps.md`, `spec-critique.md`, `builder.md` and `summary.md` (round 1
-also `intent-checks.md`). A missing file means the round is not built: run the
-missing role, or write the file with `skipped: <reason>` and append the
-reason to `run.log`.
+also `intent-checks.md`), one full suite result, and an `integration.md` for
+each contract packages share. For a role that had nothing to do, write the
+file with `skipped: <reason>` and append the reason to `run.log`.
 
 ## Worktree concurrency under `subsession`
 
@@ -85,9 +99,8 @@ working-tree files. Follow three rules:
   finish, then merge or check repository integrity in the parent session.
 - **Sequential on main `<REPO>` checkout**: single-package `builder`, `qa`
   (commits and pushes tests in `<REPO>`), `mutation-auditor` on `<REPO>`, and
-  `review-nurse` nit commits. Run at most one `<REPO>`-mutating child session
-  at a time (`security` reading `$B/diff.patch` and `ux` writing `$B/shots/`
-  do not touch `<REPO>`'s git index and may run alongside `qa`).
+  `review-nurse` nit commits: at most one at a time. `security`, `ux` and the
+  verifiers' worktrees do not touch its git index and run alongside.
 
 ## Isolation in sequential mode
 
@@ -97,9 +110,9 @@ the code. Follow the verifier's forbidden list strictly anyway, record
 `isolation: same-session` in the report header, and say so on the dashboard. A
 same-session CLEAN still counts, with that label.
 
-## Shell notes
+## Shell
 
-- Use temp files, not shell variables, for any text that may contain
-  newlines or JSON (zsh `echo` rewrites `\n`).
-- Capture stderr separately from stdout when parsing tool output.
-- Write state files whole: write to `<file>.tmp`, then `mv`.
+The full output of `directives.py show` goes into every role's prompt, copied and
+never summed up, also for a role that only reads. Its `## Everyone` part
+(`directives.md`) binds the session that runs a skill just the same, except that
+the session makes the round's one full suite run, through `suite.py`.

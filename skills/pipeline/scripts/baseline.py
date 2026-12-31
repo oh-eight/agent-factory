@@ -13,6 +13,9 @@ it would pass at any commit. A check that timed out is also listed under
 With --setup the setup command of `## How to run` runs first. When it fails
 no check is run and the exit code is 4, plus 2 when it left files behind.
 
+When --out already holds a finished run of the same checks at this head, it is
+kept and only its summary is printed; --force runs them again.
+
 With --red-at <base commit> the checks run in a scratch worktree at that
 commit instead, to learn which of them fail without the change. Only checks
 that are new or reworded since the last such run are run. --out then holds
@@ -185,6 +188,34 @@ def red_run(a, repo, text):
         git(repo, "worktree", "prune")
 
 
+def kept(path, head, text, setup):
+    """An earlier run in `path` that still answers for this head and these checks, or None."""
+    try:
+        old = speclib.load_json(path, None)
+        checks = {c["id"]: squash(command_of(c["fields"].get("check", "")) or "") for c in speclib.parse_claims(text)
+                  if c["live"]}
+        same = (head and old["head"] == head and not old["dirty"] and (old["setup"] or {}).get("exit", 0) == 0
+                and (old["setup"] or {}).get("cmd") == setup
+                and {i: squash(r["check"]) for i, r in old["results"].items()} == {i: c for i, c in checks.items() if c})
+        return dict(old, reused=True) if same else None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def summary(out, path):
+    """Print the result and return the exit code."""
+    if (out["setup"] or {}).get("exit", 0) != 0:
+        print(json.dumps({"head": out["head"], "setup": out["setup"], "dirty": out["dirty"], "out": path}))
+        return 4 + (2 if out["dirty"] else 0)
+    line = {"head": out["head"], "passed": len(out["results"]) - len(out["failed"]),
+            "failed": out["failed"], "vacuous": out["vacuous"], "timeout": out["timeout"],
+            "none": out["none"], "dirty": out["dirty"], "out": path}
+    if out.get("reused"):
+        line["reused"] = True
+    print(json.dumps(line))
+    return (1 if out["failed"] else 0) + (2 if out["dirty"] else 0)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--spec", required=True)
@@ -194,6 +225,7 @@ def main(argv=None):
     ap.add_argument("--timeout", type=int, default=120, help="seconds per check")
     ap.add_argument("--setup", action="store_true", help="run the setup command of How to run before the checks")
     ap.add_argument("--setup-timeout", type=int, default=900, help="seconds for the setup command")
+    ap.add_argument("--force", action="store_true", help="run the checks although --out has them at this head")
     ap.add_argument("--red-at", help="base commit: run the checks there, in a scratch worktree, to see which can fail")
     ap.add_argument("--scratch", help="directory for the scratch worktree of --red-at (outside the repository)")
     a = ap.parse_args(argv)
@@ -207,6 +239,10 @@ def main(argv=None):
     out = {"head": git(repo, "rev-parse", "HEAD").strip(), "setup": None, "results": {}, "none": [], "failed": [],
            "vacuous": [], "timeout": [], "dirty": []}
     cmd = setup_command(text) if a.setup else None
+    if only is None and not a.force:
+        old = kept(a.out, out["head"], text, cmd)
+        if old:
+            return summary(old, a.out)
     before = set(git(repo, "status", "--porcelain").splitlines())
     if cmd:
         out["setup"] = run_check(cmd, repo, a.setup_timeout)
@@ -216,8 +252,7 @@ def main(argv=None):
             # What a setup that works leaves behind is the system; what a failed one leaves is debris.
             out["dirty"] = sorted(set(git(repo, "status", "--porcelain").splitlines()) - before)
             speclib.write_whole(a.out, json.dumps(out, indent=1) + "\n")
-            print(json.dumps({"head": out["head"], "setup": out["setup"], "dirty": out["dirty"], "out": a.out}))
-            return 4 + (2 if out["dirty"] else 0)
+            return summary(out, a.out)
         before = set(git(repo, "status", "--porcelain").splitlines())
     for c in speclib.parse_claims(text):
         if not c["live"] or (only is not None and c["id"] not in only):
@@ -239,10 +274,7 @@ def main(argv=None):
               file=sys.stderr)
     out["dirty"] = sorted(set(git(repo, "status", "--porcelain").splitlines()) - before)
     speclib.write_whole(a.out, json.dumps(out, indent=1) + "\n")
-    print(json.dumps({"head": out["head"], "passed": len(out["results"]) - len(out["failed"]),
-                      "failed": out["failed"], "vacuous": out["vacuous"], "timeout": out["timeout"],
-                      "none": out["none"], "dirty": out["dirty"], "out": a.out}))
-    return (1 if out["failed"] else 0) + (2 if out["dirty"] else 0)
+    return summary(out, a.out)
 
 
 if __name__ == "__main__":

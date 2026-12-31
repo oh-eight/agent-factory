@@ -50,7 +50,8 @@ TOPICS = OrderedDict((
     ("design", "each choice that had a real alternative"),
     ("packages", "one package or several, and why"),
     ("deviations", "each place the build departs from the spec or its notes"),
-    ("light", None), ("split", None), ("gate", None), ("escalation", None), ("budget", None), ("config", None),
+    ("resources", "each limit on memory, time, size or load the ticket does not state, and that it is not promised"),
+    ("stakes", None), ("added", None), ("light", None), ("split", None), ("gate", None), ("escalation", None), ("budget", None), ("config", None),
 ))
 # Topics a full run owes per stage in round 1; a light run owes LIGHT's. Later rounds owe only deviations.
 EXPECTED = {"prepare": ("size", "assumptions"), "spec": ("design", "packages", "deviations")}

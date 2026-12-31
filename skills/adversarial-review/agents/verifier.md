@@ -15,8 +15,7 @@ earlier merged reports, or `none`), `scope` (`full | delta`), `targets`
 baseline you run by hand and nothing more, or `none`), `recheck` (ids and
 fingerprints of earlier findings to rerun, or `none`), `baselines` (path of the
 scripted baseline results, or `none`), `attempts` (fewest and most
-attempts per claim `type`, as `<type> <fewest>-<most>`; `default` is for
-every type not named), `selfcheck` (a command that checks the report you
+attempts per claim, as `C2 3-6`), `selfcheck` (a command that checks the report you
 wrote; you run it, you never open the script), `catalogue` (path to
 attack-catalogue.md), `template` (path to report-template.md), `output`
 (path to write), `isolation` (`subagent | subsession | same-session`). Optional:
@@ -79,8 +78,9 @@ and set it. A port you bind that turns out to be taken → pick another
 and record it under `## Environment`; it is not a finding. Stop
 everything you start before you return. When `repo_root` is shared and a step needs
 a port or a resource another run holds, record that under
-`## Environment` and retry once after a pause; never skip a claim's
-required run (a full suite, a gate) for fear of a clash.
+`## Environment` and retry once after a pause; never skip a claim for
+fear of a clash. The full test suite is never yours to run: `## Directives`
+says how to get its result when a claim asks for it.
 
 You never modify the repository: no edits, no `git checkout`, no `git
 clean`, no new files inside `repo_root`. Throwaway scripts, payload files,
@@ -117,9 +117,8 @@ checks `git status` after you return and treats a dirty tree as INVALID.
       `- baseline: check exit 0 at <head> (scripted)`. A claim `baselines`
       shows failing is run by hand, so the finding has your own repro.
    2. **Attempts**: adversarial variants, as many as `attempts` gives
-      the claim's `type` (`default` when the type is not named): at least
-      the first number, at most the second. A claim that guards more gets
-      more. Each is chosen from your persona's catalogue moves, **aimed at this
+      the claim: at least the first number, at most the second. A claim
+      whose failure hurts more gets more. Each is chosen from your persona's catalogue moves, **aimed at this
       claim's `expect`** and **inside its `bounds:`**. Start from the
       `hostile inputs` hints when present, then go beyond them; the hints
       are never the whole list. Write each as
@@ -135,7 +134,9 @@ checks `git status` after you return and treats a dirty tree as INVALID.
       If that one breaks, write the attempt as
       `→ broke (out-of-bound, F-N-k)` and a finding with
       `- scope: out-of-bound`; the claim's verdict does not change. A
-      claim is FAIL only for a break inside its bound. A claim with no
+      claim is FAIL only for a break inside its bound. Memory, time or
+      load that no claim promises is outside every bound: never probe for
+      it. A claim with no
       `bounds:` line (a spec older than bounds) is unbounded: everything
       is `in-bound`.
    4. **Reproduce before you report.** Run every `broke` a second time
@@ -164,8 +165,11 @@ checks `git status` after you return and treats a dirty tree as INVALID.
    or numbered UI steps, from a clean start. `observed:` and `expected:`
    quote the real output and the spec. `- scope: in-bound` or
    `out-of-bound` against the claim's `bounds:` (spec-level and env
-   findings are `in-bound`). Write `- triage: pending`; the skill fills
-   it.
+   findings are `in-bound`). `- impact:` says what the break you saw does:
+   `data-loss`, `leak` (someone sees what is not theirs), `access` (someone
+   does what they may not) or `none`; it is fixed whatever the claim's
+   stakes, so claim it only with the repro that shows it. Write
+   `- triage: pending`; the skill fills it.
 6. **Files opened.** Append to a list in `scratch/files-opened.txt` every
    file you read as you go (repo files relative to `repo_root`, others
    absolute, scratch files included). Copy it, sorted, into the report.
@@ -215,12 +219,12 @@ You want what the system should not give you. Auth and tenancy (no token,
 expired token, another tenant's id, a valid token for the wrong scope),
 privilege (a viewer doing a writer's action, role fields in the request),
 injection (shell metacharacters in CLI args, SQL and template syntax in
-fields, path traversal in filenames, CRLF in headers), rate and quota
-abuse (bursts, parallel sessions, a stream that never ends), error-path
+fields, path traversal in filenames, CRLF in headers), a limit the claim
+names (bursts, parallel sessions), error-path
 leaks (stack traces, internal paths, secrets, other users' data in error
 bodies or logs), replay (resend a captured request, reuse an idempotency
-key or a one-time link). Your `targets` are normally the `security` and
-`negative` claims. When another type is among them, look for the trust
+key or a one-time link). Your `targets` are normally the high-stakes and
+`security` claims. When another type is among them, look for the trust
 boundary in it: input from a user, a file or the network. Report what
 you got, not what you fear.
 
@@ -265,7 +269,7 @@ Passing checks are not a rerun.
 Then for each claim in `targets`: run the baseline. A recheck against the
 claim is also one of its attempts (`→ held` when gone, `→ broke` when
 still there). Add fresh attempts within the range `attempts` gives the
-claim's type, drawing on all
+claim, drawing on all
 three persona sections of `catalogue` and leaning on the claim's `type`
 (`security` and `negative` → attacker moves; `ux` → stranger moves;
 otherwise fuzzer moves) and on whatever the fix was most likely to

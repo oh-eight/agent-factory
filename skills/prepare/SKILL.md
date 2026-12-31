@@ -138,6 +138,16 @@ When `intake.md` is missing (a run started from a bare key), write it now
 from the ticket: summary, problem, acceptance criteria as observable
 behaviours, links. Keep the acceptance criteria verbatim.
 
+**Resource limits (round 1).** List what the change could plausibly be held to
+on memory, time, size or load that neither the ticket nor its sources state
+(an upload with no size, a list with no length). Nothing on the list → go on.
+Interactive → ask about all of them in one `AskUserQuestion`, `No promise
+(Recommended)` first, and add what the person wants to `intake.md` as
+criteria marked `(confirmed)`. Nobody to ask → no promise. Log each one:
+`decisions.py add --topic resources`, `--by human` for an answer, else `--by
+agent --role prepare --choice "not promised"`. Never write a number of your
+own into a criterion.
+
 ### 6. Budgeted extra context
 
 Each capability is used only when the profile has a tool for it; `none`
@@ -162,8 +172,8 @@ the families in parallel when the harness allows. Record every query under
 Round 1: write `$FACTORY_HOME/<KEY>/context.md` whole from
 `references/context-template.md`. Fill every section from steps 4 to 6;
 leave `## Operational context` out unless step 6 gathered it. Acceptance
-criteria are copied verbatim and numbered `AC-1`, `AC-2`, ... so claims
-and intent checks can cite them.
+criteria are copied verbatim, with marks such as `(assumed)`, and numbered
+`AC-1`, `AC-2`, ... so claims and intent checks can cite them.
 
 Round N > 1: do not rewrite the file. Read, in this order, whichever exist:
 
@@ -173,10 +183,9 @@ Round N > 1: do not rewrite the file. Read, in this order, whichever exist:
 - `instructions[]` entries added since the last round (answers to an
   escalation count as findings of category `spec-gap`).
 
-From the merged report take only the findings with `- triage: loop` and
-the UNVERIFIABLE claims. Deferred findings have a follow-up ticket and
-notes (`- triage: note`) are not routed; the spec-writer reads the notes
-itself. Classify every finding and route it:
+`report.py loop-findings --round N-1` prints what goes back, from verifiers
+and build reviewers alike; add the UNVERIFIABLE claims. Nothing else is
+routed; the spec-writer reads the notes itself. Classify every finding:
 
 | Category | Meaning | Route | What prepare does now |
 |---|---|---|---|
@@ -290,9 +299,9 @@ from here.
 ## Spawning roles
 
 Per `pipeline/references/harness.md`. `Agent` tool,
-`subagent_type: general-purpose`, prompt = the full text of the role file
-followed by an `## Inputs` block, one `- name: value` line per input,
-every path absolute (expand `$FACTORY_HOME` and `$HOME` before passing).
+`subagent_type: general-purpose`, prompt = the role file, the
+full output of `pipeline/scripts/directives.py show --role <role>` (copied, never
+summed up) and an `## Inputs` block, every path absolute.
 
 | Role | File | `model` (governor.md) | Inputs |
 |---|---|---|---|

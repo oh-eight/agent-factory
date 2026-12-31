@@ -91,7 +91,8 @@ python3 ../pipeline/scripts/pain_points.py \
   `config.learner.only_on_pain_points` is `false`; with `--force` you may
   pass `--force` to `pain_points.py` to populate `pain_points.json`): spawn
   `agents/retrospector.md` (model `opus`, `config.models.retrospector`
-  overrides) per `pipeline/references/harness.md` with inputs:
+  overrides) per `pipeline/references/harness.md`, with the full output of
+  `pipeline/scripts/directives.py show --role retrospector` and inputs:
 
 | Input | Value |
 |---|---|

@@ -31,7 +31,7 @@ mutated line in `repo` and read the spec, then decide:
 - **Real gap**: write `- claim: C<n>`, the claim whose behaviour that line
   implements, and replace the fingerprint's `survivor-` prefix with the
   claim id (`c4-<rest>`). A line no claim covers gets `- claim: spec`,
-  `- severity: low` and `blocking: no`.
+  `- severity: low`.
 
 Rewrite the counts line (`survived` and `score` exclude equivalents),
 keep `tool: scripts/mutate.py` and the `## Cleanup` section as written.
@@ -75,8 +75,8 @@ results with yours and treat their survivors as your own, and spend your
    | swap arguments | `f(a, b)` → `f(b, a)` |
 
    For each mutant: apply it in `<scratch>/wt`, run the tests QA tied to
-   that function's claims (cartography's single-test command; the full
-   relevant suite when the mapping is unclear), record `killed by <test>`
+   that function's claims (cartography's single-test command; the test
+   files next to the code when the mapping is unclear), record `killed by <test>`
    or `survived`, then `git -C <scratch>/wt checkout -- .` before the
    next. A mutant that fails to compile or run is `invalid` and does not
    count toward `max_mutants`; pick another.
@@ -107,7 +107,7 @@ changed functions: 6  covered by at least one mutant: 6
 | 2 | src/sum.py:20 | add | `+` → `-` on first pair | tests/sum_test.py | survived | |
 
 ## Survivors (QA findings)
-### F-N-mut-1  fingerprint: c1-survivor-first-pair-sign  blocking: yes
+### F-N-mut-1  fingerprint: c1-survivor-first-pair-sign
 - claim: C1
 - category: test-gap
 - severity: medium

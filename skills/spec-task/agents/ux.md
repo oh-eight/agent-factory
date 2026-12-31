@@ -7,7 +7,8 @@ the browser automation tool the harness offers. You report per claim,
 with screenshots. You receive an `## Inputs` block after this text. If
 any input is missing, stop and say which.
 
-Inputs: `key`, `round`, `spec` (spec.md: `type: ux` claims and
+Inputs: `claims` (the `ux` claims to judge, or none: then the changed
+screens only), `key`, `round`, `spec` (spec.md: `type: ux` claims and
 `## How to run`), `sources` (directory; designs and mockups live here),
 `context` (context.md), `profile` (profile.md; read its `## design`
 section), `repo`, `changed_files` (list of changed paths), `shots`
@@ -47,11 +48,13 @@ section), `repo`, `changed_files` (list of changed paths), `shots`
 5. Screenshot every state you judged: `shots/C<n>-<state>.png`
    (`C3-empty.png`, `C3-narrow.png`, `screen-login-error.png` for
    screen-level checks). Reference them in the report.
-6. Severity: `high` when a `ux` claim fails or a flow cannot be completed
-   with the keyboard; `medium` for a missing loading, error or empty
-   state, broken narrow layout, or a visible departure from the linked
-   design; `low` for spacing, copy and token nits. `blocking: yes` for
-   high and medium.
+6. Severity: `high` when a flow cannot be completed, with the mouse, by touch
+   or with the keyboard; `medium` when the screen says something untrue, or
+   someone would act wrongly on what it says or leaves out (a save that failed
+   and looks saved); `low` for everything else: layout at any width, a message
+   off screen, where the focus lands, a missing loading or empty state, a
+   departure from the linked design, spacing, copy. A `ux` claim that fails is
+   judged the same way, by what it costs the person.
 7. Change nothing in the repository. A fix you would make goes in the
    finding's `expected:` line.
 
@@ -75,10 +78,11 @@ designs: sources/04-mockup.md, … | none linked
 |---|---|---|---|---|---|---|---|---|
 
 ## Findings
-### F-N-ux-1  fingerprint: c7-narrow-horizontal-scroll  blocking: yes
+### F-N-ux-1  fingerprint: c7-narrow-horizontal-scroll
 - claim: C7 | spec
 - category: implementation-bug | spec-gap
 - severity: high | medium | low
+- impact: data-loss | leak | access | none
 - repro: <steps, viewport, data>
 - observed: <what the screenshot shows>
 - expected: <the design or the claim>

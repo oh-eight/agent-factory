@@ -14,7 +14,7 @@ The per-ticket engine. Everything it needs is in the run directory under
 capabilities (`references/capabilities.md`).
 
 Read before acting: `references/state-schema.md`, `references/capabilities.md`,
-`references/gates.md`, `references/governor.md`. Read `references/modes.md`
+`references/gates.md`, `references/governor.md`, `references/directives.md`. Read `references/modes.md`
 when the mode is not `code`.
 
 ## Entry forms
@@ -58,6 +58,7 @@ pipeline dashboard    render and print the dashboard (references/dashboard.md)
    2. Whenever `handler` is non-null (`EXECUTABLE_ACTIONS`, including when
       `stopped_on` is `burst_disabled` after a single pure transition),
       read and apply any `instructions[]` honoured by the entered stage
+      (`drop C7` and `stakes C7 low` are already applied by `clock.py`)
       (`applied: …` in `history[]`), execute `handler` / `next_command`
       right away (waiting for spawned `subagent` or `subsession` workers),
       then loop back to 4.1 while `config.burst` is `true`.
@@ -77,8 +78,8 @@ pipeline dashboard    render and print the dashboard (references/dashboard.md)
 ## Stage machine (mode `code`)
 
 ```
-prepare ─► spec ─► verify ─┬─ CLEAN ─► pr ─► nurse ─► merge ─► sentinel ─► learn ─► done
-    ▲        ▲               └─ FINDINGS / BLOCKED / INVALID ─► valve ─┬─ ok ─► round+1 ─┬─ lane fix ─► spec
+prepare ─► spec ─► verify ─┬─ CLEAN / OPEN ─► pr ─► nurse ─► merge ─► sentinel ─► learn ─► done
+    ▲        ▲             └─ FINDINGS / BLOCKED / INVALID ─► valve ─┬─ ok ─► round+1 ─┬─ lane fix ─► spec
     │        └── lane fix: code bugs only, the spec stands             │                 ├─ lane verify ─► verify
     │                                                                  │                 └─ lane spec ─► prepare
     │                                                                  └─ tripped ─► escalated
@@ -107,27 +108,28 @@ with the same round.
    predecessor in `train.json` or `slices.json` merged). When `action` is
    `rebase`, run `git fetch origin && git rebase <rebase_target>`.
    Conflicts → spawn the builder (`spec-task/agents/builder.md`) with the
-   conflict list as a fix pass (counts toward `max_inner_passes`); run the
-   quick test command from cartography once; record `repo.base_sha`.
-2. Role-artifact completeness on `build/round-<round>/` (`intent-checks.md`
-   in round 1, `intent-gaps.md`, `spec-critique.md`, `builder.md`,
-   `summary.md`; in the `fix` lane, `summary.md` plus `builder.md` or
-   `builder-fix-1.md`), plus builder `## Decisions needed` and `summary.md`
-   outcome checks.
+   conflict list as a fix pass (counts toward `max_inner_passes`); run
+   `scripts/suite.py run` at the new head; record `repo.base_sha`.
+2. The build is complete: its role files, one full suite result, a checked
+   seam per shared contract (`references/harness.md`), no `## Decisions
+   needed`, and a `summary.md` that says so.
 
 Invoke `adversarial-review KEY`. Then run
 `python3 scripts/clock.py burst --run "<run dir>" --apply` to
 evaluate `verification/round-<round>.md`, the valve, and `lane`:
 
 - CLEAN (`action: advance`) → `stage: pr`.
+- OPEN → `stage: pr` too, with `status.open_problems` set: medium problems are
+  left and no fix round is. The PR says so first and waits at gate `merge`
+  even when that gate is off.
+- CLEAN or OPEN, but a product file changed after the verified commit →
+  lane `verify` for a new round. Tests may land; code may not.
 - FINDINGS, BLOCKED or INVALID → valve check below (`action: escalate` when
   tripped). Not tripped (`action: next_round`) →
   `round += 1`, hygiene comment, then by lane:
   - `fix` (every finding that loops is an in-bound code bug on a claim) →
-    `stage: spec`. `spec-task` hands the findings straight to the builder;
-    the spec, the intent check, the critique and the mutation audit are
-    not repeated, and the next verification is a delta round on the claims
-    that failed.
+    `stage: spec`. One builder fixes them all, whoever found them; the spec
+    stands, and the next verification looks only at what that touched.
   - `verify` (the round was INVALID: the round went wrong, not the code
     or the spec) → copy `spec.md` to `history/spec-round-<new round>.md`
     in the run directory, set `lane: null`, keep `stage: verify` and run
@@ -139,9 +141,7 @@ evaluate `verification/round-<round>.md`, the valve, and `lane`:
 Rounds after the first are delta rounds when an earlier round was valid
 and only INVALID rounds came after it (`adversarial-review` step 2): only
 failed and changed claims are attacked, every finding sent back is rerun,
-and the rest are carried on their scripted checks. Deferred
-findings and notes never loop; they are in
-`verification/deferred-findings.md`.
+and the rest are carried on their scripted checks.
 
 ### Valve
 
@@ -149,7 +149,8 @@ Evaluated by `scripts/clock.py` from the run's files; never judge the
 conditions yourself. They are listed in `references/governor.md` ("Valve"):
 rounds, a finding that repeats, two BLOCKED or two INVALID rounds in a row,
 a decision the builder needs, and the budgets, all counted from the last
-resume. When it does not trip, the same step re-checks a light run
+resume. A limit reached with only medium problems left does not trip it; the
+run goes on to its PR. When it does not trip, the same step re-checks a light run
 (`light.py`), which turns full after two rounds that were not clean or past
 the light limits.
 
@@ -207,7 +208,11 @@ and call `pr.edit` so every slice PR cross-links `#<n>`. Declining gate
 `branch.name`.
 
 Gate `pr` (`references/gates.md`). Check `git log origin/<branch>..HEAD`
-is empty; push if not. Produce title and body through the profile's
+is empty; push if not. Run `scripts/suite.py run` (a result for this commit is
+reused; QA's tests are usually new since the last one); a failure is a finding
+for round N+1 like one from CI. Run `python3 scripts/report.py pr-notes --run
+"<run dir>" --round <round>` and put what it prints where the template says.
+Produce title and body through the profile's
 `pr.body` (a vendor skill or `references/pr-template.md`) with these
 pointers: `intake.md` → Problem; latest `build/round-N/summary.md` →
 Solution; `qa.md`, `mutation.md`, `burn-in.md` and the merged report's
@@ -231,7 +236,8 @@ intervals, `pr-sanity-check` once. Findings they write
 set `stage: prepare` and `round += 1` (`prepare` resets `lane`); the
 valve applies. A sanity "fix
 description" sets `stage: pr` with an instruction; the `pr` stage then
-runs its body step in update mode (`pr.edit`, since `pr.number` is set),
+runs its body step in update mode (`pr.edit`, since `pr.number` is set; so
+does `action: update_pr` when open problems are missing from `pr.md`),
 clears `sanity.verdict` so the heartbeat re-checks, and returns to
 `nurse`.
 
@@ -333,11 +339,12 @@ decide. They ask once, then record the gap and the run goes on.
 
 ## Final report (printed, under one screen)
 
-Key, mode, defaults and assumptions still standing (`decisions.py list
---active`), rounds (with scope and lane of each), claims and attempts from
-the last merged report, findings deferred to follow-ups, notes left in
+Open problems first, when there are any. Key, mode, defaults and assumptions
+still standing (`decisions.py list --active`), rounds (with scope and lane of each), claims and attempts from
+the last merged report, known limits, findings deferred to follow-ups, notes left in
 `verification/deferred-findings.md`, PR url and merge sha, sentinel verdict,
-lessons written, last checkpoint, and the path of the state directory.
+what `directives.py report --run <run dir>` prints (test runs per role, full
+runs stopped), lessons written, last checkpoint, and the path of the state directory.
 
 ## `pipeline tick` and `pipeline dashboard`
 

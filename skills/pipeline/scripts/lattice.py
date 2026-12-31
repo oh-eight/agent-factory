@@ -430,9 +430,19 @@ def _sections(r):
         command(r["resume_cmd"], "Copy Resume Command") if r["stage"] != "done" else ""), here))
     claims = [c for c in r["claims"] if c.get("live")]
     out.append(_section("claims", "Spec claims", _items([
-        ("", "%s [%s, %s] %s%s" % (c["id"], c["type"] or "untyped", c["status"], c["title"],
-                                  ". Bounds: " + c["bounds"] if c["bounds"] else "")) for c in claims]),
+        ("", "%s [%s, %s stakes, %s] %s%s%s" % (
+            c["id"], c["type"] or "untyped", c.get("stakes") or "high", c["status"], c["title"],
+            ". Asked for by: " + c["origin"] if c.get("origin") and not c.get("drop") else "",
+            ". Bounds: " + c["bounds"] if c["bounds"] else "")) for c in claims]),
         "stage:spec stage:verify", len(claims)))
+    added = [c for c in claims if c.get("drop")]
+    out.append(_section("added", "Added by an agent, not in the ticket", "".join(
+        "<p>%s</p>%s" % (esc("%s %s. %s" % (c["id"], c["title"], c["origin"])), command(c["drop"], "Copy the command that drops it"))
+        for c in added), "stage:spec", len(added)))
+    for key, title in (("open_problems", "Open problems"), ("known_limits", "Known limits")):
+        rows = r.get(key) or []
+        out.append(_section(key.split("_")[0], title, _items([
+            ("", "%s %s: %s" % (f["claim"], f["id"], f["observed"] or f["title"])) for f in rows]), "stage:verify stage:pr", len(rows)))
     out.append(_section("waves", "Work packages", _items([
         ("wave:" + p["id"], "%s %s, wave %d, %s%s%s" % (
             p["id"], p["title"], p["parallel_group"], p["status"],

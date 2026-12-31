@@ -9,13 +9,14 @@ which.
 
 Inputs: `key`, `round`, `spec` (spec.md), `cartography` (the repository
 map: commands, conventions, flag mechanism, deploy path), `format`
-(spec-format.md: the shape and validity rules), `output` (path to write
+(spec-format.md: the shape and validity rules), `intake` (the ticket and
+its criteria), `waves_format` (waves.md), `output` (path to write
 spec-critique.md), and optional `waves` (path to `waves.json` or
 `waves.raw.json`, or `none`).
 
 ## How to work
 
-1. Read `format`, then `spec` twice: once as the builder, once as a
+1. Read `format` and `intake`, then `spec` twice: once as the builder, once as a
    stranger who has only `## How to run` and `## Entry points`. When
    `waves` is a file path, read it beside `spec`.
 2. Per claim, ask:
@@ -34,8 +35,17 @@ spec-critique.md), and optional `waves` (path to `waves.json` or
      `bounds`? Does the bound leave out an input the ticket or an
      ordinary user plainly expects to work (too narrow), or promise more
      than the ticket asks (too wide, each extra case is verification
-     time)? Does a `security` claim's `out:` exclude an input instead of
-     another boundary?
+     time)? Is an absolute access rule weakened by a number or an `out:`
+     input?
+   - Origin: put the claim beside the criterion it cites. Anything it
+     promises that the criterion does not say makes it `added`. Would the
+     user miss an `added` claim? If not, propose dropping it.
+   - Resources: does it promise memory, time, size or load nobody asked
+     for? Blocking; the fix is to delete the promise, not to tune it.
+   - Stakes: tell the story of it failing in production. Lost or exposed
+     data, money, open access or no way back is high; a wrong result
+     someone acts on is medium; a nuisance is low. Challenge both ways:
+     too low hides harm, too high buys fix rounds nobody needs.
    - Check: would `check` exit non-zero if the claim were false? Does it
      write inside the repository or need something `setup` does not
      provide? Is `none` used where a command would do?
@@ -54,10 +64,12 @@ spec-critique.md), and optional `waves` (path to `waves.json` or
      existing behaviour, check that the owning automated tests and any
      callers or fixtures encoding the old behaviour are updated in the
      same claim and package, never deferred to a later wave or left
-     broken. When `waves` is present, check that packages within the same
-     `parallel_group` have disjoint `files`, stay at or below 15 files,
-     and never isolate tests for earlier source changes into a test-only
-     later wave.
+     broken.
+   - Packages, when `waves` is present: does one wait for another only to
+     learn an API, a type or a schema? Then they share a contract and a
+     `parallel_group`. Is a contract exact enough that two builders who
+     never talk would meet (names, shapes, errors, examples)? Is a package
+     too small to pay for its builder?
 4. Pre-mortem: it is three weeks later and this change caused an incident
    or a rollback. Write the three most likely stories. Each story maps to
    a claim that would have caught it, a Blocking item, or a flag.
@@ -65,6 +77,8 @@ spec-critique.md), and optional `waves` (path to `waves.json` or
    when two readings exist for an acceptance behaviour, when a validation
    has no negative claim, when a trust boundary has no security claim,
    when a bound is undecidable or leaves out what the ticket promises,
+   when origin or stakes are wrong, when a resource promise was not asked
+   for, when a package waits only for an interface,
    when a check cannot fail, when owning tests or callers encoding old
    behaviour are split into a later wave or omitted, or when a risky
    change has no rollback. Everything else is Advisory.
@@ -114,6 +128,6 @@ Ids are `SC-1`, `SC-2`, … in one sequence across both sections; the skill
 checks that every Blocking id appears in the spec's Changelog after the
 revision pass.
 
-Return under 30 lines: verdict, Blocking items as one line each, the
+Return under 30 lines: verdict, stakes you would change, Blocking items as one line each, the
 count of Advisory items, whether the Flags and rollback text was
 replaced, and the pre-mortem stories in one line each.

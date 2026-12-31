@@ -9,7 +9,7 @@ says.
 
 ```markdown
 # Verification round N — KEY
-verdict: CLEAN | FINDINGS | BLOCKED
+verdict: CLEAN | OPEN | FINDINGS | BLOCKED
 head: <sha>  base: <sha>  spec_hash: <sha256 of spec.md>
 isolation: subagent | subsession | same-session
 personas: fuzzer, attacker, stranger          # merged file only; single-persona files name one
@@ -40,6 +40,8 @@ written is a finding of category env.>
 ### C9 — PASS (carried r2)
 - baseline: check exit 0 at <head> (scripted)
 
+### C10 — FAIL (carried r2) → F-2-3              # nobody is fixing it: open or a known limit
+
 ### C11 — PASS (scripted)
 - baseline: check exit 0 at <head> (scripted, covers the whole bound; failed at the base)
 
@@ -49,7 +51,9 @@ written is a finding of category env.>
 - category: implementation-bug | spec-gap | env
 - severity: high | medium | low
 - scope: in-bound | out-of-bound
-- triage: loop | deferred → <follow-up key> | note   # filled by the skill, not the verifier
+- impact: data-loss | leak | access | none     # what the break you saw does
+- stakes: high | medium | low                   # this line and the next: filled by report.py triage
+- triage: loop | open | limit | deferred → <follow-up key> | note
 - repro: <exact steps or command a stranger can rerun>
 - observed: <what happened>
 - expected: <what the spec says>
@@ -77,23 +81,21 @@ claims: 12  pass: 11  fail: 1  unverifiable: 0  attempts: 123  deferred: 0
 
 ## Who attacks what
 
-A full round does not send every claim to every persona. `report.py plan`
-gives each claim to the personas that fit its type and writes the result
-as the plan's `personas` map (persona → claim ids) and `attempts` map
-(type → fewest and most attempts per persona):
+`report.py plan` gives each claim to the personas that fit its type and
+stakes, as the plan's `personas` map (persona → claim ids), and to each claim
+its fewest and most attempts per persona (`attempts`):
 
-| Claim type | Personas | Attempts per persona |
+| Claim | Personas | Attempts |
 |---|---|---|
-| `security`, `negative` | attacker, fuzzer | 3 to 6 |
-| `functional`, `perf`, `compat` | fuzzer | 2 to 4 |
-| `ux` | stranger | 1 to 2 |
+| high, any type | the persona for its type, attacker and fuzzer | 3 to 6 |
+| medium | one: attacker for `security`, stranger for `ux`, else fuzzer | 2 to 4 (`ux` 1 to 2) |
+| low | the same one; none when its check passes | 1 |
 
-A type the table does not name goes to every persona. A persona missing
-from config `personas` passes its claims to the ones left for that type,
-or to the first configured persona when none is left. A persona with no
-claim is not spawned. Config `verify.partition` replaces rows or, set to
+`lean` and `strict` change this (`../../spec-task/references/rigor.md`). A
+persona missing from config `personas` passes its claims to the first one
+configured. Config `verify.partition` replaces the types' personas or, set to
 `false`, sends every claim to every persona (the plan then has
-`personas: null`); `verify.attempts` replaces ranges.
+`personas: null`); `verify.attempts` replaces ranges by stakes or type.
 
 In the merged file a claim carries attempts only from the personas that
 owed it, and `personas:` names who ran. A persona the plan names that
@@ -123,7 +125,8 @@ round, or new, reworded or regressed since). Every other live claim is
 round `K` it last earned a PASS in and a baseline line. The baseline is the
 claim's scripted `check:` at the new head, or, for `check: none`, the
 baseline the retest verifier ran by hand (no attempts). A carried claim
-whose baseline fails is not carried: it becomes a target or a FAIL. The
+whose baseline fails is not carried: it becomes a target or a FAIL. A claim
+that failed while triage sent nothing back is carried as the FAIL it is. The
 header carries `scope: delta`; `personas:` names who ran.
 
 ## Scripted claims
@@ -132,7 +135,8 @@ In any round the plan may list a claim under `scripted`: the spec marks
 its check `cover: exhaustive`, the check passes at this head, and
 `baseline.py --red-at` saw the same command fail at the base commit. No
 persona is given the claim; the merge writes `### C11 — PASS (scripted)`.
-Only `functional`, `perf` and `compat` claims qualify, and never one that
+A low-stakes claim needs only the passing check. Otherwise
+only `functional`, `perf` and `compat` claims qualify, and never one that
 failed, was UNVERIFIABLE or had a finding sent back in the round the plan
 builds on. A verifier never writes `(scripted)` itself.
 
@@ -173,21 +177,23 @@ them to `verification/clusters-round-N.json` (`{"<member slug>":
 
 ## Severity
 
-- `high`: data loss, security, a stated acceptance criterion not met, a
-  crash on plausible input.
-- `medium`: wrong result on edge input, misleading error, missing rejection
-  that the spec promised.
-- `low`: cosmetic, wording, a nice-to-have the spec did not promise.
+- `high`: data loss; a security or tenancy break; a stated acceptance
+  criterion not met; a crash on plausible input.
+- `medium`: a wrong result on edge input; a misleading error; a rejection
+  the spec promised that does not happen.
+- `low`: cosmetic, wording, a nice-to-have the spec did not promise. Layout too:
+  something off screen, cut off, misplaced or badly focused, as long as the
+  person can still finish what they came to do.
 
 ## Lint (`report.py lint` and `report.py finish` on the merged file)
 
-1. `verdict:` line present with one of the three values; when `isolation:`
+1. `verdict:` line present with one of its values; when `isolation:`
    is present in the header, its value is `subagent`, `subsession`, or
    `same-session` (`R1 isolation <value>` otherwise).
 2. Every `### C<n>:` in `spec.md` (except `status: removed-*`) appears as
    `### C<n> — PASS|FAIL|UNVERIFIABLE`.
 3. Every PASS that is not carried or scripted has at least the fewest attempts the
-   plan's `attempts` map gives its type, numbered, under **each** persona
+   plan's `attempts` map gives it, numbered, under **each** persona
    that owed the claim (the plan's `personas` map; every persona in
    `personas:` when the map is `null`). The upper number is an
    instruction to the verifier, not a lint rule: extra attempts are
@@ -198,8 +204,8 @@ them to `verification/clusters-round-N.json` (`{"<member slug>":
    (`.java .kt .ts .tsx .js .py .go .rs .rb .cs .swift .scala .c .cpp .h`)
    that is not listed under `## Entry points` in the spec. Absolute paths
    (the verifier's own scratch payloads and scripts) are not checked.
-6. `verdict: CLEAN` only if no finding is `triage: loop` and
-   unverifiable = 0 (`triage.md`).
+6. `verdict: CLEAN` only if no finding is `loop` or `open` and nothing is
+   UNVERIFIABLE without a settled finding (`triage.md`).
 7. `## Coverage` counts match the claim sections.
 8. For every merged `### F-` block, earlier `round-*.md` files are searched
    for its fingerprint; when one matches, `repeat-of:` names that file's

@@ -104,6 +104,7 @@ capability only and update the profile.
 | `refine <input…>` | classify as usual, then `ticket-refiner --always` before the ticket is drafted or loaded |
 | `<KEY> refine` | `ticket-refiner KEY --always` on an existing run's ticket; rewrite `intake.md`, then `pipeline KEY` with the instruction `ticket refined; re-read intake.md` |
 | `<KEY> go` / `<KEY> stop` | gate behaviour from `pipeline/references/gates.md` |
+| `<KEY> drop C7`, `<KEY> stakes C7 high\|medium\|low [why]` | as the next row; `clock.py` changes the claim itself: dropped, or of that stakes for good |
 | `<KEY> <text>` where `<KEY>/status.json` exists | append `<text>` to `instructions[]`, then `pipeline KEY` |
 | anything else | an input: continue with 2 |
 

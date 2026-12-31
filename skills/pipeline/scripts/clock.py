@@ -7,6 +7,7 @@ references/config-schema.md, references/governor.md, references/heartbeat.md.
 import argparse
 import copy
 import datetime
+import glob
 import json
 import math
 import os
@@ -18,7 +19,10 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import costs as costslib  # noqa: E402
 import decisions as decisionlib  # noqa: E402
 import light as lightlib  # noqa: E402
+import report as reportlib  # noqa: E402
 import spec as speclib  # noqa: E402
+import suite as suitelib  # noqa: E402
+import waves as waveslib  # noqa: E402
 
 STAGES = (
     "intake", "prepare", "spec", "verify", "pr", "nurse", "gated",
@@ -363,6 +367,8 @@ def effective_gates(status, config):
         raw = config.get("gates")
     if not isinstance(raw, list):
         raw = ["merge"]
+    if _safe_int(status.get("open_problems"), 0) > 0 and "merge" not in raw:
+        raw = list(raw) + ["merge"]  # a person decides on what verification left open, whatever the config waives
     round_n = max(1, _safe_int(status.get("round"), 1))
     hslice = round_history_slice(status.get("history") or [], round_n)
     return [g for g in raw if not is_gate_approved(str(g), hslice)]
@@ -1111,8 +1117,25 @@ def is_fix_lane_round(run_dir, round_n, lane, history=None):
     return False
 
 
+def unchecked_contracts(run_dir):
+    """Contracts two packages were built against at once, with no integration report naming them yet."""
+    contracts = waveslib.contracts_of(as_dict(load_json(os.path.join(run_dir, "waves.json"), {})))
+    seen = "\n".join(read_text(p) for p in glob.glob(os.path.join(run_dir, "build", "round-*", "integration.md")))
+    return [c for c in contracts if c not in seen]
+
+
 def missing_role_artifacts(run_dir, round_n, lane, history=None):
-    """Return list of missing build/round-N role artifacts for the active lane."""
+    """What the build still owes before verification: role artifacts, one suite result, a tested seam."""
+    missing = _missing_role_files(run_dir, round_n, lane, history=history)
+    if speclib.has_stakes(load_json(os.path.join(run_dir, "status.json"), {})):
+        missing += ["integration.md does not name contract " + c for c in unchecked_contracts(run_dir)]
+        owed = suitelib.missing(run_dir, round_n)
+        if owed:
+            missing.append(owed)
+    return missing
+
+
+def _missing_role_files(run_dir, round_n, lane, history=None):
     bdir = os.path.join(run_dir, "build", "round-%d" % round_n)
     missing = []
     if is_fix_lane_round(run_dir, round_n, lane, history=history):
@@ -1175,7 +1198,7 @@ def inner_passes_count(run_dir, round_n):
 
 
 def parse_round_verdict(run_dir, round_n):
-    """Return finished verdict (CLEAN|FINDINGS|BLOCKED|INVALID) for round N, or None."""
+    """Return finished verdict (CLEAN|OPEN|FINDINGS|BLOCKED|INVALID) for round N, or None."""
     vpath = os.path.join(run_dir, "verification", "round-%d.md" % round_n)
     if not os.path.exists(vpath):
         return None
@@ -1183,7 +1206,7 @@ def parse_round_verdict(run_dir, round_n):
     lines = text.split("\n")
     first_sec = next((i for i, l in enumerate(lines) if l.startswith("## ")), len(lines))
     header = "\n".join(lines[:first_sec])
-    mv = re.search(r"^verdict:[ \t]*(CLEAN|FINDINGS|BLOCKED|INVALID)(?=\s|$)", header, re.M)
+    mv = re.search(r"^verdict:[ \t]*(CLEAN|OPEN|FINDINGS|BLOCKED|INVALID)(?=\s|$)", header, re.M)
     if not mv:
         return None
     mf = re.search(r"\bfinished:\s*(\S+)", header)
@@ -1220,7 +1243,7 @@ def _printable(text):
 
 
 def _repeat_in_ledger(run_dir, round_n):
-    """Open ledger fingerprints seen in rounds N-1 and N, sorted."""
+    """Open high-stakes fingerprints seen in rounds N-1 and N, sorted; a medium one has its own count of fix rounds."""
     text = _valve_text(run_dir, os.path.join("verification", "ledger.json"))
     if text is None:
         return []
@@ -1239,7 +1262,7 @@ def _repeat_in_ledger(run_dir, round_n):
             raise ValveInputError("verification/ledger.json: rounds is not a list of integers")
         if not isinstance(entry.get("status"), str):
             raise ValveInputError("verification/ledger.json: status is not a string")
-        if entry["status"] == "open" and round_n - 1 in rounds and round_n in rounds:
+        if entry["status"] == "open" and entry.get("stakes", "high") == "high" and round_n - 1 in rounds and round_n in rounds:
             hits.append(fp)
     return sorted(hits)
 
@@ -1345,9 +1368,12 @@ def _valve_reasons(run_dir, status, config, round_n, verdict):
     eff_cost_usd = round(_cost_number(costs_obj, "cost_usd") - _cost_number(costs_obj, "baseline_cost_usd"), 6)
     inner = inner_passes_count(run_dir, round_n)
 
+    # The limits on rounds, time and agents stop a run for a person only over a high-stakes finding: at a limit
+    # report.py has already left every other one open, and the verdict sends the run on to its PR.
+    stops = verdict != "FINDINGS" or not reportlib.only_medium(run_dir, round_n)
     reasons = []
     if verdict in ("FINDINGS", "BLOCKED", "INVALID"):
-        if eff_rounds >= budget["max_rounds"]:
+        if stops and eff_rounds >= budget["max_rounds"]:
             reasons.append("max_rounds reached (%d/%d)" % (eff_rounds, budget["max_rounds"]))
         for fp in _repeat_in_ledger(run_dir, round_n):
             reasons.append("repeat open fingerprint %s in rounds %d and %d" % (_printable(fp), round_n - 1, round_n))
@@ -1362,10 +1388,14 @@ def _valve_reasons(run_dir, status, config, round_n, verdict):
     if builder_decisions_needed(run_dir, round_n):
         reasons.append("builder reported decisions needed")
 
-    if eff_spawns > budget["max_agent_spawns"]:
+    if stops and eff_spawns > budget["max_agent_spawns"]:
         reasons.append("spawns %d > %d" % (eff_spawns, budget["max_agent_spawns"]))
-    if eff_wall > budget["max_wall_minutes"]:
-        reasons.append("wall_minutes %d > %d" % (eff_wall, budget["max_wall_minutes"]))
+    # What was built is always verified once, and a high finding of that first round always gets one fix round:
+    # until then only twice the time stops the run.
+    first = verdict is None or (verdict == "FINDINGS" and eff_rounds <= 1)
+    minutes = budget["max_wall_minutes"] * (costslib.FIRST_FIX if first else 1)
+    if stops and eff_wall > minutes:
+        reasons.append("wall_minutes %d > %d" % (eff_wall, minutes))
     if inner > budget["max_inner_passes"]:
         reasons.append("inner_passes %d > %d" % (inner, budget["max_inner_passes"]))
     max_cost = float(budget["max_cost_usd"])
@@ -1947,8 +1977,13 @@ def decide_state(run_dir, status, config, repo_override=None, approvals=None,
             return make_decision(stage, "run_verify", "verify",
                                  "awaiting finished verification round %d" % round_n, lane=lane)
 
-        if verdict == "CLEAN":
-            return make_decision(stage, "advance", "pr", "verification round %d CLEAN" % round_n, lane=None)
+        if verdict in ("CLEAN", "OPEN"):
+            drift = reportlib.unverified_files(run_dir, round_n, repo_path)
+            if drift:
+                return make_decision(stage, "next_round", "verify",
+                                     "product files changed after the verified commit: %s" % ", ".join(drift[:5]),
+                                     lane="verify")
+            return make_decision(stage, "advance", "pr", "verification round %d %s" % (round_n, verdict), lane=None)
 
         valve_reasons = evaluate_valve(run_dir, status, config, round_n, verdict=verdict)
         if valve_reasons:
@@ -1977,6 +2012,10 @@ def decide_state(run_dir, status, config, repo_override=None, approvals=None,
                                      lane=lane, gate="pr")
             return make_decision(stage, "create_pr", "nurse", "create pull request", lane=lane)
 
+        if _safe_int(status.get("open_problems"), 0) > 0 and "Open problems" not in read_text(
+                os.path.join(run_dir, "pr.md")):
+            return make_decision(stage, "update_pr", "nurse",
+                                 "the PR body does not open with its open problems (report.py pr-notes)", lane=lane)
         has_sanity_inst = any("sanity: update the pr body" in x.lower() for x in pending_inst)
         sanity_verdict = as_dict(status.get("sanity")).get("verdict")
         if has_sanity_inst or sanity_verdict == "MISMATCHES":
@@ -2652,6 +2691,11 @@ def cmd_burst(a):
     next_handler = None
     next_command = None
 
+    if a.apply:
+        for text in speclib.apply_instructions(run_dir, unapplied_instructions(status)):
+            status.setdefault("history", []).append({"ts": ts, "event": "applied: " + text})
+            write_whole(spath, json.dumps(status, indent=2) + "\n")
+
     for _ in range(max_iters):
         dec = decide_state(
             run_dir, status, config,
@@ -2695,6 +2739,11 @@ def cmd_burst(a):
                 lane_arg = "spec"
                 ev = "reroute_prepare: %s -> %s" % (prev_stage, to_stage)
             elif act == "advance":
+                if prev_stage == "verify" and to_stage == "pr":
+                    left = len(reportlib.leftovers(reportlib.at(run_dir, new_round))[0])
+                    status.pop("open_problems", None)
+                    if left:
+                        status["open_problems"] = left
                 if prev_stage in ("spec", "verify", "stopped", "gated", "escalated"):
                     lane_arg = "none"
                 if (

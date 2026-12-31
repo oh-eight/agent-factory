@@ -447,9 +447,7 @@ def extract_run_signals(run_dir):
         if os.path.isfile(costs_path) or costs_obj:
             rows = costs.read_rows(costs_path)
             cfg_raw = load_json(os.path.join(find_factory_home(run_abs), "config.json"), {}) or {}
-            cfg_b = cfg_raw.get("budget") if isinstance(cfg_raw, dict) and isinstance(cfg_raw.get("budget"), dict) else {}
-            budget = dict(costs.BUDGET)
-            budget.update(cfg_b)
+            budget = costs.effective_budget(status, cfg_raw if isinstance(cfg_raw, dict) else {})
             row_spawns = sum(1 for r in rows if costs.is_isolated_spawn(r))
             row_wall = int(sum(m for m in (costs.minutes(r) for r in rows) if m is not None))
             row_cost = round(sum(_safe_float(r.get("cost_usd"), 0.0) for r in rows), 6)

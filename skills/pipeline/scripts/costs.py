@@ -15,6 +15,8 @@ import decisions as decisionlib  # noqa: E402
 
 BUDGET = {"max_rounds": 5, "max_inner_passes": 3, "max_agent_spawns": 60, "max_wall_minutes": 240,
           "max_round_minutes": 60, "max_cost_usd": 0}
+# Active minutes by ticket size when neither config.json nor this run sets max_wall_minutes.
+SIZE_MINUTES = {"S": 40, "M": 60, "L": 90, "XL": 120}
 ISOLATIONS = ("subagent", "subsession", "same-session")
 
 
@@ -43,7 +45,7 @@ def find_factory_home(run):
 
 
 def effective_budget(status, config, strict=False):
-    """The limits of this run: the defaults, then config.json, then status.json.budget up to twice that value.
+    """The limits of this run: the defaults (time by ticket size), config.json, then status.json.budget up to twice that.
 
     `strict` raises ValueError on a value that is not a limit; otherwise such a value is ignored.
     """
@@ -69,9 +71,13 @@ def effective_budget(status, config, strict=False):
                 raise ValueError("%s: budget.%s is not %s" % (name, key, want))
         layers.append(layer)
     out = dict(BUDGET)
+    ticket = status.get("ticket") if isinstance(status, dict) else None
+    size = str((ticket if isinstance(ticket, dict) else {}).get("size") or "").strip().upper()
+    out["max_wall_minutes"] = SIZE_MINUTES.get(size, out["max_wall_minutes"])
     out.update(layers[0])
     for key, value in layers[1].items():
-        out[key] = min(value, 2 * out[key])
+        # A person who asks for more time than a small ticket gets by default is held to the general limit.
+        out[key] = min(value, 2 * layers[0].get(key, BUDGET[key]))
     return out
 
 
@@ -260,6 +266,28 @@ def lifetime_totals(run, rows, costs_obj):
     raw_scost = costs_obj.get("cost_usd")
     cost_usd = round(max(float(raw_scost or 0.0), row_cost), 6) if raw_scost is not None else row_cost
     return spawns, wall, cost_usd
+
+
+FIRST_FIX = 2  # times the minutes a run may use until its first verification, and the fix of a high finding there
+
+
+def spent(run, round_n, status=None, config=None, minutes=1):
+    """The limits after which no fix round starts for less than a high-stakes finding: rounds, time, agents.
+
+    `minutes` multiplies the time limit."""
+    status = load(os.path.join(run, "status.json"), {}) if status is None else status
+    config = load(os.path.join(find_factory_home(run), "config.json"), {}) if config is None else config
+    budget, c = effective_budget(status, config), status.get("costs") or {}
+    rows = read_rows(os.path.join(run, "costs.json"))
+    spawns, wall, _cost = lifetime_totals(run, rows, c)
+    out = []
+    for name, used, limit in (
+            ("rounds", round_n - int(c.get("baseline_rounds") or 0), budget["max_rounds"]),
+            ("minutes", wall - int(c.get("baseline_wall_minutes") or 0), budget["max_wall_minutes"] * minutes),
+            ("agents", spawns - int(c.get("baseline_spawns") or 0), budget["max_agent_spawns"])):
+        if used >= limit:
+            out.append("%s %d/%d" % (name, used, limit))
+    return out
 
 
 ROUND_START = r"^(\S+) (?:(?:prepare|spec) start round=%d\b|verify round %d start\b)"

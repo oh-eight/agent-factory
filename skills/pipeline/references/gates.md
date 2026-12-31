@@ -17,6 +17,9 @@ and has no safe default: `repo` (which repository to change), `measure`
 (no observability tool), `decision` (decision and rollout modes). They use
 the same mechanics below and are always on.
 
+`merge` is on whatever the config says when the PR carries open problems
+(`status.open_problems`).
+
 ## Behaviour
 
 - Interactive session (a human is typing): `AskUserQuestion` with options

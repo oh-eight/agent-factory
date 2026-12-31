@@ -431,18 +431,20 @@ def collect_run(key, run_dir, config, front_door, now_str, now_dt):
     spec_text = read_text_safe(spec_path)
     parsed_claims = speclib.parse_claims(spec_text) if spec_text else []
     claims = []
-    live_types = set()
+    stakes = speclib.run_stakes(run_dir, [c for c in parsed_claims if c.get("live")], status, config)
     for c in parsed_claims:
         fl = c.get("fields") or {}
         ctype = fl.get("type", "")
-        if c.get("live"):
-            live_types.add(ctype)
+        kind, why = speclib.origin_of(c)
         claims.append({
             "id": c["id"],
             "title": c.get("title", ""),
             "live": bool(c.get("live")),
             "type": ctype,
             "status": fl.get("status", "pending"),
+            "stakes": stakes.get(c["id"], "") if fl.get("stakes") or stakes.get(c["id"]) != "high" else "high, not given",
+            "origin": "%s%s" % (kind, " (%s)" % why if why else "") if kind else "",
+            "drop": "%s drop %s" % (speclib.front_door(run_dir), c["id"]) if kind == "added" and c.get("live") else None,
             "bounds": fl.get("bounds", ""),
             "expect": fl.get("expect", ""),
         })
@@ -453,7 +455,7 @@ def collect_run(key, run_dir, config, front_door, now_str, now_dt):
         or config.get("rigor")
         or "auto"
     )
-    rigor = report.resolve_rigor(str(raw_rigor), config, status, live_types)
+    rigor = report.resolve_rigor(str(raw_rigor), status, "high" in stakes.values())
 
     # Costs & budgets
     budget = costs.effective_budget(status, config)
@@ -571,10 +573,13 @@ def collect_run(key, run_dir, config, front_door, now_str, now_dt):
                         "fingerprint": f["fp"],
                         "claim": fl.get("claim", "spec"),
                         "severity": fl.get("severity", ""),
+                        "stakes": fl.get("stakes", ""),
                         "category": fl.get("category", ""),
                         "triage": fl.get("triage", "pending"),
                         "observed": fl.get("observed", ""),
                     })
+
+    problems, limits = report.leftovers(report.at(run_dir, verdict_round)) if verdict_round else ([], [])
 
     # Escalation, sanity & thinness
     esc_text = read_text_safe(os.path.join(run_dir, "escalation.md"))
@@ -801,7 +806,9 @@ def collect_run(key, run_dir, config, front_door, now_str, now_dt):
             pnum = pr_obj.get("number")
             sverd = sanity_obj.get("verdict") or "pending"
             apps = _safe_int(review_obj.get("approvals"), 0)
-            question = "PR #%s green, sanity %s, %d approval(s). Merge?" % (pnum or "?", sverd, apps)
+            left = _safe_int(status.get("open_problems"), 0)
+            question = "PR #%s green, sanity %s, %d approval(s)%s. Merge?" % (
+                pnum or "?", sverd, apps, ", but %d open problem%s" % (left, "" if left == 1 else "s") if left else "")
         elif gname == "split" and isinstance(split_plan, dict):
             question = "Split into %d stacked PRs (%s)? (`go` or `single`)" % (
                 len(_as_list(split_plan.get("slices"))), split_plan.get("reason") or "owner/size split"
@@ -910,6 +917,8 @@ def collect_run(key, run_dir, config, front_door, now_str, now_dt):
         "isolation": latest_isolation,
         "coverage": latest_coverage,
         "findings": round_findings,
+        "open_problems": problems,
+        "known_limits": limits,
         "ledger": ledger_items,
         "gaps": [str(g) for g in _as_list(status.get("gaps"))],
         "last_event": str(last_hist.get("event") or ""),

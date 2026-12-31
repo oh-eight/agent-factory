@@ -40,6 +40,10 @@ READ_ONLY_ROLES = (
 
 POST_BUILD_STAGES = ("pr", "nurse", "merge", "sentinel", "learn", "done", "stopped")
 
+# Files that only describe how two parts talk; waiting for one of these is waiting for a contract.
+INTERFACE_FILE_RE = re.compile(
+    r"(?:\.d\.ts|\.(?:md|rst|txt|json|ya?ml|proto|graphqls?|gql|avsc|thrift|wsdl|xsd|raml))$|(?:^|/)(?:openapi|swagger)[^/]*$", re.I)
+
 TEST_DIR_NAMES = frozenset(("test", "tests", "__tests__", "spec", "specs"))
 
 
@@ -206,6 +210,55 @@ def find_cycle(pkgs):
     return None
 
 
+def wait_problem(pkg, by_id):
+    """Why a package that waits for others should not, or has not said why; None when it has a real reason.
+
+    A real reason names a file of an earlier package whose code this one runs, imports or edits.
+    """
+    reason = pkg.get("waits_for") or ""
+    earlier, queue = set(), list(pkg["depends_on"])
+    while queue:
+        dep = queue.pop()
+        if dep in by_id and dep not in earlier:
+            earlier.add(dep)
+            queue += by_id[dep]["depends_on"]
+    named = [f for d in sorted(earlier) for f in by_id[d]["files"] if f in reason]
+    waits = ",".join(d for d in pkg["depends_on"])
+    if re.match(r"^\s*interface\b", reason, re.I) or (named and all(INTERFACE_FILE_RE.search(f) for f in named)):
+        return ("INTERFACE_ONLY %s waits for %s only to learn an interface: write it as a contract, name the contract "
+                "in both packages and put them in one parallel_group" % (pkg["id"], waits))
+    if not named:
+        return ("WAIT_REASON %s waits for %s: waits_for names no file of theirs whose code it runs, imports or edits"
+                % (pkg["id"], waits))
+    return None
+
+
+def contract_problems(pkgs, run_dir):
+    """A contract is a file in the run directory that two or more packages of one parallel_group build against."""
+    out, users = [], {}
+    for p in pkgs:
+        for c in p.get("contracts") or ():
+            users.setdefault(c, []).append(p)
+    for c, by in sorted(users.items()):
+        path = os.path.join(run_dir, c)
+        if not os.path.isfile(path) or not speclib.read(path).strip():
+            out.append("MISSING_CONTRACT %s: not in the run directory, or empty" % c)
+        if len(by) < 2 or len({p["parallel_group"] for p in by}) > 1:
+            out.append("LONE_CONTRACT %s: named by %s; it needs two packages of one parallel_group"
+                       % (c, ",".join(p["id"] for p in by)))
+    return out
+
+
+def tiny_packages(pkgs):
+    """Packages too small to be worth a builder of their own, as warnings."""
+    live = [p for p in pkgs if p["status"] != "skipped"]
+    if len(live) < 2:
+        return []
+    return ["TINY_PACKAGE %s: %d source file%s and %d claim%s; a builder of its own costs more than it saves" % (
+        p["id"], n, "" if n == 1 else "s", len(p["claims"]), "" if len(p["claims"]) == 1 else "s")
+        for p in live for n in [sum(1 for f in p["files"] if not is_test_file(f))] if n <= 1 and len(p["claims"]) <= 1]
+
+
 def normalise_waves(raw_data, out_path=None, spec_path=None, max_files_arg=None):
     """Validate and normalise wave package definitions. Returns (doc_or_None, errors_list)."""
     if isinstance(raw_data, dict):
@@ -317,6 +370,14 @@ def normalise_waves(raw_data, out_path=None, spec_path=None, max_files_arg=None)
         }
         if commit_sha:
             pkg_entry["commit_sha"] = commit_sha.strip()
+        if raw.get("waits_for"):
+            pkg_entry["waits_for"] = str(raw["waits_for"]).strip()
+        raw_contracts = raw.get("contracts") or []
+        contracts = [normalise_rel_path(c) for c in raw_contracts] if isinstance(raw_contracts, list) else [None]
+        if None in contracts:
+            errors.append("INVALID_CONTRACTS %s: contracts must be a list of paths in the run directory" % pid)
+        elif contracts:
+            pkg_entry["contracts"] = dedup_preserve(contracts)
         pkgs.append(pkg_entry)
 
     if errors:
@@ -356,6 +417,13 @@ def normalise_waves(raw_data, out_path=None, spec_path=None, max_files_arg=None)
             prev_pkgs = actionable_by_group[lower[-1]] if lower else []
         mech_ids = [pk["id"] for pk in prev_pkgs if pk["id"] != p["id"]]
         p["depends_on"] = dedup_preserve(list(p["depends_on"]) + mech_ids)
+
+    # Rule 1b: waiting needs a reason, and an interface is not one. Runs started before 0.5 had no such field.
+    if out_path:
+        run_dir = os.path.dirname(os.path.abspath(out_path))
+        errors += contract_problems([p for p in pkgs if p["status"] != "skipped"], run_dir)
+        if speclib.has_stakes(load_json(os.path.join(run_dir, "status.json"), {})):
+            errors += filter(None, (wait_problem(p, by_id) for p in pkgs if p["status"] == "pending" and p["depends_on"]))
 
     # Rule 2: Cycle detection across depends_on (including self-dependencies).
     cyc = find_cycle(pkgs)
@@ -1721,20 +1789,32 @@ def consolidate_waves(
         "order": ordered_ids,
         "files_verified": len(verified_files),
         "removed_worktrees": removed_wts,
+        "contracts_to_check": contracts_of(waves_doc),
     }
+
+
+def contracts_of(doc):
+    return sorted({c for p in doc.get("packages") or () if isinstance(p, dict) and p.get("status") != "skipped"
+                   for c in p.get("contracts") or ()})
+
 
 def record_packages(run_dir, raw_data, doc, group_count):
     """Log the spec-writer's split with the `why` it left in waves.raw.json; only in a run directory."""
     if not os.path.isfile(os.path.join(run_dir, "status.json")):
         return
     why = raw_data.get("why") if isinstance(raw_data, dict) else None
+    whys = [why.strip()] if isinstance(why, str) and why.strip() else []
+    whys += ["%s waits for %s: %s" % (p["id"], ", ".join(p["depends_on"]), p["waits_for"])
+             for p in doc["packages"] if p["depends_on"] and p.get("waits_for")]
+    whys += ["%s share a contract, %s" % (" and ".join(p["id"] for p in doc["packages"] if c in (p.get("contracts") or ())), c)
+             for c in contracts_of(doc)]
     n = len(doc["packages"])
     decisionlib.log(
         run_dir, "spec", "agent", role="spec-writer", topic="packages", replace=True,
         round_n=decisionlib.load_status(run_dir).get("round"), question="One package or several?",
         choice="one package" if n == 1 else "%d packages in %d wave%s: %s" % (
             n, group_count, "" if group_count == 1 else "s", ", ".join(p["id"] for p in doc["packages"])),
-        alternatives=["several packages" if n == 1 else "one package"], why=why if isinstance(why, str) else None)
+        alternatives=["several packages" if n == 1 else "one package"], why="; ".join(whys) or None)
 
 
 def cmd_normalise(a):
@@ -1766,12 +1846,14 @@ def cmd_normalise(a):
     write_whole(out_path, json.dumps(doc, indent=2) + "\n")
     groups = sorted({p["parallel_group"] for p in doc["packages"]})
     record_packages(os.path.dirname(out_path), raw_data, doc, len(groups))
-    print(json.dumps({
+    out = {
         "ok": True,
         "packages": len(doc["packages"]),
         "groups": groups,
         "out": out_path,
-    }, indent=2))
+    }
+    out.update({k: v for k, v in (("contracts", contracts_of(doc)), ("warnings", tiny_packages(doc["packages"]))) if v})
+    print(json.dumps(out, indent=2))
     return 0
 
 
@@ -1892,7 +1974,7 @@ RESERVED_BARE_STATE_FILES = frozenset((
     "summary.md", "qa.md", "qa-kill.md", "qa-flaky.md", "builder.md",
     "security.md", "ux.md", "mutation.md", "burn-in.md", "deferred.md",
     "deferred-findings.md", "profile.md", "pain_points.json",
-    "split-plan.json", "slices.json", "train.json", "checks.json", "decisions.jsonl",
+    "split-plan.json", "slices.json", "train.json", "checks.json", "decisions.jsonl", "suite.json", "findings.json", "integration.md",
     "red.json", "soak.json", "consolidation-conflicts.json",
 ))
 
@@ -1901,7 +1983,7 @@ STATE_REL_PATH_RE = re.compile(
     r"baseline-round-\d+|plan-round-\d+|clusters-round-\d+|red\.json$|soak\.json$)|"
     r"history/spec-round-\d+\.md$|intent/checks-round-\d+\.md$|"
     r"nurse/(?:log|failure-\d+|ci-findings|review-findings)\.md$|"
-    r"sentinel/(?:log|anomaly-\d+)\.md$|waves/wt-)"
+    r"sentinel/(?:log|anomaly-\d+)\.md$|waves/wt-|build/suite\.json$|contracts/)"
 )
 
 MIME_LIKE_RE = re.compile(r"^(?:application|text|image|audio|video|multipart)/[a-z0-9.+-]+$", re.I)
