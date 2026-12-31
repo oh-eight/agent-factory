@@ -25,7 +25,7 @@ lattice: `$HOME/.factory/_dashboard.html`
 ## Running
 | Key | Mode | Rigor | Stage | Round | Waves / Stack | Spend & Spawns | Next |
 |---|---|---|---|---|---|---|---|
-| CORE-7 | code | strict | spec | 1 | waves 1/3 done (ready: P2,P3) | USD 0.84, 4/60 spawns | run_spec |
+| CORE-7 | code | strict | spec | 1 | waves 1/3 done (ready: P2,P3) | $<used>, 4/60 spawns | run_spec |
 
 ## Waiting on others
 | Key | PR | CI | Sanity | Review | Approvals |
@@ -43,12 +43,16 @@ lattice: `$HOME/.factory/_dashboard.html`
 
 ## Learned since last view
 - default_project: ABC (3 runs)
-- draft PR: gero-factory#7 (attack-catalogue, two new fuzzer cases)
+- draft PR: agent-factory#7 (attack-catalogue, two new fuzzer cases)
 
 ## Recently done
 | Key | Finished | Rounds | PR | Sentinel |
 |---|---|---|---|---|
 ```
+
+`Waves / Stack` lists the ready packages, or the running ones when none is
+ready (`waves 1/3 done (running: P2,P3)`). Spend reads `$<used>/$<max>` when
+`budget.max_cost_usd` is set.
 
 Omit empty sections. `Needs you` always comes first, and every row in it
 carries a copy-pasteable `<front_door>` command (including `pending_questions`

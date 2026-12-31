@@ -52,7 +52,7 @@ url: $HOME/.factory/tickets/LOCAL-7.md
 
 ## Comments
 ### 2026-10-21T02:40:00Z factory
-Branch `gero/local-7-reject-non-numeric` in `$HOME/tmp/pipeline-toy`.
+Branch `you/local-7-reject-non-numeric` in `$HOME/tmp/pipeline-toy`.
 ```
 
 The body sections are those of `ticket-template.md`. `## Comments` is

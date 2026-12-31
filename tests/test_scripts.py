@@ -4627,6 +4627,23 @@ class AuditEdgeCaseTest(unittest.TestCase):
         fc3, fo3, _ = run_script("waves.py", "filter-findings", "--run", wrun, "--package", "P1", "--in", rep_md, "--out", rep_md, "--pre-pr")
         self.assertEqual((fc3, json.loads(fo3)["dropped_count"], read(rep_md)), (0, 0, after_p2))
 
+    def test_dashboard_lists_running_wave_packages_when_none_is_ready(self):
+        run = os.path.join(self.fhome, "WAVE-1")
+        write(os.path.join(run, "status.json"), json.dumps({"key": "WAVE-1", "mode": "code", "stage": "spec", "round": 1}))
+        for states, want in (
+            (("done", "running", "running", "pending"), "waves 1/4 done (running: P2,P3)"),
+            (("done", "running", "pending", "pending"), "waves 1/4 done (ready: P3)"),
+        ):
+            write(os.path.join(run, "waves.json"), json.dumps({"max_files_per_package": 15, "packages": [
+                {"id": "P%d" % (i + 1), "parallel_group": 1 if i == 3 else 0,
+                 "depends_on": ["P1", "P2", "P3"] if i == 3 else [],
+                 "files": ["src/%d.py" % i], "claims": [], "status": st}
+                for i, st in enumerate(states)
+            ]}))
+            code, out, err = run_script("dashboard.py", "--home", self.fhome, "--now", "2026-12-31T01:00:00Z")
+            self.assertEqual(code, 0, out + err)
+            self.assertIn(want, out)
+
     def test_pain_points_clock_and_dashboard_corrupt_state_and_slice_resync_edge_cases(self):
         # 1. pain_points.py resilience on corrupt sibling status.json, mixed/truncated costs.json, and non-UTF8 run.log!
         pp_home = os.path.join(self.tmp, "pp-corrupt-home")
