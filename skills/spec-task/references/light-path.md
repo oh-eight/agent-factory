@@ -20,7 +20,7 @@ Step 5's command:
 
 ```bash
 python3 "$SCRIPTS/light.py" decide --run "$RUN" --changed-lines \
-  "$(git -C "$REPO" diff --numstat "$BASE...HEAD" | awk '{n += $1 + $2} END {print n + 0}')"
+  "$(git -C "$REPO" diff --numstat "$BASE...HEAD" | awk '{n += $(1) + $(2)} END {print n + 0}')"
 ```
 
 The fix lane is unchanged: it spawns security and ux only for a looped

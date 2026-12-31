@@ -26,6 +26,7 @@ SEV = {"low": 0, "medium": 1, "high": 2}
 SRC_EXT = speclib.SOURCE_EXT + "|c|cpp|h"
 COVERAGE = "claims: %d  pass: %d  fail: %d  unverifiable: %d  attempts: %d  deferred: %d"
 PERSONAS = ["fuzzer", "attacker", "stranger"]
+ISOLATIONS = ("subagent", "subsession", "same-session")
 # Who attacks a claim of each type in a full round. A type that is not here goes to every persona.
 PARTITION = {"security": ["attacker", "fuzzer"], "negative": ["attacker", "fuzzer"], "functional": ["fuzzer"],
              "perf": ["fuzzer"], "compat": ["fuzzer"], "ux": ["stranger"]}
@@ -42,7 +43,8 @@ def now():
 def utc(text):
     """An ISO timestamp with any offset as UTC `...Z`, so the header's times compare; unparsable text as is."""
     try:
-        t = datetime.datetime.strptime(re.sub(r"(\d\d):(\d\d)$", r"\1\2", text.replace("Z", "+0000")),
+        cleaned = re.sub(r"\.\d+(?=(?:[+-]\d\d:?|\bZ\b|Z$))", "", text)
+        t = datetime.datetime.strptime(re.sub(r"(\d\d):(\d\d)$", r"\1\2", cleaned.replace("Z", "+0000")),
                                        "%Y-%m-%dT%H:%M:%S%z")
     except ValueError:
         return text
@@ -86,13 +88,113 @@ class Run:
         return load_json(os.path.join(self.dir, "status.json"), {}).get("light") is True
 
     def config(self):
-        return load_json(os.path.join(os.path.dirname(self.dir), "config.json"), {})
+        parent = os.path.dirname(self.dir)
+        if os.path.basename(parent) in ("_epics", "_drafts"):
+            parent = os.path.dirname(parent)
+        return load_json(os.path.join(parent, "config.json"), {})
+
+    def status(self):
+        return load_json(os.path.join(self.dir, "status.json"), {})
 
 
-def attempt_ranges(verify):
-    default = [int(verify.get("min_attempts", 3)), int(verify.get("max_attempts", 6))]
+RIGOR_TIERS = ("lean", "standard", "strict")
+DEFAULT_STEPS = OrderedDict([
+    ("mutation", True),
+    ("ux", True),
+    ("sentinel", True),
+    ("split_pr", False),
+    ("request_reviewers", False),
+])
+LEAN_ATTEMPTS = {"functional": [1, 2], "perf": [1, 2], "compat": [1, 2], "ux": [1, 2]}
+STRICT_ATTEMPTS = {"functional": [3, 6], "perf": [3, 6], "compat": [3, 6], "ux": [1, 2]}
+
+
+def resolve_rigor(raw_rigor, cfg, status, live_types, run_dir=None, claim_count=None):
+    """Resolve effective rigor tier (`lean` | `standard` | `strict`)."""
+    r = (raw_rigor or "auto").strip().lower()
+    if r in RIGOR_TIERS:
+        return r
+    size = ((status.get("ticket") or {}).get("size") or "").strip().upper()
+    has_security = "security" in live_types
+    if has_security and (cfg.get("strict_security") is True or size in ("L", "XL")):
+        return "strict"
+    if not has_security:
+        if size == "S":
+            # light.py set it to false: the run turned full (or light is off).
+            return "standard" if status.get("light") is False else "lean"
+        has_waves = bool(run_dir and os.path.exists(os.path.join(run_dir, "waves.json")))
+        if size == "M" and not has_waves and claim_count is not None and 0 < claim_count <= 4:
+            return "lean"
+    return "standard"
+
+
+def effective_steps_and_settings(rigor, cfg, status):
+    steps = OrderedDict(DEFAULT_STEPS)
+    cfg_steps = cfg.get("steps") if isinstance(cfg.get("steps"), dict) else {}
+    st_steps = status.get("steps") if isinstance(status.get("steps"), dict) else {}
+    ov_steps = (status.get("overrides") or {}).get("steps")
+    ov_steps = ov_steps if isinstance(ov_steps, dict) else {}
+    for src in (cfg_steps, st_steps, ov_steps):
+        for k, v in src.items():
+            if k in steps and isinstance(v, bool):
+                steps[k] = v
+    explicit_mut_true = (
+        ov_steps.get("mutation") is True
+        or st_steps.get("mutation") is True
+        or cfg_steps.get("mutation") is True
+    )
+    explicit_mut_false = (
+        cfg.get("mutation") is False
+        or cfg_steps.get("mutation") is False
+        or st_steps.get("mutation") is False
+        or ov_steps.get("mutation") is False
+    )
+    if explicit_mut_false:
+        steps["mutation"] = False
+    elif rigor == "lean" and not explicit_mut_true:
+        steps["mutation"] = False
+
+    raw_burn = int(cfg.get("burn_in_runs", 5))
+    if rigor == "lean":
+        settings = {
+            "burn_in_runs": min(raw_burn, 2),
+            "mutation": bool(steps["mutation"]),
+            "mandatory_auditor": False,
+            "mandatory_red_at": False,
+        }
+    elif rigor == "strict":
+        settings = {
+            "burn_in_runs": max(raw_burn, 5),
+            "mutation": bool(steps["mutation"]),
+            "mandatory_auditor": True,
+            "mandatory_red_at": True,
+        }
+    else:
+        settings = {
+            "burn_in_runs": raw_burn,
+            "mutation": bool(steps["mutation"]),
+            "mandatory_auditor": False,
+            "mandatory_red_at": False,
+        }
+    return steps, settings
+
+
+def attempt_ranges(verify, rigor="standard"):
+    if rigor == "lean":
+        min_a = int(verify["min_attempts"]) if "min_attempts" in verify else 1
+        max_a = int(verify["max_attempts"]) if "max_attempts" in verify else max(2, min_a)
+        base = LEAN_ATTEMPTS
+    elif rigor == "strict":
+        min_a = int(verify["min_attempts"]) if "min_attempts" in verify else 3
+        max_a = int(verify["max_attempts"]) if "max_attempts" in verify else max(6, min_a)
+        base = STRICT_ATTEMPTS
+    else:
+        min_a = int(verify.get("min_attempts", 3))
+        max_a = int(verify.get("max_attempts", 6))
+        base = ATTEMPTS
+    default = [min_a, max_a]
     out = {"default": default}
-    out.update({t: list(r) for t, r in ATTEMPTS.items()})
+    out.update({t: list(r) for t, r in base.items()})
     out.update({t: [int(r[0]), int(r[1])] for t, r in (verify.get("attempts") or {}).items()})
     return out
 
@@ -151,6 +253,9 @@ def parse_report(text):
             meta["round"] = int(m.group(1))
         if l.startswith("personas:"):
             meta["personas"] = [p.strip() for p in l[9:].split("#")[0].split(",") if p.strip() not in ("", "none")]
+            continue
+        if l.startswith("isolation:") and not re.search(r"\b(?:verdict|head|base|spec_hash|scope|started|finished):", l):
+            meta.setdefault("isolation", l[10:].split("#")[0].strip())
             continue
         for k, val in re.findall(r"\b(verdict|head|base|spec_hash|isolation|scope|started|finished):\s*(\S+)", l):
             meta.setdefault(k, val)
@@ -311,8 +416,20 @@ def touched_claims(run):
     """
     out = OrderedDict()
     b = os.path.join(run.dir, "build", "round-%d" % run.n)
-    names = sorted((f for f in os.listdir(b) if re.match(r"^builder(-fix-\d+)?\.md$", f)),
-                   key=lambda f: int(re.sub(r"\D", "", f) or 0)) if os.path.isdir(b) else []
+    if not os.path.isdir(b):
+        return out
+    all_files = os.listdir(b)
+    names = []
+    if "builder.md" in all_files:
+        names.append("builder.md")
+    names.extend(sorted(
+        f for f in all_files
+        if re.match(r"^builder-.+\.md$", f) and not re.match(r"^builder-fix-\d+\.md$", f)
+    ))
+    names.extend(sorted(
+        (f for f in all_files if re.match(r"^builder-fix-\d+\.md$", f)),
+        key=lambda f: int(re.sub(r"\D", "", f) or 0),
+    ))
     for name in names:
         for line in speclib.sections(speclib.read(os.path.join(b, name))).get("Claims", []):
             m = CLAIM_ROW.match(line)
@@ -364,7 +481,21 @@ def cmd_plan(run, a):
             "baseline_only": [], "carried": {}, "security_targets": [], "recheck": [], "scripted": [],
             "head": None}
     cfg = run.config()
+    status_doc = run.status()
     verify = cfg.get("verify") or {}
+    raw_rigor = (
+        getattr(a, "rigor", None)
+        or (status_doc.get("overrides") or {}).get("rigor")
+        or status_doc.get("rigor")
+        or cfg.get("rigor")
+        or "auto"
+    )
+    live_types = {run.types.get(c, "") for c in run.live}
+    rigor = resolve_rigor(raw_rigor, cfg, status_doc, live_types, run.dir, len(run.live))
+    steps, rigor_settings = effective_steps_and_settings(rigor, cfg, status_doc)
+    plan["rigor"] = rigor
+    plan["steps"] = steps
+    plan["rigor_settings"] = rigor_settings
     baseline = load_json(run.aux("baseline"), {})
     base = baseline.get("results", {})
     setup = baseline.get("setup") or {}
@@ -457,28 +588,51 @@ def cmd_plan(run, a):
                     plan["why"].pop(c, None)
     plan["security_targets"] = [c for c in plan["targets"] if run.types.get(c) == "security"]
     plan["personas"] = None
+    has_explicit_part = "partition" in verify
     part = verify.get("partition", True)
+    personas_cfg = list(cfg.get("personas") or PERSONAS)
     if plan.get("preflight"):
         plan["personas"] = {}
     elif plan["scope"] == "delta":
         plan["personas"] = {}
         if plan["targets"] or plan["baseline_only"] or plan["recheck"]:
             plan["personas"]["retest"] = plan["targets"] + plan["baseline_only"]
-        if plan["security_targets"]:
-            plan["personas"]["attacker"] = plan["security_targets"]
+        delta_attacker = (
+            [c for c in plan["targets"] if run.types.get(c) in ("security", "negative")]
+            if rigor == "strict"
+            else plan["security_targets"]
+        )
+        if delta_attacker:
+            plan["personas"]["attacker"] = delta_attacker
+    elif rigor == "lean" and not has_explicit_part:
+        if plan["targets"]:
+            all_ux = all(run.types.get(c) == "ux" for c in plan["targets"])
+            # A light run spawns no stranger; its ux claims go to the fuzzer.
+            want = "stranger" if all_ux and not run.light() else "fuzzer"
+            chosen = want if want in personas_cfg else personas_cfg[0]
+            plan["personas"] = OrderedDict([(chosen, list(plan["targets"]))])
+        else:
+            plan["personas"] = OrderedDict()
     elif part is not False:
         table = dict(PARTITION)
-        table.update(part if isinstance(part, dict) else {})
-        personas = cfg.get("personas") or PERSONAS
+        if isinstance(part, dict):
+            table.update(part)
+        if rigor == "strict":
+            if not (isinstance(part, dict) and "security" in part):
+                table["security"] = list(personas_cfg)
+            if not (isinstance(part, dict) and "negative" in part):
+                table["negative"] = list(personas_cfg)
         if run.light():
             # A light run sends ux claims to the fuzzer and spawns no stranger.
             table["ux"] = ["fuzzer"]
-            personas = [p for p in personas if p != "stranger"]
-        plan["personas"] = partition(run, plan["targets"], personas, table)
+            personas_cfg = [p for p in personas_cfg if p != "stranger"]
+        plan["personas"] = partition(run, plan["targets"], personas_cfg, table)
+    elif not plan["targets"]:
+        plan["personas"] = OrderedDict()
     if plan["personas"]:
         plan["personas"] = shard(plan["personas"], int(verify.get("shard_claims", 12)),
                                  int(verify.get("max_shards", 3)))
-    plan["attempts"] = attempt_ranges(verify)
+    plan["attempts"] = attempt_ranges(verify, rigor)
     os.makedirs(run.v, exist_ok=True)
     speclib.write_whole(run.aux("plan"), json.dumps(plan, indent=1) + "\n")
     print(json.dumps(plan, indent=1))
@@ -656,10 +810,21 @@ def cmd_merge(run, a):
         verdict = "BLOCKED"
     else:
         verdict = "FINDINGS" if order or any(v != "PASS" for v in verdicts) else "CLEAN"
+    per_isolations = [
+        reports[p]["meta"].get("isolation")
+        for p in personas
+        if not reports[p].get("missing") and reports[p]["meta"].get("isolation")
+    ]
+    if a.isolation == "same-session" or "same-session" in per_isolations:
+        eff_isolation = "same-session"
+    elif a.isolation == "subsession" or (per_isolations and all(iso == "subsession" for iso in per_isolations)):
+        eff_isolation = "subsession"
+    else:
+        eff_isolation = a.isolation
     out = ["# Verification round %d — %s" % (run.n, run.key),
            "verdict: " + verdict,
            "head: %s  base: %s  spec_hash: %s" % (head, base, hashlib.sha256(run.spec_text.encode("utf-8")).hexdigest()),
-           "isolation: " + a.isolation,
+           "isolation: " + eff_isolation,
            "personas: " + (", ".join(personas) or "none"),
            "scope: " + plan["scope"],
            "started: %s  finished: pending" % (min(started) if started else now()),
@@ -691,7 +856,8 @@ def cmd_merge(run, a):
     out[-2] = coverage_line(out)
     speclib.write_whole(run.merged(), "\n".join(out))
     print(json.dumps({"report": run.merged(), "verdict": verdict, "scope": plan["scope"],
-                      "findings": {k: groups[k]["id"] for k in order}, "by_claim": by_claim}, indent=1))
+                      "isolation": eff_isolation, "findings": {k: groups[k]["id"] for k in order},
+                      "by_claim": by_claim}, indent=1))
     return 0
 
 
@@ -740,6 +906,9 @@ def cmd_selfcheck(run, a):
         out.append("R10 head %s (the round is at %s)" % (got or "missing", plan["head"][:12]))
     if len(re.findall(r"^verdict: (?:CLEAN|FINDINGS|BLOCKED)$", text, re.M)) != 1:
         out.append("R1 verdict")
+    iso = rep["meta"].get("isolation")
+    if iso is not None and iso not in ISOLATIONS:
+        out.append(("R1 isolation " + iso).rstrip())
     out += ["R2 missing " + c for c in owed if c not in rep["claims"]]
     out += ["R2 unknown " + c for c in rep["claims"] if c not in run.live]
     for c, pc in rep["claims"].items():
@@ -771,6 +940,9 @@ def cmd_lint(run, a):
 
     if sum(1 for l in lines if re.match(r"^verdict: (CLEAN|FINDINGS|BLOCKED)$", l)) != 1:
         out.append("R1 verdict")
+    iso = rep["meta"].get("isolation")
+    if iso is not None and iso not in ISOLATIONS:
+        out.append(("R1 isolation " + iso).rstrip())
 
     def who(test):
         names = [p for p in personas if p in per and test(per[p])]
@@ -1091,11 +1263,13 @@ def main(argv=None):
     p = cmd("plan", cmd_plan, "choose scope full or delta, targets and carried claims")
     p.add_argument("--delta", choices=("on", "off"), default="on")
     p.add_argument("--max-share", type=float, default=0.5, help="largest share of claims a delta round may target")
+    p.add_argument("--rigor", choices=("auto", "lean", "standard", "strict"), default=None,
+                   help="override rigor tier (default: status.overrides.rigor -> status.rigor -> config.rigor -> auto)")
     p = cmd("merge", cmd_merge, "merge the persona reports into round-N.md")
     p.add_argument("--personas", required=True, help="comma-separated, in spawn order")
     p.add_argument("--head")
     p.add_argument("--base")
-    p.add_argument("--isolation", default="subagent")
+    p.add_argument("--isolation", choices=ISOLATIONS, default="subagent")
     for name, fn, text in (("lint", cmd_lint, "rules 1-5 and 7-9 on the merged report; exit 1 on any failure"),
                            ("selfcheck", cmd_selfcheck, "rules 1-5 and 9 on one persona's report, before the merge")):
         p = cmd(name, fn, text)

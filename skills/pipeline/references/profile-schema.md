@@ -15,6 +15,7 @@ generated: <iso time>  by: <front door>  harness: claude-code | cursor | codex
 mcp_prefix: mcp__hub__       # how `mcp:` tools are addressed in this harness; empty when tools are bare.
                              # Several servers: one `  <server>: <prefix>` line each plus `  default: <prefix>`
 agent: yes | no              # Agent tool available
+subsession: mcp:create_session+wait_for_session | none   # fresh child sessions when agent: no
 skill: yes | no              # Skill tool available
 loop: yes | cron | no        # /loop skill, CronCreate only, or neither
 tools_present: gh rg …       # optional: CLIs found on PATH
@@ -68,6 +69,11 @@ tool: ... | none
 tool: ... | none
 ## dispatch
 tool: mcp:create_thread+create_session | builtin:worktree+Agent | none
+## session
+tool: mcp:create_session+wait_for_session | none
+ops:
+  status: mcp:get_session_status
+  send: mcp:send_session_message
 ## knowledge
 tool: ... | none
 ## design

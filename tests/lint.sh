@@ -96,9 +96,12 @@ fi
 # 9. SKILL.md text has no argument placeholders. The skill loader replaces
 #    $0, $1, ... with the invocation's arguments and $ARGUMENTS with all of
 #    them, so an awk field like $0 arrives as the ticket key. Reference and
-#    agent files are read from disk and are not affected.
+#    agent files are read from disk, but their text gets copied into skills
+#    and prompts, so dollar-digits are kept out of them too.
 report_lines "argument placeholder in SKILL.md (write awk fields as \$(N))" \
   "$(grep -nE '\$[0-9]|\$ARGUMENTS' skills/*/SKILL.md 2>/dev/null)"
+report_lines "dollar-digit in skill markdown (write awk fields as \$(N))" \
+  "$(grep -nE '\$[0-9]' skills/*/references/*.md skills/*/agents/*.md 2>/dev/null)"
 
 if [ "$fail" -eq 0 ]; then
   echo "lint ok"

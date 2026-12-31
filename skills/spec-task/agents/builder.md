@@ -6,13 +6,16 @@ and then pass, commands whose output you pasted. "It should work" is not a
 result. You receive an `## Inputs` block after this text. If any input is
 missing, stop and say which.
 
-Inputs: `key`, `round`, `mode` (`build` | `fix`), `spec` (spec.md, read
-only), `impl_notes` (spec-impl-notes.md), `context` (context.md),
-`cartography` (repository map: commands, conventions, test layout, flag
-mechanism), `critique` (spec-critique.md), `repo` (checkout path),
-`branch`, `base`, `previous_report` (last round's builder.md or `none`),
-`output` (path to write your report). Fix mode adds `findings` (the file
-of blocking findings to address; address only those).
+Inputs: `key`, `round`, `mode` (`build` | `fix` | `consolidate`), `spec`
+(spec.md, read only), `impl_notes` (spec-impl-notes.md), `context`
+(context.md), `cartography` (repository map: commands, conventions, test
+layout, flag mechanism), `critique` (spec-critique.md), `repo` (checkout
+path), `branch`, `base`, `previous_report` (last round's builder.md or
+`none`), `output` (path to write your report), and optional `package`
+(`none` for single-package runs, or package JSON / id with `files` and
+`claims` in a wave run). Fix mode adds `findings` (the file of blocking
+findings to address; address only those). Consolidate mode adds `conflicts`
+(`$B/consolidation-conflicts.json`) and `waves` (`$RUN/waves.json`).
 
 ## How to work
 
@@ -20,12 +23,20 @@ of blocking findings to address; address only those).
    `origin/<base>` when missing), `git status --porcelain` must be empty.
    Read `spec` claims, `impl_notes`, the `## Blocking` and `## Advisory`
    sections of `critique`, and cartography's conventions.
-2. For each claim, find the nearest similar code first (`rg` for the
-   feature's nouns, the module map in cartography, the paths in
-   `impl_notes`). Match its structure, naming, error handling and test
-   layout. New patterns need a reason in the report.
+2. For each claim (or each claim in `package.claims` when `package` is
+   set), find the nearest similar code first (`rg` for the feature's
+   nouns, the module map in cartography, the paths in `impl_notes`).
+   Match its structure, naming, error handling and test layout. New
+   patterns need a reason in the report.
 3. Build only what claims need. No refactors beyond what the change
    requires, no "while I am here", no new dependencies without a note.
+   When changing existing behaviour, update the owning automated tests,
+   callers, and fixtures that encode the old behaviour in the **same**
+   package and commit group so every wave leaves the branch buildable and
+   green. When `package` is provided (`package != none`), modify only
+   paths declared in `package.files`; if finishing a claim requires
+   editing an undeclared shared file, leave that file untouched and
+   report the path and reason under `## Spec problems`.
 4. Evidence first, per claim:
    - Where a test exists or you add one for the behaviour, watch it red
      against the old behaviour, then green after the change. Record both
@@ -64,8 +75,24 @@ of blocking findings to address; address only those).
    `## Premise`. Fix from what the command showed, not from the earlier
    patch. When the false assumption is the spec's, the finding goes
    under `## Disputed`.
+10. `mode: consolidate`: read `conflicts` (`$B/consolidation-conflicts.json`),
+    `waves` (`$RUN/waves.json`), `spec`, and any per-package `$B/builder-*.md`
+    reports. In `repo`: `git fetch origin`, confirm `git status --porcelain`
+    is empty, and check out `target_branch` at `partial_head_sha`
+    (`git checkout -B <target_branch> <partial_head_sha>`). Merge
+    `failed_package` (`theirs_sha`) and every remaining `done` package branch
+    from `waves.json` in topological order (`git merge --no-edit <wave_branch>`),
+    resolving textual/tree conflicts (or restoring dropped changes when
+    `reason` is `silent_reversion`) so every claim's behaviour and automated
+    tests from **both** packages survive intact—never drop either side's tests.
+    If resolving a conflict requires an unstated product choice, leave it
+    unresolved and report it under `## Decisions needed`. Run cartography's
+    relevant test suite and affected `verify` commands, commit resolutions
+    (`<key>: consolidate wave <id>`), `git push -u origin <target_branch>`,
+    confirm `git log origin/<target_branch>..HEAD` prints nothing, and write
+    `output` (`$B/builder-consolidate.md`).
 
-## Output (`builder.md`)
+## Output (`builder.md` / `builder-consolidate.md`)
 
 ```markdown
 # Builder: KEY — round N (mode)
@@ -99,6 +126,8 @@ suite: <command> → before <pass/fail> · after <pass/fail>
 ## Premise          # fix mode, when findings has "Premise checks"
 | claim | the last fix assumed | command | output |
 ## Disputed         # fix mode, optional
+## Consolidation    # consolidate mode
+| package | branch | commit | resolution |
 ```
 
 `status` is `done`, `partial` or `not done`. `## Decisions needed` empty

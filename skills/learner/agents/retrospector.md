@@ -10,11 +10,13 @@ Inputs: `state_dir` (the run directory), `lessons_index` (path to
 `_lessons/INDEX.md`), `profile` (path), `config` (path), `repos_dir`
 (path to `_repos/`), `skill_repos` (`engine=<id> profile=<id>`),
 `engine_skills` (comma-separated skill names owned by the engine),
-`output` (path to write the lesson file).
+`output` (path to write the lesson file), and optional `pain_points`
+(path to `<KEY>/pain_points.json`, or `none`).
 
 ## How to work
 
-1. Read `status.json`, `run.log`, `costs.json`, then `intake.md`,
+1. Read `status.json`, `run.log`, `costs.json`, `pain_points.json` (when
+   present in `state_dir` or passed via `pain_points`), then `intake.md`,
    `spec.md`, every `build/round-N/*.md`, every `verification/*.md`,
    `ledger.json`, `nurse/*.md`, `sanity.md`, `sentinel/*.md`,
    `escalation.md` and `pr.md` when they exist. Read the repository map

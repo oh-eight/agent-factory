@@ -21,11 +21,12 @@ wins when set.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `max_rounds` | 5 | verifier rounds per run |
+| `max_rounds` | 5 | verifier rounds per budget window |
 | `max_inner_passes` | 3 | builder fix passes inside one `spec-task` round |
-| `max_agent_spawns` | 60 | `Agent` calls per run |
+| `max_agent_spawns` | 60 | isolated role spawns (`Agent` and `session.spawn` calls) per budget window |
 | `max_wall_minutes` | 240 | active minutes from the first `prepare` to CLEAN, waits for a person left out |
 | `max_round_minutes` | 60 | target for one round's active minutes; reported, never trips the valve |
+| `max_cost_usd` | 0 | USD spend cap per budget window (`0` disables the cap; `> 0` trips the valve when exceeded) |
 
 Exceeding any budget except `max_round_minutes` (a target, not a valve)
 trips the valve (below, and `pipeline/SKILL.md`
@@ -86,26 +87,34 @@ A run exactly at a spawn or wall limit, or at the inner-pass limit with
 
 ## Accounting
 
-Every `Agent` call is recorded with `scripts/costs.py`, which appends one
-row to `<KEY>/costs.json` and keeps `status.json.costs` (`spawns`,
-`by_stage`, `wall_minutes`) in step:
+Every role invocation (`Agent`, `session.spawn`, or inline) is recorded with
+`scripts/costs.py`, which appends one row to `<KEY>/costs.json` and keeps
+`status.json.costs` (`spawns`, `by_stage`, `by_isolation`, `wall_minutes`,
+and optional `cost_usd`, `tokens_in`, `tokens_out`) in step. Both `subagent`
+and `subsession` count as isolated spawns (`status.json.costs.spawns` and
+`budget.max_agent_spawns`); `--same-session` does not:
 
 ```bash
 python3 scripts/costs.py add --run "$FACTORY_HOME/<KEY>" --stage spec --role builder \
-  --model opus --started "<iso taken before the call>"      # --same-session for inline roles
+  --model opus --started "<iso taken before the call>" \
+  [--subsession | --same-session | --isolation subagent|subsession|same-session] \
+  [--cost-usd 0.42 --tokens-in 18000 --tokens-out 2400]
 ```
 
 ```json
-{"stage": "spec", "role": "builder", "model": "opus", "isolation": "subagent", "started": "<iso>", "ended": "<iso>"}
+{"stage": "spec", "role": "builder", "model": "opus", "isolation": "subsession", "started": "<iso>", "ended": "<iso>", "cost_usd": 0.42, "tokens_in": 18000, "tokens_out": 2400}
 ```
 
 After every round, `python3 scripts/costs.py checkpoint --run … --round N`
-appends the checkpoint line to `run.log` and exits 1 when a budget is
-exceeded:
+evaluates `(used - baseline)` against the active budget window, appends the
+checkpoint line to `run.log`, and exits 1 when a budget is exceeded:
 
 ```
-<iso> checkpoint round=2 spawns=14/60 wall=58/240min inner=1/3 round_wall=41/60min
+<iso> checkpoint round=2 spawns=14/60 wall=58/240min inner=1/3 round_wall=41/60min cost_usd=1.85/5.00
 ```
+
+(`cost=$<used>/$<max>` appears when `max_cost_usd > 0`, `cost=$<used>` when
+`cost_usd > 0` and `max_cost_usd` is `0`, and nothing when neither is set.)
 
 `inner` counts the fix passes of the round (`build/round-N/builder-fix-*.md`);
 `--inner K` overrides it. `round_wall` is the active minutes since the
@@ -114,17 +123,26 @@ against `budget.max_round_minutes` (default 60), a target and not a
 valve: a round over it prints `slow: round N took M min, target T` and
 the run goes on. Read `costs.py summary` to see which step ran long.
 
+When a human resumes an `escalated` run via `<front door> KEY go`, run
+`python3 scripts/costs.py rebase --run "$FACTORY_HOME/<KEY>" [--round N]`.
+It records `baseline_spawns`, `baseline_wall_minutes`, `baseline_cost_usd`
+and `baseline_rounds` on `status.json.costs` without erasing lifetime
+`spawns`, `wall_minutes`, `cost_usd` or `by_stage`, and appends
+`<iso> costs rebased spawns=<n> wall=<m>min cost=$<c> round=<r>` to
+`run.log`, giving the resumed run a fresh budget window.
+
 `wall` counts active minutes: from the first `run.log` line or
 `costs.json` row to now, less every wait for a person. A wait starts at a
 `run.log` line of stage `escalated`, `gated`, `stopped` or `incident` and
 ends at the next line of another stage, at a `<stage> resume` line, or at
-an agent row that starts. `checkpoint` lines change nothing. A run that
-stops without one of those lines (a crash, a killed session) keeps
-counting until it resumes, so write the stage line whenever a run stops
-on purpose.
+an agent row that starts. `checkpoint` and `costs rebased` lines change
+nothing. A run that stops without one of those lines (a crash, a killed
+session) keeps counting until it resumes, so write the stage line whenever
+a run stops on purpose.
 
-`python3 scripts/costs.py summary --run …` prints rows and minutes by
-stage and by role.
+`python3 scripts/costs.py summary --run …` prints rows, minutes, USD spend
+and token counts (when present) by stage, by role and by isolation,
+followed by a `total:` line (including current-window figures when rebased).
 
 The final report and the dashboard show the last checkpoint. The learner
 reads `costs.json` to report where time goes.

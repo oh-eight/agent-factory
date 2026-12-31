@@ -15,6 +15,8 @@ every change on the dashboard.
 | `gates` | `["merge"]` | | see `gates.md` |
 | `auto_merge` | false | | merge without the `merge` gate (ignored unless `gates` lacks `merge`) |
 | `pr_ready` | false | | open PRs ready for review instead of draft |
+| `pr_require_approvals` | `true` | | require approving PR review(s) before merge; when `false` and `steps.request_reviewers` is `false` (owner-merge mode), `clock.py` waives external approval checks while enforcing post-`ready_at` green CI, `sanity.verdict == MATCH`, and `0` open review items |
+| `merge_stale_seconds` | `900` | | seconds `clock.py` waits on an in-flight merge request (`pr.merge_requested_head` / `pr.merge_requested_at`) for the current head before retrying `merge` |
 | `parallel` | 2 | | dispatcher slots |
 | `personas` | `["fuzzer","attacker","stranger"]` | | verifier personas a full round may spawn; `verify.partition` decides which claims each one gets |
 | `verify.delta` | true | | after a valid round, attack only failed and changed claims and carry the rest on their scripted checks; `false` makes every round full |
@@ -24,6 +26,10 @@ every change on the dashboard.
 | `verify.attempts` | `{"functional":[2,4],"perf":[2,4],"compat":[2,4],"ux":[1,2]}` | | `[fewest, most]` attempts per persona by claim type; an entry replaces the range for that type |
 | `verify.check_timeout` | 120 | | seconds one claim's `check:` command may run |
 | `verify.scripted` | true | | a claim marked `cover: exhaustive` whose check passes at the head and failed at the base commit is verified by that check, with no persona; `false` sends every claim to the personas |
+| `rigor` | `"auto"` | | `auto`, `lean`, `standard` or `strict` (`spec-task/references/rigor.md`); `auto` maps `S` without `security` claims to `lean`, `L`/`XL` with `security` (or any `security` claim when `strict_security` is true) to `strict`, and everything else to `standard`. Overridable on `status.rigor` or `status.overrides.rigor` |
+| `strict_security` | false | | upgrade `auto` rigor to `strict` whenever the spec has a live `security` claim |
+| `steps` | `{mutation:true, ux:true, sentinel:true, split_pr:false, request_reviewers:false}` | | step toggles (`spec-task/references/rigor.md`); `config.mutation: false` or `steps.mutation: false` both disable mutation |
+| `max_files_per_package` | `15` | yes | max files one in-run wave package in `waves.json` may touch (`scripts/waves.py normalise`) |
 | `mutation` | true | | run mutants against QA's tests (scripted first, the auditor on survivors) |
 | `burn_in_runs` | 5 | yes | times each new test is run for flakiness |
 | `budget.max_rounds` | 5 | | see `governor.md` |
@@ -31,6 +37,7 @@ every change on the dashboard.
 | `budget.max_agent_spawns` | 60 | | |
 | `budget.max_wall_minutes` | 240 | | |
 | `budget.max_round_minutes` | 60 | yes | a target per round; the checkpoint reports a round over it, the valve ignores it |
+| `budget.max_cost_usd` | 0 | | USD spend cap per budget window (`0` = off; see `governor.md`) |
 | `verify.shard_claims` | 12 | yes | a persona the plan gives more claims than this is split into parallel shards (`fuzzer`, `fuzzer-2`, …) of at most this many |
 | `verify.max_shards` | 3 | | most shards per persona; past it the shards grow instead |
 | `models` | `{}` | | role → model overrides |
@@ -43,11 +50,14 @@ every change on the dashboard.
 | `light.burn_in_runs` | 2 | yes | burn-in runs per new test on a light run, in place of `burn_in_runs` |
 | `triage.defer_below` | `"medium"` | | in-bound findings strictly below this severity become follow-up tickets (`security` never); the full blocking rule is in `adversarial-review/references/triage.md` |
 | `heartbeat` | `{nurse:15, sentinel:15, factory:30, chat:30}` | | minutes between passes |
+| `burst` | `true` | | chain pure transitions and return the next executable stage immediately in `clock.py burst` without waiting for a 15-minute `tick`; `false` stops `clock.py burst` after one `decide` step |
 | `chat_channels` | `[]` | | channels `chat-intake` watches |
+| `learner.only_on_pain_points` | `true` | | gate `retrospector` spawns on `scripts/pain_points.py` so clean Round-1 runs cost zero learner model tokens |
 | `learner.apply_config` | true | | let the learner change learnable keys |
 | `learner.open_prs` | true | | let the learner open draft PRs against skill repos |
 | `repos` | `{}` | yes | component or project → repository path mapping |
-| `sentinel.window_minutes` | 120 | yes | post-deploy watch window |
+| `sentinel.window_minutes` | 120 | yes | post-deploy watch window (and default per-environment `soak_minutes` when `sentinel.environments` is used) |
+| `sentinel.environments` | `[]` | | ordered staged rollout environments (`"dev"` or `{name, soak_minutes?, recheck_minutes?}`; `recheck_minutes` defaults to `30`, `0` disables periodic recheck); empty `[]` uses classic single-window sentinel |
 | `cartography_ttl_days` | 14 | | re-map an area after this many days |
 | `offline` | false | | no tracker, chat or PR writes; used for dry runs. Files are still written |
 | `front_door` | set by the front door | | the command that owns this state (`/factory`); used in resume commands, heartbeat prompts and dispatch prompts |

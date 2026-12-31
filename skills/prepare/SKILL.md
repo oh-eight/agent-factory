@@ -212,10 +212,14 @@ lists this key): record the size the parent gave it.
 Return `S` or `M`: set `ticket.size`, run
 `python3 <this skill's directory>/../pipeline/scripts/light.py decide --run "$FACTORY_HOME/<KEY>"`
 (prints `light` or `full: <reason>`; it records `status.json.light`, and
-a run that is already full stays full), continue to step 9.
+a run that is already full stays full), continue to step 9. Single-repo
+multi-package `M` work (and single-repo `L` work that runs without staged
+migrations/rollouts or when `config.offline` is true) executes via in-run
+wave DAGs (`waves.json` in `spec-task/references/waves.md`), whereas
+cross-repo/cross-service or multi-stage migration `L` and `XL` work splits
+into `train.json` tracker tickets below.
 
-Return `L` or `XL`: the role has written `split.md` and
-`train.proposal.json`. Then:
+Return `L` or `XL` with `split.md` and `train.proposal.json`: Then:
 
 1. Gate `ticket` per `gates.md`, showing `split.md`. Interactive: options
    `go`, `stop`, `other`. Unattended: `stage: gated`, `pending_gate:
@@ -290,6 +294,8 @@ every path absolute (expand `$FACTORY_HOME` and `$HOME` before passing).
 | cartographer | `agents/cartographer.md` | sonnet | `repo`, `area`, `existing_map`, `output` |
 | decomposer | `agents/decomposer.md` | opus | `context`, `intake`, `cartography`, `output_dir` |
 
+Worktree thrift (`pipeline/scripts/waves.py`): `cartographer` and
+`decomposer` are read-only roles and never materialize extra git worktrees.
 `config.json.models` overrides the model. Append
 `{stage: "prepare", role, model, started, ended}` to `costs.json` for
 every spawn and bump `status.json.costs.spawns`. Each role returns under
@@ -297,8 +303,9 @@ every spawn and bump `status.json.costs.spawns`. Each role returns under
 
 ## Harness notes
 
-Without `Agent`: read the role file, follow it in this session as that
-role, write its output file, then continue with the next step. Without
+Without `Agent`, spawn roles via `session.spawn` + `session.wait`
+(`costs.py add --subsession`) when the profile has `## session`, else read
+the role file and follow it inline (`costs.py add --same-session`). Without
 `Skill`: read `spec-task/SKILL.md` and follow it inline at step 10.
 Without `AskUserQuestion`: ask in plain text and stop; the answer arrives
 as an instruction. Capabilities whose profile `tool:` is an MCP tool use

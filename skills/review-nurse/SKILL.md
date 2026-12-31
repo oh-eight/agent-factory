@@ -147,7 +147,9 @@ itself is not dismissed; the reviewer re-reviews.
   replays the pass; the idempotency check in step 3 makes the replay safe).
 - `review.open_items` = unresolved threads whose last comment is not ours,
   plus `disagree` threads, plus `question` threads answered with "needs the
-  author".
+  author". Also record `review.approvals` and `review.required_approvals`
+  (or `review.review_decision`) from `pr.view` so `clock.py` knows whether
+  repository approval requirements are met.
 - Append to `nurse/log.md`:
   `<iso> review pass=<n> new=<k> question=<a> nit=<b> wording=<c> behaviour=<d> disagree=<e> open_items=<o> stage=<stage>`
 - `run.log`: `<iso> nurse review-pass end`. Release the lock.

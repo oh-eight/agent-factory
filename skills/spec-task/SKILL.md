@@ -15,11 +15,13 @@ every claim `built`, and `build/round-N/*`, which the verifiers and the PR
 body read later. The skill names no vendor tool; it asks the profile for
 capabilities (`../pipeline/references/capabilities.md`).
 
-Read before acting: `../pipeline/references/spec-format.md` (the spec shape
-and its lint), `references/build-findings.md`, `references/check-results.md`, `governor.md` (models, budgets, `costs.json`), `gates.md`,
-`harness.md`, `state-schema.md`. Mechanical work is done by the scripts in
-`../pipeline/scripts/` (`python3`, standard library only); run them
-instead of redoing their work by hand.
+Read before acting: `../pipeline/references/spec-format.md` (spec shape and
+lint), `references/rigor.md` (rigor tiers and `steps.*` toggles),
+`references/waves.md` (in-run wave DAGs and worktree thrift),
+`references/build-findings.md`, `references/check-results.md`, `governor.md`
+(models, budgets, `costs.json`), `gates.md`, `harness.md`, `state-schema.md`.
+Run the scripts in `../pipeline/scripts/` (`python3`, stdlib only) instead of
+redoing their work by hand.
 
 ## Setup
 
@@ -35,35 +37,32 @@ LIGHT=$(jq -r '.light == true' "$RUN/status.json")   # true → references/light
 `LIGHT=true` changes steps 2, 3, 5, 6, 7 and 8 as `references/light-path.md`
 says; read it before step 2 and follow its row at each of those steps.
 
-- `SKILL_DIR` is the directory holding this file. Role files are
-  `$SKILL_DIR/agents/<role>.md`; the spec format is
-  `$SKILL_DIR/../pipeline/references/spec-format.md`; the scripts are
+- `SKILL_DIR` holds this file; roles are `$SKILL_DIR/agents/<role>.md`;
   `SCRIPTS="$SKILL_DIR/../pipeline/scripts"`.
-- Load `config.json` with defaults (`config-schema.md`), `profile.md`, and
-  cartography `$FACTORY_HOME/_repos/<owner>-<repo>.md` from
-  `status.repo.remote`. Missing cartography → stop and say `prepare` has
-  not run.
-- Set `stage: spec`, append `<iso> spec start round=N` to `run.log`.
-- Read `status.instructions[]`. Apply what this stage can honour (skip a
-  role, an answer to an open decision for the spec-writer, extra gates) and
-  append `applied: <text>` to `history[]`.
-- Resume rule: every step below names its output file. Skip a step whose
-  output exists and is complete; `$B/summary.md` with `outcome: complete`
-  means the round is done, return at once.
+- Load `config.json` (`config-schema.md`), `profile.md`, and cartography
+  `$FACTORY_HOME/_repos/<owner>-<repo>.md` (`status.repo.remote`; missing →
+  stop and say `prepare` has not run). Resolve `rigor` (`lean`, `standard`,
+  `strict`) and `steps.*` per `references/rigor.md`.
+- Set `stage: spec`, append `<iso> spec start round=N` to `run.log`. Apply
+  `status.instructions[]` (skip a role, decision answers, gates) and append
+  `applied: <text>` to `history[]`.
+- Resume: skip any step whose output file is complete; `$B/summary.md` with
+  `outcome: complete` returns at once.
 - `REPO` is `status.repo.path` (expand `$HOME`), `BRANCH` is
-  `status.branch.name`, `BASE` is `status.repo.base`. If `REPO` is missing,
-  recreate it per `state-schema.md` before anything else.
+  `status.branch.name`, `BASE` is `status.repo.base`; recreate a missing
+  `REPO` per `state-schema.md`.
 
 ## Spawning a role
 
+Resolve isolation per `../pipeline/references/harness.md`: `subagent` (`Agent`
+when `agent: yes`), `subsession` (`session.spawn` + `session.wait` when
+`agent: no` and `## session` is not `none`), else `same-session` (inline).
+
 ```
-Agent(
-  subagent_type: "general-purpose",
-  model: <table below, overridden by config.models[role]>,
-  description: "<role> for <KEY> round <N>",
-  prompt: <full text of $SKILL_DIR/agents/<role>.md>
-          + "\n\n## Inputs\n" + one `- name: /absolute/path or value` line per input
-)
+prompt = <full text of $SKILL_DIR/agents/<role>.md>
+         + "\n\n## Inputs\n" + one `- name: /absolute/path or value` line per input
+# subagent:   Agent(subagent_type="general-purpose", model=<model>, description="<role> for <KEY> r<N>", prompt=prompt)
+# subsession: sid = session.spawn(prompt=prompt, label="<role> for <KEY> r<N>", model=<model>); session.wait(sid)
 ```
 
 | Role | `model` |
@@ -72,15 +71,17 @@ Agent(
 | builder, qa, security, mutation-auditor | opus |
 | ux | sonnet |
 
-Before each call: if `status.costs.spawns + 1 > budget.max_agent_spawns`,
-stop with the valve return (below). After each call:
-`python3 "$SCRIPTS/costs.py" add --run "$RUN" --stage spec --role <role>
---model <model> --started <iso taken before the call>` (appends the
-`costs.json` row and bumps `status.costs`).
-Subagents inherit nothing; every path is absolute, with `$HOME` expanded.
-A role that returns without writing its output file is re-spawned once
-with the line "Your output file is missing; write it first", then counted
-as a failed pass.
+Before each `subagent` or `subsession` batch of `k` roles: if
+`(status.costs.spawns - baseline_spawns) + k > budget.max_agent_spawns`, stop
+with the valve return. After each call: `python3 "$SCRIPTS/costs.py" add --run
+"$RUN" --stage spec --role <role> --model <model> --started <iso>` (pass
+`--subsession` under `subsession`, `--same-session` when inline; add
+`--cost-usd`, `--tokens-in`, `--tokens-out` when reported). Every input path is
+absolute (`$HOME` expanded). Read-only roles (`spec-writer`, `intent-verifier`,
+`spec-critic`, `security`) never create extra worktrees (`references/waves.md`).
+Missing output file → retry once (`Agent`, or `session.send` + `session.wait`
+under `subsession`) with `"Your output file is missing; write it first"`, then
+count a failed pass.
 
 ## Workflow
 
@@ -133,7 +134,7 @@ re-attacks exactly those claims. Track this list instead of the one above:
 - Steps 1, 2, 4, 6 and 7 do not run; write `$B/mutation.md` with
   `skipped: fix lane`.
 
-### 1. spec-writer (foreground)
+### 1. spec-writer (foreground: Agent or session.spawn)
 
 Inputs: `key`, `round`, `mode`, `intake` (`$RUN/intake.md`), `context`
 (`$RUN/context.md`), `sources` (`$RUN/sources/`), `cartography`, `status`
@@ -155,38 +156,34 @@ without looping; the writer folds them in now that the spec is open).
   (`grep -c '— FAIL' round-$((N-1)).md` against the claim count). Ids
   stay stable where the behaviour is the same.
 
-Output: `$RUN/spec.md`, `$RUN/spec-impl-notes.md`.
+Output: `$RUN/spec.md`, `$RUN/spec-impl-notes.md`, and `$RUN/waves.raw.json`
+when 2+ disjoint file groups warrant wave execution (`references/waves.md`).
 
-### 2. intent-verifier ∥ spec-critic (one message, two Agent calls)
+### 2. intent-verifier ∥ spec-critic (parallel: Agent or session.spawn)
 
+Spawn both blind roles in parallel (`Agent` in one message, or two
+`session.spawn` calls on the shared checkout before `session.wait`).
 Intent-verifier inputs: `key`, `round`, `intake`, `context`, `sources`,
 `previous_checks` (`$RUN/intent/checks-round-$((N-1)).md`, or `none` in
-round 1), `output` (`$B/intent-checks.md`). It never receives `spec.md`,
-`spec-impl-notes.md` or a `build/` path; do not mention them in its
-prompt. Its output is written under `$B`, which it never reads; copy it
-out of `build/` as soon as it returns:
-`mkdir -p "$RUN/intent" && cp "$B/intent-checks.md" "$RUN/intent/checks-round-$N.md"`.
-(For a run that predates this copy, make it from
-`build/round-$((N-1))/intent-checks.md` before the spawn.)
+round 1), `output` (`$B/intent-checks.md`). Never pass or mention `spec.md`,
+`spec-impl-notes.md` or any `build/` path; copy its output out at once:
+`mkdir -p "$RUN/intent" && cp "$B/intent-checks.md" "$RUN/intent/checks-round-$N.md"`
+(backfill from `build/round-$((N-1))/intent-checks.md` if an older run lacks it).
 
 Spec-critic inputs: `key`, `round`, `spec`, `cartography`, `format`,
+`waves` (`$RUN/waves.raw.json` or `$RUN/waves.json`, else `none`),
 `output` (`$B/spec-critique.md`).
 
-When both files exist, the skill diffs intent checks against claims:
+When both files exist, diff intent checks against claims:
 
 ```bash
 python3 "$SCRIPTS/spec.py" ic-diff --checks "$B/intent-checks.md" --spec "$RUN/spec.md" \
-  --previous "$RUN/build/round-$((N-1))/intent-checks.md"     # N > 1, first run of the round only
-# prints the ICs the spec does not cite yet, one per line,
-# then "IC-n reworded" for a cited id whose first line changed since last round
+  --previous "$RUN/build/round-$((N-1))/intent-checks.md"     # N > 1, first run only
 ```
 
-A reworded id is judged like an uncited one (the citation may mean last
-round's check). Re-runs after a revise pass leave out `--previous`.
-
-For every uncited IC, read the check and judge: an existing claim covers
-it (record `covered by C<n>`), a `## Non-goals` line covers it, or it is a
-GAP. Write `$B/intent-gaps.md`:
+Uncited and `"IC-n reworded"` ids are judged alike (re-runs after `revise`
+omit `--previous`): covered by an existing claim (`covered by C<n>`), covered
+by `## Non-goals`, or `GAP`. Write `$B/intent-gaps.md`:
 
 ```markdown
 # Intent gaps: KEY — round N
@@ -217,20 +214,18 @@ Output: `$B/intent-checks.md`, `$B/intent-gaps.md`, `$B/spec-critique.md`.
 S="$RUN/spec.md"
 python3 "$SCRIPTS/spec.py" lint "$S"     # one line per problem, exit 1 when any
 python3 "$SCRIPTS/spec.py" freeze --run "$RUN" --round "$N"   # N > 1, not in mode respec
+[ -f "$RUN/waves.raw.json" ] && python3 "$SCRIPTS/waves.py" normalise \
+  --in "$RUN/waves.raw.json" --out "$RUN/waves.json" --spec "$S"
 ```
 
-The lines are listed in `spec-format.md` (`NO CLAIMS`,
-`INCOMPLETE C3 missing bounds, check`, `DUPLICATE C3`, `NO HOW TO RUN`,
-`SOURCE IN VERIFY <path>`; `FROZEN C12 source "…"` for a claim added
-after round 1 that no finding sent back and no instruction asked for).
-Any output → spawn the spec-writer
-(`mode: revise`, `lint` input holding the output) once; still failing →
-fix the mechanical part yourself (never invent a claim, a bound or a
-check; delete a claim that is still frozen and name it in a
-`## Non-goals` line and in `summary.md` `## Open`) and record it in the
-Changelog. Then
-`cp "$S" "$RUN/history/spec-round-$N.md"`; the next verification round
-compares against this snapshot to find the claims that changed.
+Lines (`spec-format.md`, `references/waves.md`): `NO CLAIMS`, `INCOMPLETE …`,
+`DUPLICATE …`, `NO HOW TO RUN`, `SOURCE IN VERIFY <path>`, `FROZEN C12 source "…"`,
+or `waves.py` rules (`OVERLAP`, `MAX_FILES`, `DEFERRED_TESTS`, `CYCLE`, `UNKNOWN_CLAIM`). Any
+output → spawn `spec-writer` (`mode: revise`, `lint` input) once; still
+failing → fix mechanical formatting only (never invent a claim, bound or
+check; delete a still-frozen claim and list it in `## Non-goals` and
+`summary.md` `## Open`) and update `## Changelog`. Copy
+`cp "$S" "$RUN/history/spec-round-$N.md"` for next round's delta diff.
 
 Output: `$RUN/history/spec-round-N.md`.
 
@@ -243,12 +238,23 @@ Interactive → `AskUserQuestion` (`go`, `stop`, `other`). Unattended →
 resume command, release the lock, exit. The gate does not repeat for the
 same round unless `spec.md` changed since (compare with the snapshot).
 
-### 5. builder (foreground)
+### 5. builder (foreground, or wave DAG per `references/waves.md`)
 
 Inputs: `key`, `round`, `mode: build`, `spec`, `impl_notes`, `context`,
-`cartography`, `critique`, `repo`, `branch`, `base`, `previous_report`
+`cartography`, `critique`, `repo`, `branch`, `base`, `package` (`none` for
+one package, or the package JSON in wave runs), `previous_report`
 (`$RUN/build/round-$((N-1))/builder.md` or `none`), `output`
-(`$B/builder.md`).
+(`$B/builder.md`, or `$B/builder-<ID>.md` merged into `$B/builder.md`).
+When `$RUN/waves.json` has 2+ actionable packages, run the wave loop in
+`references/waves.md`: `waves.py next` → `waves.py seed-wave` + parallel
+builders on `<branch>-wave-<id>` in `$RUN/waves/wt-<id>` → `waves.py mark
+--status done` → once all are `done`, `python3 "$SCRIPTS/waves.py"
+consolidate --run "$RUN" --repo "$REPO" --target-branch "$BRANCH" --base
+"$BASE" --round "$N"` (exit `0` updates `$BRANCH` for one PR when
+`steps.split_pr` is `false` or `split_pr.py` slicing when `true` and prunes
+wave worktrees; exit `2` writes `$B/consolidation-conflicts.json` → spawn
+`builder` `mode: consolidate` writing `$B/builder-consolidate.md`, counting
+toward `budget.max_inner_passes`).
 
 Afterwards, in `REPO`:
 
@@ -257,28 +263,28 @@ git fetch origin "$BRANCH" 2>/dev/null
 git log "origin/$BRANCH..HEAD" --oneline     # must print nothing
 ```
 
-Output present but pushes missing → `git push -u origin "$BRANCH"`
-yourself, once; still failing → record a `push` gap and continue only when
-`status.repo.remote` is empty (a local-only toy), otherwise the valve
-return. Record `status.branch.pushed_sha`.
+Output present but pushes missing → `git push -u origin "$BRANCH"` once;
+still failing → record a `push` gap and continue only when
+`status.repo.remote` is empty (a local-only toy), else return the valve.
+Record `status.branch.pushed_sha`.
 
-Read `## Decisions needed` and `## Not done`. A non-empty
-`## Decisions needed` is the valve condition the pipeline watches for:
-write `summary.md` with `outcome: blocked`, leave `stage: spec`, return
-with `valve: decision needed — <one line>`. `## Not done` without a
-decision → counts as blocking findings for step 9.
-
-`## Spec problems` from the builder go to the spec-writer (`mode: revise`,
-input `builder_report`) before step 6 when they make a claim unbuildable
-as written; cosmetic ones wait for the next round's delta.
+Read `## Decisions needed` and `## Not done`. Non-empty `## Decisions needed`
+trips the valve: write `summary.md` (`outcome: blocked`), keep `stage: spec`,
+return `valve: decision needed — <one line>`. `## Not done` without a
+decision counts as blocking findings for step 9. `## Spec problems` that make
+a claim unbuildable as written go to `spec-writer` (`mode: revise`, input
+`builder_report`) before step 6; cosmetic ones wait for next round's delta.
 
 Output: `$B/builder.md`.
 
-### 6. qa ∥ security ∥ ux (one message)
+### 6. qa ∥ security ∥ ux (parallel: Agent or session.spawn)
 
-First write the diff the reviewers share:
+First write the shared diff:
 `git -C "$REPO" diff "$BASE...HEAD" > "$B/diff.patch"` and
 `git -C "$REPO" diff --name-only "$BASE...HEAD" > "$B/changed-files.txt"`.
+Under `subsession`, `qa` is the only role mutating `$REPO`'s git index while
+`security` reads `$B/diff.patch` and `ux` writes to `$B/shots/`, so all active
+roles may spawn in parallel (`harness.md`).
 
 - qa inputs: `key`, `round`, `mode: test`, `spec`, `context`,
   `cartography`, `repo`, `branch`, `base`, `builder_report`,
@@ -287,84 +293,69 @@ First write the diff the reviewers share:
   `diff` (`$B/diff.patch`), `repo`, `base`, `output` (`$B/security.md`).
 - ux inputs: `key`, `round`, `spec`, `sources`, `context`, `profile`,
   `repo`, `changed_files`, `shots` (`$B/shots/`), `output` (`$B/ux.md`).
-  Spawn ux only when `grep -q '^- type: ux' spec.md` or
+  When `steps.ux` is `false`, write `skipped: steps.ux=false` to `$B/ux.md`.
+  Otherwise spawn ux only when `grep -q '^- type: ux' spec.md` or
   `changed-files.txt` matches cartography's frontend patterns (fallback:
-  `\.(tsx|jsx|vue|svelte|css|scss|html)$`). Otherwise write `$B/ux.md`
-  with one line: `skipped: no ux claims and no frontend files`.
+  `\.(tsx|jsx|vue|svelte|css|scss|html)$`); else write
+  `skipped: no ux claims and no frontend files` to `$B/ux.md`.
 
-After qa returns, confirm its tests are pushed the same way as step 5.
+After qa returns, confirm its tests are pushed as in step 5.
 
 Output: `$B/qa.md`, `$B/security.md`, `$B/ux.md`.
 
 ### 7. Mutation
 
-Skip when `config.mutation` is `false` (write `$B/mutation.md` with
-`skipped: config.mutation=false`). Otherwise record
-`git -C "$REPO" status --porcelain > /tmp/before.txt`, then, unless
-cartography or the profile names a mutation tool, run the mechanical mutants:
+Re-resolve `rigor` if `spec.md` gained a `type: security` claim (`references/rigor.md`).
+Skip when `config.mutation` or `steps.mutation` is `false` (`$B/mutation.md`:
+`skipped: steps.mutation=false`), or when `rigor` is `lean` and
+`steps.mutation` was not explicitly enabled (`skipped: rigor=lean`).
+Otherwise record `git -C "$REPO" status --porcelain > /tmp/before.txt` and,
+unless cartography or the profile names a mutation tool, run:
 
 ```bash
 python3 "$SCRIPTS/mutate.py" --repo "$REPO" --since "<since>" \
   --test-cmd "<the `command:` line under qa.md '## Tests run'>" \
   --scratch "$B/mutants" --out "$B/mutants/mutate.json" --md "$B/mutation.md" \
-  --key "$KEY" --round "$N" --max 20 --max-minutes 60   # --setup "<install command>" when the tests need one
+  --key "$KEY" --round "$N" --max 20 --max-minutes 60   # --setup "<install command>" when needed
 ```
 
-Start it in the background (`run_in_background`, or `&` with its exit code
-saved to `$B/mutants/exit`) and do step 8 while it runs: the burn-in of
-`qa.md`'s tests, a `fix-flaky` pass, and both `baseline.py` commands. They
-use `$REPO` and their own scratch worktree; `mutate.py` uses only its
-own, at the head it started from, so neither disturbs the other. Come
-back here when it exits. A commit made meanwhile (a `fix-flaky` pass)
-changes only tests, which the next round's narrowed mutation covers.
-Without background jobs, run step 7 then step 8 as written.
-
-`mutate.json` is rewritten after every mutant. A run that was killed (`problem` starts `incomplete:`) or
-hit the time limit resumes when the same command runs again, skipping the mutants already recorded. Resume once.
-
-`<since>`: the base sha in round 1; later the `head` in the newest earlier `build/round-*/mutants/mutate.json`
-without a `problem` (none → the base sha), so only lines added since that run are mutated. Each scratch worktree
-is a full checkout: the script uses four, or one above 20,000 tracked files; `--jobs <n>` overrides it.
+Run it in the background (`run_in_background`, or `&` saving exit to
+`$B/mutants/exit`) while step 8 runs; each uses its own worktrees at the
+head it started from (`mutate.py` uses 4, or 1 above 20,000 tracked files;
+`--jobs <n>` overrides). `<since>` is the base sha in round 1, else `head`
+from the newest clean `build/round-*/mutants/mutate.json` (fallback: base
+sha). An interrupted run (`problem` starting `incomplete:` or time limit)
+resumes once when re-invoked with the same command.
 
 | Exit | Meaning | Next |
 |---|---|---|
-| 0 | every mutant killed | `mutation.md` is final; no auditor |
-| 1 | survivors, written with `- claim: unjudged` | spawn the auditor with `mode: judge`, `mechanical: $B/mutants/mutate.json` |
-| 2 | no added line has a mechanical mutant | round 1: spawn the auditor with `mode: full`, `mechanical: none`; later rounds: nothing new to mutate, `mutation.md` is final |
-| 3 | no scratch worktree, the tests fail there, a mutant could not be run or applied, or the time limit stopped it (the result is incomplete) | every round: spawn the auditor with `mode: full`; `mechanical: $B/mutants/mutate.json` when it lists mutants that ran (it skips them), else `none`; note the script's `problem` in `summary.md` `## Open` |
+| 0 | every mutant killed | `strict`: spawn auditor `mode: full`, `mechanical: $B/mutants/mutate.json`; else `mutation.md` is final |
+| 1 | survivors (`- claim: unjudged`) | spawn auditor `mode: judge`, `mechanical: $B/mutants/mutate.json` (`strict`: also semantic hand mutants) |
+| 2 | no added mechanical mutant | `strict` or round 1: spawn auditor `mode: full`, `mechanical: none`; else `mutation.md` is final |
+| 3 | setup/test/apply error or time limit | spawn auditor `mode: full`, `mechanical: $B/mutants/mutate.json` if any ran else `none`; note `problem` in `summary.md` `## Open` |
 
-Auditor inputs: `key`, `round`, `spec`, `cartography`, `repo`, `base`,
+Auditor (`Agent` or `session.spawn`, sequential on `$REPO`) inputs: `key`, `round`, `spec`, `cartography`, `repo`, `base`,
 `qa_report`, `scratch` (`$B/mutants/`), `max_mutants: 10`, `output`
-(`$B/mutation.md`), `mode`, `mechanical`. In `full` mode it uses the
-mutation tool named by cartography or the profile when there is one, else
-up to 10 hand mutants in a scratch copy. In `judge` mode it only assigns
-each survivor to a claim or marks it equivalent.
+(`$B/mutation.md`), `mode`, `mechanical`. Afterwards verify
+`git -C "$REPO" status --porcelain | diff - /tmp/before.txt` is empty
+(else `git -C "$REPO" checkout -- . && git -C "$REPO" clean -fd -- <new paths>`
+and note `auditor left the tree dirty` in `summary.md` `## Open`). Non-equivalent
+survivors trigger qa (`mode: kill-survivors`, `findings: $B/mutation.md`,
+`output: $B/qa-kill.md`); survivors qa flags as real bugs go to step 9.
+When `qa-kill.md` exists, burn in only its tests and re-run the first
+`baseline.py` command once.
 
-Afterwards `git -C "$REPO" status --porcelain | diff - /tmp/before.txt`
-must be empty; if not, `git -C "$REPO" checkout -- .` and
-`git -C "$REPO" clean -fd -- <paths that appeared>`, and note
-`auditor left the tree dirty` in `summary.md` `## Open`. Survivors appear
-in `mutation.md` as QA findings; the ones the judge calls equivalent are
-gone from it and need no test. If any remain: spawn qa with
-`mode: kill-survivors`, `findings: $B/mutation.md`, `output: $B/qa-kill.md`.
-Survivors qa reports as real bugs (the mutant is behaviour the spec wants
-and the code gets wrong) become blocking findings for step 9.
-
-Output: `$B/mutation.md`, optionally `$B/qa-kill.md`. When `qa-kill.md`
-exists, burn in only its tests (step 8, second table) and re-run the first
-`baseline.py` command once; nothing else in step 8 is repeated.
+Output: `$B/mutation.md`, optionally `$B/qa-kill.md`.
 
 ### 8. Flake burn-in and scripted checks
 
-Take the test ids from `## Tests added or changed` in `qa.md` (and
-`qa-kill.md`). For each, run cartography's single-test command
-`config.burn_in_runs` times (default 5), or cartography's flake-check
-command once when it names one. A run passes only when the test itself
-ran and passed (a JSON reporter's pass count, not the exit code), and a
-name filter is a regular expression in most runners: escape
-`+ ( ) [ ] ? * . | ^ $` in the test name first (`spec-format.md`, "check").
-A test that passes 0 of its runs is a filter problem until a run with the
-escaped name shows otherwise. Write `$B/burn-in.md`:
+Burn-in count `K` per `references/rigor.md`: `min(burn_in_runs, 2)` in
+`lean`, `max(burn_in_runs, 5)` in `strict`, `config.burn_in_runs` (default
+5) in `standard`. For each test id in `## Tests added or changed` of
+`qa.md` (and `qa-kill.md`), run cartography's single-test command `K` times
+(or its flake-check command once). Verify the test itself ran and passed,
+escaping `+ ( ) [ ] ? * . | ^ $` in regex name filters (`spec-format.md`).
+Write `$B/burn-in.md`:
 
 ```markdown
 # Burn-in: KEY — round N
@@ -376,12 +367,11 @@ runs per test: 5   tests: 7   stable: 7   flaky: 0
 - repro: <command> ×5  observed: 3/5 pass  expected: 5/5
 ```
 
-Any flaky test → spawn qa with `mode: fix-flaky`, `findings: $B/burn-in.md`,
-`output: $B/qa-flaky.md`, then re-run the burn-in for the tests it touched
-and append a second table. If qa reports the cause is non-deterministic
-production code, the finding is routed to the builder in step 9.
+Flaky test → spawn qa (`mode: fix-flaky`, `findings: $B/burn-in.md`,
+`output: $B/qa-flaky.md`), re-burn touched tests and append a second table;
+production non-determinism routes to step 9.
 
-Then run every claim's `check:` at the pushed head:
+Then run the claims' `check:` commands (`references/check-results.md`):
 
 ```bash
 python3 "$SCRIPTS/baseline.py" --spec "$RUN/spec.md" --repo "$REPO" \
@@ -390,20 +380,17 @@ python3 "$SCRIPTS/baseline.py" --spec "$RUN/spec.md" --repo "$REPO" --setup \
   --red-at "<base sha>" --scratch "$B/red" --out "$RUN/verification/red.json"
 ```
 
-Read the results as `references/check-results.md` says: a failed check
-is a blocking finding for step 9, a wrong, vacuous or slow command goes
-to the spec-writer, and a dirty tree is restored first. The verifiers
-start from these checks; a claim that cannot pass its own check is not
-ready for them.
+In `lean`, `--red-at` is needed only when a scriptable claim sets
+`cover: exhaustive`; in `strict`, `--red-at` is mandatory and any non-negative
+claim check still passing at the base commit blocks closing the round.
+Failed checks go to step 9; broken, vacuous or dirty checks go to
+`spec-writer` after restoring the tree.
 
 Output: `$B/burn-in.md`, `$B/checks.json`.
 
 ### 9. Route findings
 
-Collect every finding block from `qa.md`, `qa-kill.md`, `security.md`,
-`ux.md`, `mutation.md` (survivors not killed), `burn-in.md`, failed
-checks from step 8, plus builder `## Not done` rows. Blocking means `blocking: yes`
-(`references/build-findings.md`). Non-blocking → append to `$B/deferred.md`:
+Filter report findings via `python3 "$SCRIPTS/waves.py" filter-findings --run "$RUN" [--package "$ID"] --in <report> --out <report> --log "$B/filtered-findings.json" --pre-pr` (`references/waves.md`) so sibling-package-only and pre-PR procedural false positives move to `## Filtered out of scope`. Collect remaining finding blocks from `qa.md`, `qa-kill.md`, `security.md`, `ux.md`, `mutation.md` (survivors not killed), `burn-in.md`, failed checks from step 8, plus builder `## Not done` rows (`blocking: yes` per `references/build-findings.md`). Non-blocking → append to `$B/deferred.md`:
 
 ```markdown
 # Deferred: KEY — round N
@@ -473,13 +460,14 @@ Shape, role tokens and the blocking rule: `references/build-findings.md`.
 
 ## Harness notes
 
-See `../pipeline/references/harness.md`. Without `Agent`, run the roles
-inline in the order above, acting as that role with only its inputs in
-mind; write each role's output file before starting the next. The
-intent-verifier still must not read `spec.md`: run it before opening the
-spec in that session or in a fresh session. Record each inline role with
-`costs.py add … --same-session`. Without
-`AskUserQuestion`, the gate is a plain question in the reply, then stop.
+Full 3-tier dispatch and worktree concurrency rules live in
+`../pipeline/references/harness.md`. With `agent: no` and `## session` active,
+spawn every role via `session.spawn` + `session.wait` (`costs.py add
+--subsession`), keeping single-repo git writers sequential on `$REPO` and wave
+builders isolated in `$RUN/waves/wt-<id>`. Only when both `agent: no` and
+`subsession: none` hold, run roles inline in order (`costs.py add
+--same-session`), running `intent-verifier` before opening `spec.md`. Without
+`AskUserQuestion`, ask in plain text and stop.
 
 ## Hard rules
 

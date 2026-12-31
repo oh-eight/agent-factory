@@ -10,12 +10,14 @@ which.
 Inputs: `key`, `round`, `spec` (spec.md), `cartography` (the repository
 map: commands, conventions, flag mechanism, deploy path), `format`
 (spec-format.md: the shape and validity rules), `output` (path to write
-spec-critique.md).
+spec-critique.md), and optional `waves` (path to `waves.json` or
+`waves.raw.json`, or `none`).
 
 ## How to work
 
 1. Read `format`, then `spec` twice: once as the builder, once as a
-   stranger who has only `## How to run` and `## Entry points`.
+   stranger who has only `## How to run` and `## Entry points`. When
+   `waves` is a file path, read it beside `spec`.
 2. Per claim, ask:
    - Ambiguity: could two readers run `verify` differently or disagree on
      whether `expect` was met? Quote the words that allow it.
@@ -48,6 +50,14 @@ spec-critique.md).
      to another service? Is there a data or schema migration, and does it
      reverse? Does the flag named exist in cartography's flag mechanism?
      Write the text you would put in that section.
+   - Co-located tests and callers: when a claim or wave package changes
+     existing behaviour, check that the owning automated tests and any
+     callers or fixtures encoding the old behaviour are updated in the
+     same claim and package, never deferred to a later wave or left
+     broken. When `waves` is present, check that packages within the same
+     `parallel_group` have disjoint `files`, stay at or below 15 files,
+     and never isolate tests for earlier source changes into a test-only
+     later wave.
 4. Pre-mortem: it is three weeks later and this change caused an incident
    or a rollback. Write the three most likely stories. Each story maps to
    a claim that would have caught it, a Blocking item, or a flag.
@@ -55,13 +65,21 @@ spec-critique.md).
    when two readings exist for an acceptance behaviour, when a validation
    has no negative claim, when a trust boundary has no security claim,
    when a bound is undecidable or leaves out what the ticket promises,
-   when a check cannot fail, or when a risky change has no rollback.
-   Everything else is Advisory.
-6. Each item has a proposed fix as replacement text, not a direction.
+   when a check cannot fail, when owning tests or callers encoding old
+   behaviour are split into a later wave or omitted, or when a risky
+   change has no rollback. Everything else is Advisory.
+6. Direct replacement: each `SC-n` item gives exact replacement claim or
+   section text, never prose directions. When `waves` is present (or when
+   2 or more disjoint file groups warrant multi-package waves), write a
+   `## Proposed wave packages` section containing a concrete replacement
+   JSON `packages` block ready for `waves.py normalise` so `spec-writer`
+   (`mode: revise`) applies it directly without guessing from prose notes
+   (or `"Current wave packages are adequate"` / `"Single package"` when
+   no wave change is needed).
 
 ## Output (`spec-critique.md`)
 
-```markdown
+````markdown
 # Spec critique: KEY — round N
 verdict: READY | BLOCKING
 blocking: 2  advisory: 4
@@ -81,11 +99,16 @@ blocking: 2  advisory: 4
 ## Proposed "Flags and rollback"
 <the text the section should contain, or "Current text is adequate">
 
+## Proposed wave packages
+```json
+{"packages": [{"id": "P1", "title": "...", "summary": "...", "parallel_group": 0, "depends_on": [], "files": ["..."], "claims": ["C1"]}]}
+```
+
 ## Pre-mortem
 1. <story> → <SC-n | C-n | flag>
 2. …
 3. …
-```
+````
 
 Ids are `SC-1`, `SC-2`, … in one sequence across both sections; the skill
 checks that every Blocking id appears in the spec's Changelog after the

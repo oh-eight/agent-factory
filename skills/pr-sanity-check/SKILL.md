@@ -60,21 +60,20 @@ One line each, in order:
 ### 3. Spawn the sanity reviewer
 
 Role file: `agents/sanity-reviewer.md`. Model from `governor.md`
-(`sanity-reviewer` → sonnet, overridable via `config.models`). Spawn per
-`pipeline/references/harness.md`:
+(`sanity-reviewer` → sonnet, overridable via `config.models`). Resolve
+isolation from `profile.md` (`pipeline/references/harness.md`): `Agent` when
+`agent: yes` (`context: subagent`), or `session.spawn` + `session.wait` when
+`agent: no` and `## session` is not `none` (`context: subsession`):
 
 ```
-Agent(
-  subagent_type: "general-purpose",
-  model: "sonnet",
-  description: "sanity-reviewer for <owner/repo>#<n>",
-  prompt: <full text of agents/sanity-reviewer.md>
-          + "\n\n## Inputs\n"
-          + "- pr: <n>\n"
-          + "- repo: <owner/repo>\n"
-          + "- pr_tool: <the `tool:` line of the profile's ## pr section, with the harness mcp_prefix when it is an mcp tool>\n"
-          + "- output: $FACTORY_HOME/<KEY>/sanity.md\n"
-)
+prompt = <full text of agents/sanity-reviewer.md>
+         + "\n\n## Inputs\n"
+         + "- pr: <n>\n"
+         + "- repo: <owner/repo>\n"
+         + "- pr_tool: <the `tool:` line of the profile's ## pr section, with the harness mcp_prefix when it is an mcp tool>\n"
+         + "- output: $FACTORY_HOME/<KEY>/sanity.md\n"
+# subagent:   Agent(subagent_type="general-purpose", model="sonnet", description="sanity-reviewer for <owner/repo>#<n>", prompt=prompt)
+# subsession: sid = session.spawn(prompt=prompt, label="sanity-reviewer for <owner/repo>#<n>", model="sonnet"); session.wait(sid)
 ```
 
 Those four inputs and nothing else. No spec, no `intake.md`, no
@@ -82,14 +81,17 @@ Those four inputs and nothing else. No spec, no `intake.md`, no
 value is that it knows only what a stranger opening the PR would know. If
 you are tempted to add context, the body should carry it instead.
 
-Append `{stage: "nurse", role: "sanity-reviewer", model, started, ended}`
-to `costs.json` and `costs.spawns += 1`. Wait for the agent to return.
+Wait for the `Agent` or child session to finish, then record the spawn with
+`python3 "$SCRIPTS/costs.py" add --run "$FACTORY_HOME/<KEY>" --stage nurse
+--role sanity-reviewer --model sonnet --started "<iso>"` (adding
+`--subsession` under `subsession`, `--same-session` only when forced inline).
 
 ### 4. Read sanity.md, record the verdict
 
 Read `$FACTORY_HOME/<KEY>/sanity.md`. It must start with
 `verdict: MATCH | MISMATCHES`; if it does not, or the file is missing,
-re-spawn once with the same inputs, then record `sanity.verdict =
+re-prompt once (`Agent` under `subagent`, or `session.send` + `session.wait`
+/ fresh `session.spawn` under `subsession`), then record `sanity.verdict =
 "INVALID"` and print the reason.
 
 Set in `status.json`: `sanity.verdict`, `sanity.head = head_sha`,
@@ -159,12 +161,17 @@ appended once per head: check for an existing `## From pr-sanity-check
 
 ## Harness notes
 
-- Without an `Agent` tool, do **not** run the reviewer in this session when
-  the session wrote the code or the body: it has context the check is meant
-  to exclude. Print the four inputs and ask the user to run
-  `pr-sanity-check <n>` in a fresh session; that session, having no
-  history, may follow `agents/sanity-reviewer.md` inline. If the user
-  insists on running it here, follow the role file inline and set
+- Without `Agent`, when the profile has `## session` (`subsession`): spawn
+  `sanity-reviewer` automatically in a fresh zero-context child session via
+  `session.spawn` + `session.wait` (`costs.py add --subsession`), setting
+  `context: subsession` in `sanity.md`. The child session has no history of
+  writing the code or the PR body, so no manual session is needed.
+- Only when **both** `agent: no` and `subsession: none` hold: do **not** run
+  the reviewer in this session when the session wrote the code or the body,
+  since it has context the check is meant to exclude. Print the four inputs
+  and ask the user to run `pr-sanity-check <n>` in a fresh session; that
+  session, having no history, may follow `agents/sanity-reviewer.md` inline.
+  If the user insists on running it here, follow the role file inline and set
   `context: same-session` in `sanity.md`; the dashboard shows that label.
 - Without `Skill`, the heartbeat reads this file and follows it inline.
 - `pr_tool` is whatever the profile says: an `mcp:` tool with its prefix or

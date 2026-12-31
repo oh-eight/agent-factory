@@ -51,6 +51,7 @@ the family is decided by the tool name, not the server.
 | knowledge search | `*handbook*`, `glean_*`, `*knowledge*` | knowledge | any search with a one-word query |
 | design system | `*design_system*`, `*components_list*`, `*tokens_data*` | design | the components listing |
 | dispatcher | `create_thread` + `create_session` + `get_session_status` | dispatch | `list_threads` |
+| session runner | `create_session` + `wait_for_session` + `get_session_status` (+ `send_session_message`) | session; sets `subsession: mcp:create_session+wait_for_session` under `## Harness` | `list_sessions` (limit 1) or `unknown` |
 
 Run the probe once per family found. A probe that returns normally sets
 `auth: ok`; an auth error sets `auth: missing`; any other error or no probe
@@ -115,6 +116,12 @@ Fixed choices the agnostic profile always makes:
   `pr.branch_prefix` is `config.branch_prefix` or `<git user.name slug>/`.
 - `dispatch` is `builtin:worktree+Agent` when the harness has `Agent` and
   git is present, else the dispatcher family, else `none`.
+- `## Harness` `subsession:` is `mcp:create_session+wait_for_session` when
+  the `session runner` MCP family is found, else `none`; `## session` uses
+  the same `tool:` (with `ops:` `status: mcp:get_session_status` and
+  `send: mcp:send_session_message` when present), else `none` (list a gap
+  under `## Gaps` only when `agent: no` as well, since `Agent` already gives
+  `subagent` isolation).
 - `voice` is `builtin:prose`.
 - `tracker` is never `none`: the fallback is `file` (see `file-tracker.md`).
 - `ci.flake_patterns` points at `build-nurse/references/flake-patterns.md`
@@ -196,6 +203,7 @@ generated: 2026-10-21T02:10:00Z  by: /factory  harness: claude-code
 ## Harness
 mcp_prefix: mcp__hub__
 agent: yes
+subsession: none
 skill: yes
 loop: yes
 tools_present: gh kubectl aws docker rg
@@ -270,6 +278,9 @@ tool: mcp:rootly_list_incidents
 
 ## dispatch
 tool: builtin:worktree+Agent
+
+## session
+tool: none
 
 ## knowledge
 tool: mcp:glean_search
