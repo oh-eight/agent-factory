@@ -1114,7 +1114,7 @@ def cmd_lint(run, a):
 
 def kind_of(fields):
     """The kind of a finding: what it did, else what the reviewer named, else None."""
-    impact, kind = fields.get("impact", "").strip(), fields.get("kind", "").strip()
+    impact, kind = fields.get("impact", "").strip(), (fields.get("kind") or "").strip()  # None in findings.json
     if impact in IMPACTS or kind in calibratelib.KINDS:
         return impact if impact in IMPACTS else kind
     return "test-gap" if fields.get("category", "").strip() == "test-gap" else None
@@ -1122,7 +1122,7 @@ def kind_of(fields):
 
 def always_fixed(fields):
     """Whether no rule of the person's applies: it did harm, or it is a serious security problem."""
-    kind, security = kind_of(fields), "security" in (fields.get("category", "").strip(), fields.get("kind", "").strip())
+    kind, security = kind_of(fields), "security" in (fields.get("category", "").strip(), (fields.get("kind") or "").strip())
     return kind in IMPACTS or (security and fields.get("severity", "").strip() == "high")
 
 

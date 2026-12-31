@@ -1570,6 +1570,36 @@ class CalibrateTest(Rounds):
         self.run_ok("answer", "--home", self.home, "--kind", "layout", "--say", "no")
         self.assertNotIn("calibrate yes", self.dashboard()[1])
 
+    def test_a_reviewer_finding_without_a_kind_does_not_stop_the_next_round(self):
+        self.play(1, [("C1", "c1-off", {"kind": "layout"})],
+                  reviews={"ux.md": "### F-1-ux-1  fingerprint: c1-focus\n- claim: C1  category: spec-gap  severity: low\n- repro: x\n"})
+        self.play(2, [("C1", "c1-off-2", {"kind": "layout"})])
+        self.assertEqual(self.last_triage["loop"] + self.last_triage["open"] + self.last_triage["limit"], ["F-2-1"])
+
+    def test_replaying_a_run_under_opposite_rules(self):
+        self.play(1, [("C1", "c1-off", {"kind": "layout"}), ("C3", "c3-word", {}), ("C5", "c5-gone", {"impact": "data-loss"})],
+                  reviews={"ux.md": "### F-1-ux-1  fingerprint: c1-focus\n- claim: C1  category: implementation-bug  severity: low\n- repro: x\n"})
+        self.play(2, [("C1", "c1-off-2", {"kind": "layout"})])
+        self.given(("A-1", "layout", "list"), ("A-2", "wording", "list"))
+        paths = []
+        for name, rules in (("a", "- layout: fix\n- wording: ignore\n- accessibility: list\n"),
+                            ("b", "- layout: ignore\n- wording: fix\n- accessibility: fix\n")):
+            paths.append(os.path.join(self.tmp, name + ".md"))
+            write(paths[-1], rules)
+        kinds = os.path.join(self.tmp, "kinds.json")
+        write(kinds, json.dumps({"c3-word": "wording", "c1-focus": "accessibility"}))
+        everything = lambda: {p: read(p) for p in glob.glob(os.path.join(self.home, "**", "*"), recursive=True) if os.path.isfile(p)}
+        before = everything()
+        r = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "benchmark", "replay_rules.py"), self.run_dir, "--kinds", kinds,
+                            "--rules", paths[0], "--rules", paths[1], "--json"], stdout=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(r.returncode, 0)
+        a, b = json.loads(r.stdout)
+        self.assertEqual([x["loop"] for x in a["rounds"]], [["F-1-1", "F-1-3"], ["F-2-1"]])
+        self.assertEqual([x["loop"] for x in b["rounds"]], [["F-1-2", "F-1-3", "F-1-ux-1"], []])
+        self.assertEqual((a["rounds"][0]["limit"], a["rounds"][0]["ignored"]), (["F-1-ux-1"], ["F-1-2"]))
+        self.assertEqual((a["signals"], a["against"], b["against"]), (2, 2, 2))
+        self.assertEqual(everything(), before)
+
 
 class ClaimLintTest(Base):
     """What a claim may say about where it comes from and what it may promise."""
