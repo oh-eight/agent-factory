@@ -31,6 +31,9 @@ the same mechanics below and are always on.
   on an `escalated` run it calls `costs.py rebase` and advances to `prepare`
   round `N+1`; on a `stopped` run it reopens `prepare`), then enters
   `pipeline KEY`.
+- `clock.py` logs the answer (`go`, `stop`, `single`) in `decisions.jsonl`.
+  A gate passed in an interactive session without `clock.py` is logged with
+  `decisions.py add --by human --topic gate --ref <name>`.
 - `<front door> KEY stop` sets `stage: stopped`. The heartbeat skips it.
   `go` reopens it.
 - An instruction left while gated (`<front door> KEY <text>`) is applied by

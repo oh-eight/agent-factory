@@ -1730,7 +1730,7 @@ def record_packages(run_dir, raw_data, doc, group_count):
     why = raw_data.get("why") if isinstance(raw_data, dict) else None
     n = len(doc["packages"])
     decisionlib.log(
-        run_dir, "spec", "agent", role="spec-writer", ref="packages", replace=True,
+        run_dir, "spec", "agent", role="spec-writer", topic="packages", replace=True,
         round_n=decisionlib.load_status(run_dir).get("round"), question="One package or several?",
         choice="one package" if n == 1 else "%d packages in %d wave%s: %s" % (
             n, group_count, "" if group_count == 1 else "s", ", ".join(p["id"] for p in doc["packages"])),

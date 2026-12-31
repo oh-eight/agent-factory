@@ -79,7 +79,10 @@ and the dashboard use the same limits. Used amounts, each less its
   (`builder-fix-*.md`, `builder-consolidate*.md`) and its
   `fix-pass-*.md` files.
 
-A run exactly at a limit does not trip.
+A run exactly at a limit does not trip. `clock.py burst --apply` logs a trip
+in `decisions.jsonl` with its reasons, and `clock.py` logs the answer the run
+resumes on. A budget raised by an answer is logged where it is applied
+(`decisions.py add --by human --topic budget --ref <key>`).
 
 ## Accounting
 

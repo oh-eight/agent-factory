@@ -16,6 +16,7 @@ import sys
 from collections import OrderedDict
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import decisions as decisionlib  # noqa: E402
 import spec as speclib  # noqa: E402
 
 HEAD_RE = speclib.HEAD_RE
@@ -1311,6 +1312,9 @@ def main(argv=None):
               file=sys.stderr)
         return 2
     sys.stdout.write(held.getvalue())
+    if a.cmd in ("plan", "finish"):  # the build is over: ask the caller, never a verifier, for what it did not log
+        for line in decisionlib.follow_up(a.run, decisionlib.load_status(a.run), at="verify"):
+            print(line, file=sys.stderr)
     return code
 
 

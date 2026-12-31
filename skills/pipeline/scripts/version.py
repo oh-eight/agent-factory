@@ -8,7 +8,7 @@ linked from (`git checkout vX.Y.Z` then `./install.sh` pins one).
     version.py check --run <run dir> [--accept]
 
 check stamps status.json.factory_version on a run that has none and prints
-nothing else. A run stamped with the same version, or one that differs only
+one `note:` line with the command that shows the run live in a browser. A run stamped with the same version, or one that differs only
 in its patch number, passes (a patch change prints one `note:` line). Any
 other change prints `run started on factory A, this is factory B` and exits
 3, because a minor release before 1.0, or a major one after, may change what
@@ -53,6 +53,15 @@ def now():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def watch_command(run):
+    """The command a person runs in another terminal to follow the runs of this home in a browser."""
+    home = os.path.dirname(os.path.abspath(run))
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard.py")
+    user = os.path.abspath(os.path.expanduser("~"))
+    home, script = ("$HOME" + p[len(user):] if p.startswith(user + os.sep) else p for p in (home, script))
+    return 'python3 "%s" --home "%s" --watch --open' % (script, home)
+
+
 def cmd_check(a):
     spath = os.path.join(a.run, "status.json")
     with open(spath, encoding="utf-8") as fh:
@@ -64,6 +73,7 @@ def cmd_check(a):
     if was is None:
         status["factory_version"] = cur
         write = True
+        lines.append("note: watch this run live: " + watch_command(a.run))
     elif was != cur:
         if a.accept:
             status["factory_version"] = cur

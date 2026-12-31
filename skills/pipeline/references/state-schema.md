@@ -9,8 +9,9 @@ outside the repository it is changing.
 $FACTORY_HOME/
   config.json                 # see config-schema.md
   profile.md                  # see profile-schema.md
+  decisions.jsonl             # what bootstrap and `config` decided (see "Decisions")
   _dashboard.md               # rendered atomically by `scripts/dashboard.py`
-  _dashboard.html             # zero-token Interactive State Lattice rendered by `scripts/dashboard.py`
+  _dashboard.html             # zero-token run graph and decision ledger rendered by `scripts/dashboard.py`
   _heartbeat.json             # {last_tick, loop: started|manual|none, idle_since}
   _repos/<owner>-<repo>.md    # cartography cache, one file per repository
   _epics/<KEY>/               # epic-intake output
@@ -26,6 +27,7 @@ $FACTORY_HOME/
     status.json
     run.log                   # append-only, one line per event: <iso> <stage> <event>
     costs.json                # [{stage, role, model, isolation, started, ended, cost_usd?, tokens_in?, tokens_out?}], written by scripts/costs.py
+    decisions.jsonl           # append-only, one decision per line (see "Decisions"); never shown to a verifier
     intake.md                 # the brief as understood, with acceptance criteria
     refine.md                 # ticket-refiner transcript and rewrite, when it ran
     refine/gaps.md            # gap-analyst output; refine/transcript.md during the interview
@@ -216,6 +218,67 @@ line per problem and exit 1, and never repairs the file):
   `git worktree add` from `repo.remote`, then `git checkout branch.name`
   from origin. Record the new path.
 
+## Decisions (`decisions.jsonl`)
+
+One JSON object per line, written only by `scripts/decisions.py add` (or by
+the scripts that call it), in a run directory, a draft, `_epics/<KEY>/`, or
+directly under `$FACTORY_HOME` for config decisions. Lines are never edited
+or removed.
+
+```json
+{"id": "D4", "ts": "2026-12-17T10:00:00Z", "stage": "spec", "round": 1, "kind": "decision", "topic": "design",
+ "by": "agent", "role": "spec-writer",
+ "question": "What does an empty upload return?", "choice": "exit 2 with a message", "alternatives": ["exit 0"],
+ "why": "the CLI already refuses bad input this way", "change": null, "assumed": true, "ref": "C4", "supersedes": null}
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | `D<n>`, unique in the file, given by the script |
+| `ts` | UTC time it was written |
+| `stage`, `round` | where the run was: a `status.json` stage, `refine`, or `config` (home level, `round` null) |
+| `topic` | `size`, `assumptions`, `design`, `packages`, `deviations`, `light`, `split`, `gate`, `escalation`, `budget`, `config`; or null |
+| `kind` | `decision`; `none`: there was nothing to decide on `topic`, `why` says why; `asked`: a script asked for a missing one (hidden everywhere); `gap`: it stayed missing, shown as "not logged" |
+| `by` | `human` (a person said so), `default` (nobody was asked, the default was taken), `agent`, `script` |
+| `role` | the agent role or the script's name; required for `agent` and `script` |
+| `question`, `choice` | what had to be decided, and what was; one sentence each, both required |
+| `alternatives` | the options not taken, `[]` when there were none |
+| `why` | the reason, or null |
+| `change` | the command that changes it; null means the dashboard offers `<front door> KEY "<text>"` while the run is open |
+| `assumed` | true for a guess nobody confirmed |
+| `ref` | what it is about: a config key, claim, package or slice id, or gate name; or null |
+| `supersedes` | the id this line replaces, or null |
+
+- A reversal is a new line with `supersedes`. A decision that already stands
+  (same question, choice, `by`, `role` and `ref`) is not written twice, so a
+  stage can be re-run.
+- `add` locks the file while it writes, so parallel builders can share it.
+  Readers skip a damaged line; `decisions.py validate --run <dir>` names it.
+- Logged by scripts: light or full (`light.py`), an escalation, gate answers
+  and the answer to an escalation (`clock.py`), one PR or a stack
+  (`split_pr.py`), several packages (`waves.py normalise`, with the `why` of
+  `waves.raw.json`). Everything else is logged by the skill or role that
+  decides it, because its prompt says so.
+- Each stage of a code run owes an entry, or a `none` with its reason, per
+  topic in the table below. Scripts the run calls anyway ask for it:
+  `clock.py burst` lists the topics and the command when `prepare` or `spec`
+  is next (`decisions_expected`); `costs.py add` after a role returns,
+  `light.py decide`, `report.py plan|finish` and every `clock.py` transition
+  name what is missing. A topic is asked for once. If it is still missing at
+  the next such call after its stage, a `gap` line is written and the run goes
+  on; a later entry on the topic supersedes it. Nothing blocks or fails.
+
+  | Stage | Full run | Light run |
+  |---|---|---|
+  | `prepare`, round 1 | `size`, `assumptions` | `size` |
+  | `spec`, round 1 | `design`, `packages`, `deviations` | `design` |
+  | `spec`, later rounds | `deviations` | none |
+
+  `decisions.py expect --run <dir> --stage <stage>` and `check --run <dir>`
+  print the same on demand. Runs started before 0.4.2 owe nothing.
+- It holds implementation details. Verifiers and the intent-verifier never
+  get it; `report.py` lists it as `R5` when one opened it.
+
 ## Lock
 
 A stage takes the lock by writing `lock.owner` (hostname and process or
@@ -330,12 +393,13 @@ Stage evaluation and state updates run through `scripts/clock.py`:
   stamps PR numbers, URLs and states onto `slices.json` and refreshes each
   slice's `## Stack` block.
 
-## Zero-token dashboard and state lattice (`scripts/dashboard.py`)
+## Zero-token dashboard (`scripts/dashboard.py`)
 
 - `dashboard.py [--home "$FACTORY_HOME"] [--md <path>] [--html <path>] [--json] [--now <ISO>]`
   reads `$FACTORY_HOME` (`config.json`, `profile.md`, `_heartbeat.json`,
   `_factory/shift.json`, `_epics/*/`, `_lessons/`, and every `<KEY>/`),
   enriches each run via `clock.py`, `costs.py`, `waves.py`, `spec.py` and
   `report.py`, and writes `_dashboard.md` and `_dashboard.html` atomically.
-  With `--json`, prints structured KPIs and `resumable[]` (expired locks > 2 h
-  and answered gates or escalations).
+  With `--json`, prints structured KPIs, `resumable[]` (expired locks > 2 h
+  and answered gates or escalations), `home_decisions[]` and each run's
+  `decisions[]`.

@@ -10,6 +10,9 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import decisions as decisionlib  # noqa: E402
+
 BUDGET = {"max_rounds": 5, "max_inner_passes": 3, "max_agent_spawns": 60, "max_wall_minutes": 240,
           "max_round_minutes": 60, "max_cost_usd": 0}
 ISOLATIONS = ("subagent", "subsession", "same-session")
@@ -200,6 +203,9 @@ def cmd_add(a):
             costs["tokens_out"] = int(costs.get("tokens_out", 0) or 0) + int(a.tokens_out or 0)
         write_whole(spath, json.dumps(status, indent=2) + "\n")
     print(json.dumps(row))
+    if isinstance(status, dict):  # a role came back: ask for the decisions it owed
+        for line in decisionlib.follow_up(a.run, status, at=a.stage, role=a.role):
+            print(line, file=sys.stderr)
     return 0
 
 

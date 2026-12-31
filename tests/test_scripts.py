@@ -4002,7 +4002,7 @@ class DecisionsTest(unittest.TestCase):
         run_script("clock.py", "transition", "--run", self.run_dir, "--to", "gated", "--pending-gate", "merge")
         run_script("clock.py", "go", "--run", self.run_dir)
         row, = self.rows()
-        self.assertEqual((row["by"], row["stage"], row["ref"], row["choice"]), ("human", "merge", "gate:merge", "go"))
+        self.assertEqual((row["by"], row["stage"], row["topic"], row["ref"], row["choice"]), ("human", "merge", "gate", "merge", "go"))
         self.assertIn("PR #7", row["question"])
         run_script("clock.py", "transition", "--run", self.run_dir, "--to", "gated", "--pending-gate", "spec")
         run_script("clock.py", "transition", "--run", self.run_dir, "--to", "stopped")
@@ -4016,8 +4016,86 @@ class DecisionsTest(unittest.TestCase):
         for _ in range(2):
             self.assertEqual(run_script("waves.py", *args)[0], 0)
         row, = self.rows()
-        self.assertEqual((row["choice"], row["why"], row["ref"]),
+        self.assertEqual((row["choice"], row["why"], row["topic"]),
                          ("2 packages in 1 wave: P1, P2", "the parser and the CLI share no file", "packages"))
+
+    def owed(self):
+        code, out, _ = run_script("decisions.py", "check", "--run", self.run_dir)
+        self.assertEqual(code, 0)
+        return re.findall(r"(?:: |; )(size|assumptions|design|packages|deviations) \(", out)
+
+    def ran(self, role, stage):
+        """What costs.py says on stderr when `role` came back."""
+        code, out, err = run_script("costs.py", "add", "--run", self.run_dir, "--stage", stage, "--role", role,
+                                    "--isolation", "subagent", "--started", "2026-12-17T10:00:00Z")
+        self.assertEqual((code, json.loads(out)["role"]), (0, role), err)
+        return err
+
+    def kinds(self):
+        return [(r["kind"], r["stage"], r["topic"]) for r in self.rows()]
+
+    def built(self, **fields):
+        self.status(**dict({"stage": "spec", "round": 1, "factory_version": "0.4.2", "light": False}, **fields))
+        for f in ("context.md", "spec.md", "build/round-1/builder.md", "build/round-2/builder-P1.md"):
+            write(os.path.join(self.run_dir, f), "x\n")
+
+    def test_a_stage_start_lists_what_to_log_and_the_command(self):
+        def topics(stage, **fields):
+            self.built(**fields)
+            return run_script("decisions.py", "expect", "--run", self.run_dir, "--stage", stage)[1]
+        full = topics("spec")
+        for want in ("design (", "packages (", "deviations (", " add --run ", "--none"):
+            self.assertIn(want, full)
+        self.assertIn("assumptions (", topics("prepare"))
+        light = topics("spec", light=True)
+        self.assertIn("design (", light)
+        self.assertNotIn("packages (", light)
+        again = topics("spec", round=2)
+        self.assertIn("deviations (", again)
+        self.assertNotIn("design (", again)
+        for quiet in ({"factory_version": "0.4.1"}, {"factory_version": None}, {"mode": "spike"},
+                      {"history": [{"event": "factory version accepted: 0.4.1 -> 0.4.2"}]}):
+            self.assertEqual(topics("spec", **quiet), "", quiet)
+
+    def test_a_missing_decision_is_asked_for_once_then_shown_as_a_gap(self):
+        self.built()
+        self.add("--by", "agent", "--role", "decomposer", "--stage", "prepare", "--topic", "size", "--question", "Size?", "--choice", "M")
+        self.add("--by", "agent", "--role", "decomposer", "--stage", "prepare", "--topic", "assumptions", "--none", "the ticket settles it")
+        self.assertEqual(self.owed(), [])
+        err = self.ran("spec-writer", "spec")
+        self.assertIn("design (", err)
+        self.assertNotIn("deviations (", err, "the builder has not run yet")
+        self.assertEqual(self.ran("spec-writer", "spec"), "", "asked once, and the stage is not over")
+        self.assertNotIn("gap", [k for k, _, _ in self.kinds()])
+        self.add("--by", "agent", "--role", "spec-writer", "--topic", "design", "--question", "Store?", "--choice", "a file")
+        self.assertIn("deviations (", self.ran("builder", "spec"))
+        self.status(stage="verify", round=1, factory_version="0.4.2", light=False)
+        for _ in range(2):
+            self.assertEqual(self.ran("verifier-fuzzer", "verify"), "")
+        self.assertEqual([k for k in self.kinds() if k[0] == "gap"],
+                         [("gap", "spec", "packages"), ("gap", "spec", "deviations")])
+        self.add("--by", "agent", "--role", "builder", "--stage", "spec", "--topic", "deviations", "--none", "built as specified")
+        gap = [r for r in self.rows() if r["kind"] == "gap"]
+        self.assertEqual([bool(r["superseded_by"]) for r in gap], [False, True])
+        self.assertNotIn("Asked for:", run_script("decisions.py", "list", "--run", self.run_dir)[1])
+
+    def test_the_clock_names_expected_and_missing_decisions_and_goes_on(self):
+        self.built(stage="verify")
+        first = json.loads(run_script("clock.py", "transition", "--run", self.run_dir, "--to", "pr")[1])
+        self.assertEqual((first["stage"], len(first["decisions_missing"])), ("pr", 6))
+        second = json.loads(run_script("clock.py", "transition", "--run", self.run_dir, "--to", "nurse")[1])
+        self.assertEqual(second["stage"], "nurse")
+        self.assertNotIn("decisions_missing", second)
+        self.assertEqual(sum(k == "gap" for k, _, _ in self.kinds()), 5)
+        self.built(factory_version="0.4.1", stage="verify")
+        os.remove(self.ledger)
+        old = json.loads(run_script("clock.py", "transition", "--run", self.run_dir, "--to", "pr")[1])
+        self.assertNotIn("decisions_missing", old)
+        self.assertFalse(os.path.exists(self.ledger))
+
+    def test_a_run_that_skipped_the_build_owes_nothing_for_it(self):
+        self.status(stage="nurse", round=1, factory_version="0.4.2")
+        self.assertEqual(self.owed(), [])
 
     def test_the_verifier_check_catches_an_opened_ledger(self):
         self.assertEqual(report.builder_only(["- /h/T-1/decisions.jsonl", "`/h/T-1/spec-impl-notes.md`", "/h/T-1/spec.md"]),
@@ -7406,9 +7484,11 @@ class VersionTest(Base):
         first = re.search(r"^## \[([^\]]+)\]", log, re.M)
         self.assertEqual(first.group(1), self.cur)
 
-    def test_a_new_run_is_stamped_silently_and_then_passes(self):
+    def test_a_new_run_is_stamped_with_a_watch_command_and_then_passes(self):
         self.status()
-        self.assertEqual(self.check(), (0, "", ""))
+        code, out, err = self.check()
+        self.assertEqual((code, err, out.count("\n")), (0, "", 1))
+        self.assertRegex(out, r'^note: watch this run live: python3 ".*dashboard\.py" --home ".+" --watch --open\n$')
         self.assertEqual(self.stamped(), (self.cur, []))
         self.assertEqual(self.check(), (0, "", ""))
 

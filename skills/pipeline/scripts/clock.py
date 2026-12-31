@@ -2322,23 +2322,36 @@ def _human_answer(status):
         said = [t for t in given if not is_gate_control_instruction(t, gate)]
         choice = "one PR" if gate == "split" and any(map(is_split_decline_instruction, given)) else "go"
         pr_n = as_dict(status.get("pr")).get("number")
-        return {"stage": GATE_STAGE.get(gate, "gated"), "by": "human", "round_n": round_n, "ref": "gate:%s" % gate,
+        return {"stage": GATE_STAGE.get(gate, "gated"), "by": "human", "round_n": round_n,
+                "topic": "gate", "ref": gate,
                 "question": "Gate %s%s, round %d: go on?" % (gate, " (PR #%s)" % pr_n if pr_n else "", round_n),
                 "choice": choice + (": " + "; ".join(said) if said else ""), "alternatives": ["stop"]}
     if stage == "escalated":
         said = [t for t in unapplied_instructions_since(status, status.get("escalation_instruction_cursor") or 0)
                 if not is_gate_control_instruction(t)]
-        return {"stage": "escalated", "by": "human", "round_n": round_n, "ref": "escalation",
+        return {"stage": "escalated", "by": "human", "round_n": round_n, "topic": "escalation",
                 "question": "How to go on after round %d escalated?" % round_n,
                 "choice": "; ".join(said) or "go on with a fresh budget"}
     return None
+
+
+def with_decision_notes(out, run_dir, status, handler=None):
+    """`out` plus what the coming stage should log and what the finished ones did not; keys only when there is any."""
+    stage = {"prepare": "prepare", "spec-task": "spec"}.get(handler)
+    try:
+        notes = {"decisions_expected": decisionlib.brief(run_dir, status, stage) if stage else [],
+                 "decisions_missing": decisionlib.follow_up(run_dir, status)}
+        out.update((k, v) for k, v in notes.items() if v)
+    except Exception as e:  # the ledger never stops the clock
+        print("clock.py: decisions not checked: %s" % e, file=sys.stderr)
+    return out
 
 
 def record_escalation(run_dir, status, dec):
     """The clock stopped the run for a person: say so in the ledger, with every reason."""
     round_n = max(1, _safe_int(status.get("round"), 1))
     decisionlib.log(
-        run_dir, dec["stage"], "script", role="clock.py", round_n=round_n, ref="escalation",
+        run_dir, dec["stage"], "script", role="clock.py", round_n=round_n, topic="escalation",
         question="Can round %d go on without a person?" % round_n, choice="no, escalate",
         why="; ".join(dec.get("blockers") or []) or dec["reason"])
 
@@ -2383,14 +2396,14 @@ def cmd_transition(a):
     if answer:
         answer.update(choice="stop", alternatives=["go"])
         decisionlib.log(run_dir, ts=ts, **answer)
-    print(json.dumps({
+    print(json.dumps(with_decision_notes({
         "stage": status["stage"],
         "round": max(1, _safe_int(status.get("round"), 1)),
         "lane": status.get("lane"),
         "pending_gate": status.get("pending_gate"),
         "ts": ts,
         "event": ev,
-    }, indent=2))
+    }, run_dir, status), indent=2))
     return 0
 
 
@@ -2813,7 +2826,7 @@ def cmd_burst(a):
         else:
             is_waiting = act_after in WAITING_ACTIONS
 
-    print(json.dumps({
+    out = {
         "steps": steps,
         "final_stage": status.get("stage"),
         "round": max(1, _safe_int(status.get("round"), 1)),
@@ -2823,7 +2836,10 @@ def cmd_burst(a):
         "waiting": is_waiting,
         "burst_enabled": burst_enabled,
         "applied": bool(a.apply),
-    }, indent=2))
+    }
+    if a.apply:
+        with_decision_notes(out, run_dir, status, next_handler)
+    print(json.dumps(out, indent=2))
     return 0
 
 

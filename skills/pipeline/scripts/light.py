@@ -143,7 +143,7 @@ def record(run, status, line):
     full = line.startswith("full")
     size = ((status.get("ticket") or {}).get("size") or "").upper()
     decisionlib.log(
-        run, status.get("stage") or "prepare", "script", role="light.py", ref="light", replace=True,
+        run, status.get("stage") or "prepare", "script", role="light.py", topic="light", replace=True,
         round_n=status.get("round"), question="Light or full run?", choice="full" if full else "light",
         alternatives=["light" if full else "full"],
         why=line.partition(": ")[2] if full else "size %s and nothing found that needs a full run" % size)
@@ -171,6 +171,8 @@ def main(argv=None):
     if changed:
         speclib.write_whole(os.path.join(a.run, "status.json"), json.dumps(status, indent=2) + "\n")
         record(a.run, status, line)
+    for l in decisionlib.follow_up(a.run, status, role="decomposer"):
+        print(l, file=sys.stderr)
     print(line)
     return 0
 

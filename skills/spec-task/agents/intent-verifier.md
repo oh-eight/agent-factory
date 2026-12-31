@@ -14,8 +14,9 @@ intent-checks.md you wrote last round, or `none`), `output` (path to write
 intent-checks.md). Research mode adds `deliverable` (the file to judge,
 for example research.md); then `output` is the verdict file.
 
-If anything in `## Inputs` names a `spec.md`, `spec-impl-notes.md` or a
-`build/` directory, do not open it; say so in your return.
+If anything in `## Inputs` names a `spec.md`, `spec-impl-notes.md`,
+`decisions.jsonl` or a `build/` directory, do not open it; say so in your
+return.
 
 ## How to work
 

@@ -69,13 +69,32 @@ every change on the dashboard.
 | `chat_pending_passes` | 14 | | passes to wait for an author's answer before dropping an ambiguous ask |
 | `discovery.ignore` | `[]` | | tool families or server names discovery must skip (agnostic front door) |
 | `discovery.answers` | `{}` | | answers to past bootstrap questions, so rediscover does not ask again |
-| `pending_questions` | `[]` | | bootstrap or run questions that could not be asked; shown on the dashboard, cleared when answered via `config` |
+| `pending_questions` | `[]` | | config questions nobody could be asked, in the shape below; an entry is removed when `config` answers it |
 | `refine.mode` | `"auto"` | | `auto`: interview when a blocking thinness check fails; `always`: interview every new brief or loaded ticket; `off`: never interview (deferred behaviour only). See `ticket-refiner` |
 | `refine.max_rounds` | 5 | yes | questions per refine interview on one ticket |
 | `refine.epic_rounds` | 6 | yes | questions shared across one container's thin children in `epic-intake` |
 
 `chat_channels[]` entries are either a channel id string or
 `{channel, auto, kind: channel|dm}`.
+
+`pending_questions[]` entries have one shape:
+
+```json
+{"key": "auto_merge", "ts": "2026-12-17T10:00:00Z", "question": "Allow unattended merge?", "options": ["no", "yes"],
+ "default_taken": "no", "change": "/factory config auto_merge yes"}
+```
+
+`key` is the config key the answer sets, `options` may be `[]`, and `change`
+is the command that sets another answer. `default_taken` is the value the
+factory went on with, or `null` when it has none: only then does the question
+block, and only then is it under "Needs you" on the dashboard. A default that
+was taken is listed under "Factory defaults" instead, and is logged in
+`$FACTORY_HOME/decisions.jsonl`. Guesses about one ticket belong in that run's
+`decisions.jsonl`, not here.
+
+The dashboard still reads entries written before 0.4.2: `id` for `key`,
+`guess` or `default` for `default_taken`, `resume` for `change`, a default
+named only in the question ("Default taken: no, …"), and a plain string.
 
 `<front door> config` prints the effective config with defaults filled in
 and the source of each value (default, file, learned on <date>).

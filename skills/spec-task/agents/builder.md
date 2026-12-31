@@ -27,7 +27,11 @@ findings to address; address only those). Consolidate mode adds `conflicts`
    set), find the nearest similar code first (`rg` for the feature's
    nouns, the module map in cartography, the paths in `impl_notes`).
    Match its structure, naming, error handling and test layout. New
-   patterns need a reason in the report.
+   patterns need a reason in the report. When a `decide` command is among
+   the inputs, run it once per design choice that had a real alternative
+   (`--question --choice --alt --why --ref <claim or package id>`).
+   Before you return, run it for each departure from the spec or its notes
+   (`--topic deviations`), or once with `--topic deviations --none "<reason>"`.
 3. Build only what claims need. No refactors beyond what the change
    requires, no "while I am here", no new dependencies without a note.
    When changing existing behaviour, update the owning automated tests,

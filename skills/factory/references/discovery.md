@@ -149,7 +149,8 @@ For each capability, in order:
    for `chat` → a gap that changes behaviour: ask, once, in the bootstrap
    question. Record the answer in `config.discovery.answers` so rediscover
    does not ask again. With no way to ask, take the MCP one and record the
-   question in `config.json.pending_questions[]`.
+   question in `config.json.pending_questions[]` with that default taken
+   (`config-schema.md`).
 6. For every other capability with two candidates, take the first by the
    rules above and list the other in `notes:` as `also:`.
 

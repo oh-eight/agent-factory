@@ -1562,7 +1562,7 @@ def update_and_render_stack(slices_doc, set_prs=(), set_urls=(), set_states=()):
 def record_stack(run_dir, choice, why, alternative):
     """Put "one PR or a stack" in the run's ledger; `run_dir` is a run only when it holds status.json."""
     if os.path.isfile(os.path.join(run_dir, "status.json")):
-        decisionlib.log(run_dir, "pr", "script", role="split_pr.py", ref="split", replace=True,
+        decisionlib.log(run_dir, "pr", "script", role="split_pr.py", topic="split", replace=True,
                         round_n=decisionlib.load_status(run_dir).get("round"),
                         question="One pull request or a stack?", choice=choice, alternatives=[alternative], why=why)
 

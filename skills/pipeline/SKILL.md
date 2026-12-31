@@ -318,9 +318,23 @@ one `run.log` line, and a `governor.md` checkpoint after every round
 (`python3 scripts/costs.py checkpoint`; `scripts/costs.py summary` shows
 where the time went).
 
+Log a decision when it is made, not at the end: one a person might want to
+undo, an assumption, or an answer from a person.
+`python3 scripts/decisions.py add --run "<run dir>" --by human|default|agent
+--role <role> --question … --choice … [--alt …] --why …`
+(`references/state-schema.md` "Decisions"). `clock.py`, `light.py`,
+`waves.py` and `split_pr.py` log their own, gate and escalation answers
+included. A failed `add` never stops a run.
+`clock.py`, `costs.py add`, `light.py` and `report.py plan|finish` print what a
+stage should log (`decisions_expected`) and what it did not
+(`decisions_missing`, or "decisions not logged" on stderr): run the printed
+command once per topic, with `--none "<reason>"` when there was nothing to
+decide. They ask once, then record the gap and the run goes on.
+
 ## Final report (printed, under one screen)
 
-Key, mode, rounds (with scope and lane of each), claims and attempts from
+Key, mode, defaults and assumptions still standing (`decisions.py list
+--active`), rounds (with scope and lane of each), claims and attempts from
 the last merged report, findings deferred to follow-ups, notes left in
 `verification/deferred-findings.md`, PR url and merge sha, sentinel verdict,
 lessons written, last checkpoint, and the path of the state directory.
