@@ -20,6 +20,10 @@ It holds the `ticket.md`, the `seed.sh` that builds the starting repository,
 and `check.py <binary>`, an acceptance check to run on each result afterwards.
 The runs are never told about the check.
 
+`tickets/finance-ledger` asks for a full-stack app in a deliberately vague way,
+to see how each version specs and splits a large ticket. It is graded by hand
+with its `checklist.md` and `fixtures/`.
+
 Each version gets its own git worktree, a fresh toy repo (`tests/toy-repo.sh`)
 with that version's skills linked in as project skills, and an empty
 `FACTORY_HOME`, all under `$BENCH_WORK` (default `$TMPDIR/factory-bench`).
