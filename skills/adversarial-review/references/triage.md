@@ -6,6 +6,25 @@ to the build reviewers' alike; the skill only creates the tickets. Severity is
 defined in `report-template.md`, stakes in
 `../../pipeline/references/spec-format.md`.
 
+## The person's rules
+
+`$FACTORY_HOME/priorities.md` says what a kind of problem costs for this person
+(`/factory calibrate`). `report.py triage` looks up the finding's `kind:`, the
+repository's own rule before the general one, and the first row that fits decides:
+
+| Case | Triage |
+|---|---|
+| `data-loss`, `leak`, `access`, a `high` security finding, category `env` or `spec-gap`, or it kept a claim from being verified | no rule applies: the table below |
+| `fix` | `loop`, as high |
+| `fix-once` | `loop` while the run's one round is left, else `open` |
+| `list` or `ignore`, on a high claim, severity medium or more, not a `test-gap` | `open`: it costs no round, and the PR says it first |
+| `list`; or `ignore` on a high claim, not a `test-gap` | `limit` |
+| `ignore` | `ignored`: in `deferred-findings.md`, not in the PR; the report itself says `note` |
+| no rule for the kind, or no kind | the table below |
+
+What a rule changed is in `verification/rules-round-N.json`, never in a report:
+those who look for problems do not know the rules.
+
 ## The table
 
 A finding has the stakes of its claim. A spec-level one counts as medium, an
@@ -15,7 +34,7 @@ priority:
 
 | Priority | Finding | Fixed |
 |---|---|---|
-| high | `impact` is `data-loss`, `leak` or `access`; a `high` `security` finding that names no impact; or severity medium or more on a high claim, unless it is a `test-gap` | until clean |
+| high | `impact` is `data-loss`, `leak` or `access`; a `high` finding whose kind or category is `security`; or severity medium or more on a high claim, unless it is a `test-gap` | until clean |
 | medium | severity medium or more on a medium claim; a `test-gap` like that on a high claim; whatever kept a medium claim from being verified | in the run's one round |
 | low | severity low, or stakes low | along with that round, when there is one |
 
@@ -112,7 +131,7 @@ Schema:
   "<fingerprint>": {
     "claim":  "C4",                     // claim id, or "spec" for spec-level
     "rounds": [1, 2],                   // rounds this fingerprint appeared, ascending, no repeats
-    "status": "open | fixed | unfixed | limit | deferred | noted",
+    "status": "open | fixed | unfixed | limit | deferred | noted | ignored",
     "stakes": "high | medium | low",
     "ticket": "KEY-999 | null"          // the follow-up key when deferred, else null
   }
@@ -123,7 +142,7 @@ Update rules each round (`report.py finish`, step 7 of the skill):
 
 - a fingerprint in this round's merged report: append the round number to
   `rounds`; `status` is `deferred` with its `ticket` when triage deferred
-  it, `noted`, `limit` or `unfixed` when triage said `note`, `limit` or
+  it, `noted`, `limit`, `ignored` or `unfixed` when triage said `note`, `limit`, `ignored` or
   `open`, otherwise `open`; set `claim` and `stakes` from the finding.
 - a fingerprint already `open` that is **absent** from this round: set
   `status: fixed`. It stays in the file as a record. In a delta round

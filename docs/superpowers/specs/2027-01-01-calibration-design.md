@@ -1,6 +1,6 @@
 # Calibration: the factory learns what matters to you
 
-Status: draft, waiting for approval. Planned for 0.6.0.
+Status: approved 2027-01-01. Planned for 0.6.0.
 
 ## Why
 

@@ -313,7 +313,7 @@ The script routes every finding, the verifiers' and the reviewers', by the
 table in `references/triage.md`, writes the `- triage:` and `- stakes:` lines,
 `$D/build/round-$N/findings.json` for the reviewers, and records what does not
 loop in `$V/deferred-findings.md`. It prints `loop`, `open`, `limit`,
-`deferred_new`, `deferred_known`, `note` and, when a budget is used up,
+`deferred_new`, `deferred_known`, `note`, `ignored` and, when a budget is used up,
 `no_fix_rounds_left`. Unless `config.offline`, for each entry of
 `deferred_new` create the follow-up through `tracker.create` with the
 template in `triage.md` (label `factory-followup`,

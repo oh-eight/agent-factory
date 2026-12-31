@@ -86,6 +86,7 @@ tests: <command> → <passed>/<total>, expected failures: <ids or none>
 ### F-N-qa-1  fingerprint: c4-non-numeric-exit-zero
 - claim: C4
 - category: implementation-bug | spec-gap | env | test-gap
+- kind: wrong-result | crash | test-gap | …
 - severity: high | medium | low
 - impact: data-loss | leak | access | none   # what the failure you saw does
 - repro: <test id or command>

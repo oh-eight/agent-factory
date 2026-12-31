@@ -81,6 +81,7 @@ designs: sources/04-mockup.md, … | none linked
 ### F-N-ux-1  fingerprint: c7-narrow-horizontal-scroll
 - claim: C7 | spec
 - category: implementation-bug | spec-gap
+- kind: layout | accessibility | misleading | wording | crash | …
 - severity: high | medium | low
 - impact: data-loss | leak | access | none
 - repro: <steps, viewport, data>

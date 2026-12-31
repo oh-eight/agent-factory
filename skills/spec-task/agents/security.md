@@ -96,6 +96,7 @@ diff: <path>  files changed: n  entry points: n  hypotheses: n  confirmed: n
 ### F-N-sec-1  fingerprint: c6-path-traversal-export-name
 - claim: C6 | spec
 - category: implementation-bug | spec-gap
+- kind: security | leak | access | …
 - severity: high | medium | low
 - impact: data-loss | leak | access | none
 - repro: <manual steps for a non-production environment; not executed>

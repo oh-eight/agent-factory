@@ -1,0 +1,50 @@
+[
+ {
+  "kind": "wrong-result",
+  "observed": "After a refund, the monthly total still counted the money as spent.",
+  "effect": "The numbers people look at were wrong until the next day.",
+  "high": true
+ },
+ {
+  "kind": "security",
+  "observed": "The page that lists users puts names on the screen without cleaning them first.",
+  "effect": "Nobody found a way to use it: names can only be set by an administrator.",
+  "high": false
+ },
+ {
+  "kind": "misleading",
+  "observed": "A save that failed still showed a green \"Saved\".",
+  "effect": "Trying again worked. Someone who left the page lost that one change without knowing.",
+  "high": false
+ },
+ {
+  "kind": "layout",
+  "observed": "On a phone, the message after an import is below the edge of the screen.",
+  "effect": "The import worked. Nothing is lost.",
+  "high": false
+ },
+ {
+  "kind": "accessibility",
+  "observed": "The date picker cannot be opened with the keyboard.",
+  "effect": "Typing the date works, and nothing on the page says so.",
+  "high": false
+ },
+ {
+  "kind": "performance",
+  "observed": "A report over five years takes nine seconds to open.",
+  "effect": "The report is right. One month opens at once.",
+  "high": false
+ },
+ {
+  "kind": "wording",
+  "observed": "An error says \"Invalid input\" and not which field is wrong.",
+  "effect": "There are four fields. People find the wrong one by trying.",
+  "high": false
+ },
+ {
+  "kind": "test-gap",
+  "observed": "Nothing tests what happens when the disk is full.",
+  "effect": "It works today. A later change could break it and no test would fail.",
+  "high": false
+ }
+]
