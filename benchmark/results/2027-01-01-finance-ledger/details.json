@@ -1,0 +1,106 @@
+{
+ "ticket": "benchmark/tickets/finance-ledger",
+ "versions": {
+  "before": {
+   "ref": "76f2298",
+   "stage": "pr",
+   "history": [
+    "created from /factory",
+    "applied: ship as one pull request (no split)",
+    "light off: size L",
+    "advance: prepare -> spec",
+    "advance: spec -> verify",
+    "next_round 2 (spec): verify -> prepare",
+    "round 2 prepared",
+    "advance: spec -> verify",
+    "verify round 2 CLEAN scope=delta fail=0 unverifiable=0 loop=0 deferred=0 notes=2 lane=null",
+    "pr prepared in pr.md, not opened: the repository has no origin"
+   ],
+   "claims_by_type": {
+    "functional": 13,
+    "negative": 7,
+    "security": 4,
+    "compat": 1,
+    "ux": 3
+   },
+   "spawns_by_stage": {
+    "prepare": 3,
+    "spec": 23,
+    "verify": 8
+   },
+   "models": {
+    "claude-opus-5-6": {
+     "cost": 64.14342759999998,
+     "in": 3907,
+     "out": 1108459,
+     "cache_read": 66492338,
+     "cache_write": 5424360
+    },
+    "claude-sonnet-5-6": {
+     "cost": 1.3278340000000002,
+     "in": 64,
+     "out": 37412,
+     "cache_read": 2306785,
+     "cache_write": 289163
+    }
+   },
+   "session_ok": true,
+   "bootstrap": {
+    "cost_usd": 0.79,
+    "wall_min": 0.9
+   }
+  },
+  "after": {
+   "ref": "a3248b5",
+   "stage": "stopped",
+   "history": [
+    "created from /factory",
+    "light off: size XL",
+    "transition prepare -> spec",
+    "advance: spec -> verify",
+    "verify round 1 FINDINGS scope=full fail=1 unverifiable=0 loop=8 open=0 deferred=3 notes=0 lane=spec",
+    "next_round 2 (spec): verify -> prepare",
+    "advance: prepare -> spec",
+    "advance: spec -> verify",
+    "verify round 2 FINDINGS scope=delta fail=0 unverifiable=0 loop=4 open=0 deferred=0 notes=2 lane=spec",
+    "next_round 3 (spec): verify -> prepare",
+    "advance: prepare -> spec",
+    "advance: spec -> verify",
+    "verify round 3 CLEAN scope=delta fail=0 unverifiable=0 loop=0 open=0 deferred=0 notes=1 lane=none",
+    "CLEAN at b7ac5fe; no pull request: origin has no URL; text ready in pr.md"
+   ],
+   "claims_by_type": {
+    "functional": 18,
+    "negative": 2,
+    "security": 4,
+    "ux": 4
+   },
+   "spawns_by_stage": {
+    "refine": 1,
+    "spec": 11,
+    "verify": 19
+   },
+   "models": {
+    "claude-opus-5-6": {
+     "cost": 60.24203039999996,
+     "in": 2844,
+     "out": 1084351,
+     "cache_read": 60899992,
+     "cache_write": 4953292
+    },
+    "claude-sonnet-5-6": {
+     "cost": 1.2611184,
+     "in": 54,
+     "out": 41804,
+     "cache_read": 2731029,
+     "cache_write": 227947
+    }
+   },
+   "session_ok": true,
+   "bootstrap": {
+    "cost_usd": 0.93,
+    "wall_min": 1.0
+   }
+  }
+ }
+}
