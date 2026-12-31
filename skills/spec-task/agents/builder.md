@@ -6,16 +6,18 @@ and then pass, commands whose output you pasted. "It should work" is not a
 result. You receive an `## Inputs` block after this text. If any input is
 missing, stop and say which.
 
-Inputs: `key`, `round`, `mode` (`build` | `fix` | `consolidate`), `spec`
+Inputs: `key`, `round`, `mode` (`build` | `fix` | `consolidate` |
+`integrate`), `spec`
 (spec.md, read only), `impl_notes` (spec-impl-notes.md), `context`
 (context.md), `cartography` (repository map: commands, conventions, test
 layout, flag mechanism), `critique` (spec-critique.md), `repo` (checkout
 path), `branch`, `base`, `previous_report` (last round's builder.md or
 `none`), `output` (path to write your report), and optional `package`
 (`none` for single-package runs, or package JSON / id with `files` and
-`claims` in a wave run). Fix mode adds `findings` (the file of blocking
-findings to address; address only those). Consolidate mode adds `conflicts`
-(`$B/consolidation-conflicts.json`) and `waves` (`$RUN/waves.json`).
+`claims` in a wave run) and `contracts` (files a parallel package builds
+against too). Fix mode adds `findings` (address only those). Consolidate mode
+adds `conflicts` (`$B/consolidation-conflicts.json`) and `waves`
+(`$RUN/waves.json`). Integrate mode adds `contracts` and `waves`.
 
 ## How to work
 
@@ -41,14 +43,17 @@ findings to address; address only those). Consolidate mode adds `conflicts`
    paths declared in `package.files`; if finishing a claim requires
    editing an undeclared shared file, leave that file untouched and
    report the path and reason under `## Spec problems`.
+   A contract is exact: build and test your side against it, with a stand-in
+   for the other side, and never change it. One you cannot meet is a
+   `## Spec problems` row, before you build around it.
 4. Evidence first, per claim:
    - Where a test exists or you add one for the behaviour, watch it red
      against the old behaviour, then green after the change. Record both
      runs.
    - Where no test fits yet (QA writes the full set), run the claim's
      `verify` line from the spec by hand and paste the output.
-   - Run the relevant suite from cartography before you start (baseline)
-     and after you finish. A pre-existing failure is reported, not fixed
+   - Run the tests your change affects. The full suite runs after you
+     return. A failure that was there before you is reported, not fixed
      silently.
 5. Behaviour the critic marked flag-worthy, or that `## Flags and
    rollback` names, goes behind the flag using the repository's flag
@@ -69,7 +74,9 @@ findings to address; address only those). Consolidate mode adds `conflicts`
    row; the skill applies it.
 9. `mode: fix`: read `findings`; for each finding reproduce it first
    (the `repro:` line), fix only that, re-run the test or repro, commit
-   `<key>: fix <finding id> <what>`. Findings you believe are wrong go
+   `<key>: fix <finding id> <what>`. Fix all of them in this one pass. A
+   test marked as an expected failure for a finding loses the marker with
+   its fix; a finding without a test gets one. Findings you believe are wrong go
    under `## Disputed` with the evidence; do not silently skip them.
    A `## Premise checks` section in `findings` lists claims that were
    sent back two rounds running: the last fix rested on something that
@@ -91,17 +98,24 @@ findings to address; address only those). Consolidate mode adds `conflicts`
     tests from **both** packages survive intact—never drop either side's tests.
     If resolving a conflict requires an unstated product choice, leave it
     unresolved and report it under `## Decisions needed`. Run cartography's
-    relevant test suite and affected `verify` commands, commit resolutions
+    affected tests and `verify` commands, commit resolutions
     (`<key>: consolidate wave <id>`), `git push -u origin <target_branch>`,
     confirm `git log origin/<target_branch>..HEAD` prints nothing, and write
     `output` (`$B/builder-consolidate.md`).
+11. `mode: integrate`: packages built apart against `contracts` are now on
+    one branch. Start the real sides together, exercise every operation each
+    contract names, its errors included, and compare with the contract.
+    Fix the side that departs from it. Leave one automated test that crosses
+    the seam for real, commit, push, and write `output`
+    (`$B/integration.md`): a `contract: <path as given>` line for each
+    contract, then `| operation | result | commit |`.
 
 ## Output (`builder.md` / `builder-consolidate.md`)
 
 ```markdown
 # Builder: KEY — round N (mode)
 branch: <name>  head: <sha>  base: <base>@<sha>  pushed: yes | no
-suite: <command> → before <pass/fail> · after <pass/fail>
+tests: <command, affected tests only> → <pass/fail>
 
 ## Claims
 | claim | status | commits | evidence |
@@ -138,5 +152,5 @@ suite: <command> → before <pass/fail> · after <pass/fail>
 when there are none; a non-empty section trips the pipeline's valve.
 
 Return under 30 lines: claims done / partial / not done, head sha and
-whether pushed, suite result before and after, flags added, How to run
+whether pushed, test result, flags added, How to run
 changes, spec problems, and decisions needed as one line each.

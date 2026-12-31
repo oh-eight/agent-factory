@@ -1,4 +1,4 @@
-# In-run wave DAGs and worktree thrift
+# Packages, contracts and worktree thrift
 
 Multi-package single-repo work runs inside `spec-task` through `$RUN/waves.json`
 and `../pipeline/scripts/waves.py`. Cross-repo changes and staged schema or
@@ -6,9 +6,27 @@ rollout trains stay in `prepare`'s `train.json` (`../../prepare/SKILL.md`).
 
 ## Schema (`$RUN/waves.json`)
 
-`spec-writer` writes `$RUN/waves.raw.json` (`{"packages": [...]}` or `[...]`)
+`spec-writer` writes `$RUN/waves.raw.json` (`{"why": …, "packages": [...]}`)
 when a change spans 2 or more disjoint file groups. Step 3 normalises it into
-`$RUN/waves.json` and logs the split with the raw file's `why`:
+`$RUN/waves.json` and logs the split with its reasons.
+
+A split pays when each package keeps its builder busy: several source files
+and more than one claim. A smaller one costs a builder, a merge and a check
+and saves nothing (`TINY_PACKAGE` warns); fold it into a neighbour.
+
+**Waiting is for code, not for interfaces.** A package goes to a later
+`parallel_group` only when it runs, imports or edits code an earlier one
+writes; `waits_for` names that file and what for. When all it needs is to know
+an API, types or a schema, the two share a `parallel_group` and a contract:
+
+- The spec-writer writes `$RUN/contracts/<name>.md` (or `.ts`, `.json`, …)
+  before any builder starts: every operation with its names, shapes, errors
+  and one example each, exact enough that two builders who never talk meet.
+- Both packages list it under `contracts`. One of them also owns the
+  repository's copy when the ticket wants the interface documented.
+- A small helper both sides need is not a reason to wait for a whole package:
+  put it in the contract as code one side owns and the other stands in for.
+- After consolidation the seam is checked once, for real.
 
 ```json
 {
@@ -22,6 +40,8 @@ when a change spans 2 or more disjoint file groups. Step 3 normalises it into
       "depends_on": [],
       "files": ["src/parser.py", "tests/test_parser.py"],
       "claims": ["C1", "C2"],
+      "contracts": ["contracts/api.md"],
+      "waits_for": "<only with depends_on or a later group: src/db.py: calls its migrate()>",
       "status": "pending",
       "branch": null,
       "task_handle": null,
@@ -44,7 +64,7 @@ python3 "$SCRIPTS/waves.py" normalise --in "$RUN/waves.raw.json" \
   --out "$RUN/waves.json" --spec "$RUN/spec.md"
 ```
 
-`waves.py normalise` (alias: `normalize`) enforces four mechanical rules before
+`waves.py normalise` (alias: `normalize`) enforces five mechanical rules before
 writing `$RUN/waves.json`:
 
 1. `parallel_group` to `depends_on` wiring: every actionable (`status != "skipped"`)
@@ -69,6 +89,12 @@ writing `$RUN/waves.json`:
    - Every claim in `packages[*].claims` must be a live claim in `spec.md`
      (`UNKNOWN_CLAIM` otherwise).
 
+5. Reasons to wait: a package that waits needs a `waits_for` naming a file of
+   an earlier package (`WAIT_REASON`), and that file must be code: an API
+   document, a schema or a type file is `INTERFACE_ONLY`. A contract must
+   exist (`MISSING_CONTRACT`) and be shared by packages of one group
+   (`LONE_CONTRACT`).
+
 Any non-zero exit routes to `spec-writer` (`mode: revise`, `lint` input) once
 alongside `spec.py lint` output.
 
@@ -76,7 +102,7 @@ alongside `spec.py lint` output.
 
 `spec-critic` receives `waves` (`$RUN/waves.raw.json` or `$RUN/waves.json`, else
 `none`). When a package omits callers or old-behaviour tests, exceeds the file
-cap, or splits tests into a later wave, the critic flags a `## Blocking` item
+cap, splits tests into a later wave, or waits without need, the critic flags a `## Blocking` item
 and writes a concrete JSON replacement under `## Proposed wave packages`. In
 `mode: revise`, `spec-writer` writes that JSON block straight to
 `$RUN/waves.raw.json` rather than guessing from prose notes.
@@ -93,8 +119,7 @@ When `$RUN/waves.json` has 2 or more actionable packages, run the wave loop:
    python3 "$SCRIPTS/waves.py" next --run "$RUN"
    ```
    Exit the batch loop once `all_done` is `true`. If `ready` is empty while
-   `failed` is non-empty, treat failed packages as blocking build findings for
-   step 9.
+   `failed` is non-empty, failed packages go to a fix pass in step 6.
 2. For each package `P` in `ready` (all share satisfied dependencies and
    disjoint `files` within their `parallel_group`):
    - Seed wave branch `WBRANCH="${BRANCH}-wave-${ID}"` and isolated worktree
@@ -114,7 +139,8 @@ When `$RUN/waves.json` has 2 or more actionable packages, run the wave loop:
    calls in one message under `subagent`, or `session.spawn` for each package
    then `session.wait` on each `session_id` under `subsession`, recording
    `--handle <session_id>` with `waves.py mark`). Pass `repo: $WT`,
-   `branch: $WBRANCH`, `package` (the package JSON object), and
+   `branch: $WBRANCH`, `package` (the package JSON object), `contracts`
+   (absolute paths of the package's own), and
    `output: $B/builder-$ID.md`.
 4. After the batch returns, inspect each `$B/builder-$ID.md` in package order:
    - Non-empty `## Decisions needed` marks the package `failed`, writes
@@ -143,12 +169,15 @@ When `$RUN/waves.json` has 2 or more actionable packages, run the wave loop:
      `budget.max_inner_passes`), then run `waves.py cleanup-worktrees --run
      "$RUN" --repo "$REPO"`.
    - **Exit `1`**: incomplete wave packages or dirty checked-out target branch;
-     treat incomplete packages as blocking findings for step 9.
-7. Push `$BRANCH` to `origin` (`git -C "$REPO" push -u origin "$BRANCH"`) and
+     incomplete packages go to a fix pass in step 6.
+7. When the output names `contracts_to_check`, spawn one `builder`
+   (`mode: integrate`, `contracts`, `waves`, `output: $B/integration.md`).
+   `clock.py` holds the round until that file names every contract.
+8. Push `$BRANCH` to `origin` (`git -C "$REPO" push -u origin "$BRANCH"`) and
    assemble `$B/builder.md` from all `$B/builder-$ID.md` (and
    `$B/builder-consolidate.md` when present) reports (`## Claims`,
    `## How to run changes`, `## Tests run`, `## Not done`, `## Spec problems`,
-   `## Decisions needed`) so steps 6 to 10 read one canonical `$B/builder.md`.
+   `## Decisions needed`) so later steps read one canonical `$B/builder.md`.
 
 ## Topological consolidation and conflict routing (`waves.py consolidate`)
 
@@ -202,8 +231,7 @@ python3 "$SCRIPTS/waves.py" filter-findings --run "$RUN" [--package "$ID"] \
   --in <findings.md|json> --out <filtered> [--log "$B/filtered-findings.json"] [--pre-pr]
 ```
 
-Before routing findings in step 9 (or per-package checks during wave execution),
-`waves.py filter-findings` filters Markdown (`### F-...` blocks, preserving
+Before findings are routed, `waves.py filter-findings` filters Markdown (`### F-...` blocks, preserving
 headers, tables, and non-finding sections) and JSON (`[...]` or
 `{"findings": [...]}`) reports using two deterministic rules:
 

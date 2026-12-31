@@ -13,7 +13,8 @@ shapes, not the words.
 | `users` | T1 or T3 with no actor named | Who hits this? | user groups or callers named in the sources; "internal tooling" and "public API" as generic fallbacks | problem |
 | `decision` | T5 | The text leaves a choice open: which way? | the options as the text states them, plus the one the sources lean towards marked as the guess | approach, out_of_scope |
 | `scope` | T8, or a brief that touches an adjacent feature | What is explicitly not part of this? | adjacent features and follow-ups the text or sources mention; `multi: true` | out_of_scope |
-| `constraints` | security, data or performance wording without a bound | What must not change or break? | compatibility, limits, auth boundaries, data retention from the sources; cartography's flag mechanism | AC (negative cases), context |
+| `constraints` | security or data wording without a bound | What must not change or break? | compatibility, auth boundaries, data retention from the sources; cartography's flag mechanism | AC (negative cases), context |
+| `limits` | the work has a size, a rate, a duration or a load and the text gives no number | What must it hold up to? | `No promise` as the guess; then limits the sources or similar features state | AC only when a number is picked; else a `resources` decision, `not promised` |
 | `verification` | T2 after `outcome` is answered | How would you check it by hand? | commands, requests or clicks a stranger could perform, derived from the outcome answer and `## How to run` in the cartography; `multi: true` | AC |
 | `failure` | input validation or limits in the text | What happens on bad or oversized input? | refuse with a message; accept and truncate; accept silently; the sources' current behaviour as the guess | AC (negative case) |
 | `size` | T8 | Is this one ticket or a container? | one ticket now, the rest later (guess when under three surfaces); a container with these children (listed); | decision on intent `epic` |
@@ -26,6 +27,8 @@ shapes, not the words.
   reason. The interview appends `Enough, write it up with your best
   guesses` itself.
 - Concrete: a name, a number, a behaviour. "Depends" is never an option.
+- A limit on memory, time, size or load is never a guess: unanswered, it is
+  not promised.
 - Mutually exclusive unless `multi: true`.
 - Drawn from the text, sources or cartography wherever possible, each with
   a pointer. Generic fallbacks are marked `(generic)` and used only when

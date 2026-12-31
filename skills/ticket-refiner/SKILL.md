@@ -95,7 +95,7 @@ the gap-analyst so its options can reuse good guesses. Then:
 No way to ask (no `AskUserQuestion`, an `intake-context` trailer,
 `config.offline`, or a dispatched run): do not interview. Run step 2 anyway,
 copy its questions into `intake.md` under `## Open questions` with the best
-guess marked `(assumed)`, log each guess with `decisions.py add --run R
+guess marked `(assumed)` (for a resource limit: none, step 4), log each guess with `decisions.py add --run R
 --stage refine --by default --assumed --question … --choice <guess>
 [--alt …] --why …` (`R` is `_epics/<E>` for a child), set readiness `needs-ac` or
 `needs-decision` where the front door or epic-intake records it, and return
@@ -169,7 +169,9 @@ original text plus the answers. Rules:
   `AC-n`, with at least one negative case when input is validated or
   limited. A criterion the human did not state but accepted as a guess
   carries `(confirmed)`; an assumed one carries `(assumed)`.
-- `## Assumptions` lists every guess taken without an answer.
+- `## Assumptions` lists every guess taken without an answer. A limit on
+  memory, time, size or load is never one of them: without an answer it is
+  logged as `--topic resources --choice "not promised"` and stays out.
 - Log every answer (`decisions.py add --stage refine --by human`) and every
   such guess (`--by agent --role ticket-refiner --assumed`), the options not
   taken as `--alt`.

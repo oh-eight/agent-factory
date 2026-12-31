@@ -38,6 +38,8 @@ binaries, scripts, config, fixture files. Never source files.>
 - check: <one shell command that exits 0 only when expect holds> | none (<why it cannot be scripted>)
 - cover: <optional> exhaustive (<n> cases: <what they are>)
 - hostile inputs: <optional hints the verifier should extend, never a complete list>
+- stakes: high | medium | low (<what breaks if this fails>)
+- origin: ticket (AC-2) | assumed (AC-3) | added (<why it is needed>)
 - source: AC-2 | intent-check IC-3 | critique SC-1 | finding F-1-3 | instruction
 - status: open | built | pass-rN | fail-rN
 
@@ -74,9 +76,7 @@ claim against this sentence before finishing.
   `status: removed-rN` and a changelog line.
 - `status` is a display. `spec-task` sets `built`; `adversarial-review`
   stamps `pass-rN` or `fail-rN` after each valid round. Which claims a
-  delta round re-attacks is computed from the last merged report, the
-  spec snapshot and this round's builder reports; `built` on a claim
-  that passed before also makes it a target.
+  delta round re-attacks is computed by `report.py plan`.
 - For a design-spec deliverable (documents only, implemented by later
   tickets), a claim checks that a decision is made, named, and consistent
   across the documents, not that the design is complete against every
@@ -92,6 +92,45 @@ claim against this sentence before finishing.
   came from, and an external fact (tracker links, a release list) is copied
   there with the date it was read. The spec-writer greps each `expect` for
   paths and identifiers and adds the missing ones before finishing.
+
+## Stakes
+
+`stakes:` says what happens to someone when the claim is false. It decides
+how hard the claim is attacked and what a finding on it costs. The table is
+in `adversarial-review/references/triage.md`; `report.py` applies it.
+
+| Stakes | When it fails | Verified | A finding |
+|---|---|---|---|
+| high | access is open, money is wrong, data is lost or leaked, or it cannot be undone | full attack | is fixed until clean; at the budget the run stops for a person |
+| medium | someone acts on a wrong result | normal checks | gets at most two fix rounds, then the PR opens with it on top |
+| low | it annoys, and is easy to redo | one check | becomes a known limit, never a fix round |
+
+- Judge the failure, not the feature's name: a typo on a payment page is
+  low, a wrong total on an internal report is medium.
+- Unsure between two → the higher. Missing or unreadable counts as high.
+- A finding that shows lost data, a leak or open access is high whatever
+  its claim says (`impact:` on the finding).
+- `stakes.always_high` in the config names areas that are always high.
+- A person's word is final: `/factory KEY stakes C7 low`.
+
+## Origin
+
+`origin:` says who asked for the claim. `source:` is its paper trail.
+
+- `ticket (AC-n)`: the criterion says this. Read the criterion again and
+  compare: a claim that adds a limit, a case or a guarantee the criterion
+  does not state is `added`, whatever it grew from.
+- `assumed (AC-n)`: a criterion an agent guessed, marked so in `intake.md`.
+- `added (<why>)`: nobody asked; the reason says what breaks without it.
+  Each one is listed for the user, who drops it with `/factory KEY drop C7`.
+
+## Resource promises
+
+Limits on memory, time, size or load are the user's to make. One the ticket
+does not state is asked about before the spec is written (`prepare`). With
+nobody to ask there is no promise and no claim: it is logged as
+`not promised` and the PR says so. Rejecting input over a limit the ticket
+gives is an ordinary input check. How long a test waits belongs in `verify`.
 
 ## Claim freeze
 
@@ -136,9 +175,11 @@ converges.
 - It is concrete enough to decide membership: `integers from -2^31 to
   2^31-1, up to 1,000 arguments; out: floats, arguments over 1 MB`, not
   `reasonable input`.
-- A `security` claim's bound covers everything an untrusted caller can
-  send across the boundary the claim names. Its `out:` may name other
-  boundaries, never inputs.
+- Take the narrowest bound that still covers what the ticket asks.
+- An absolute rule ("nobody without permission can read X") stays absolute:
+  its bound names who and which boundary, `out:` names other boundaries,
+  and it carries no numeric limit. What a flood or a huge input does to
+  memory or speed is a resource promise, never part of a security claim.
 - A `negative` claim's bound is the set of inputs that must be rejected.
 - Widening or narrowing a bound is a spec change: a Changelog line and a
   `source:`.
@@ -226,11 +267,15 @@ case instead of leaving personas to sample them. Say so on the claim:
 `spec-task` checks mechanically before the builder starts:
 
 ```bash
-python3 "$SCRIPTS/spec.py" lint spec.md      # SCRIPTS = skills/pipeline/scripts
+python3 "$SCRIPTS/spec.py" lint "$RUN/spec.md" --run "$RUN"
 ```
 
 It prints one line per problem and exits 1 when there is any: `NO CLAIMS`,
 `INCOMPLETE C3 <missing fields>` (a live claim without `type`, `verify`,
 `expect`, `bounds` or `check`), `DUPLICATE C3`, `NO HOW TO RUN`, and
 `SOURCE IN VERIFY <path>` for a source path in a `verify` line that is not
-listed under `## Entry points`.
+listed under `## Entry points`. With `--run` also `STAKES C3 …` (missing,
+no reason, or a person's name on it with no such answer in the ledger),
+`ORIGIN C3 …` (missing, or a criterion the ticket does not have or only
+assumes) and `RESOURCE C3 "256 MiB" …` for a limit nobody asked for. It then
+logs the stakes and each added claim in `decisions.jsonl`.
