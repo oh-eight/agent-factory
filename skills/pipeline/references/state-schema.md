@@ -86,7 +86,7 @@ $FACTORY_HOME/
   "children": [],
   "pr": {"number": null, "url": null, "draft": true, "ready_at": null, "merged_sha": null, "merge_requested_head": null, "merge_requested_at": null},
   "nurse": {"done": false, "passes": 0, "last_head": null, "retries": {}, "blocked": null},
-  "review": {"last_seen": null, "open_items": 0, "approvals": 0, "required_approvals": null},
+  "review": {"last_seen": null, "checked_at": null, "open_items": 0, "approvals": 0, "required_approvals": null},
   "sanity": {"verdict": null, "head": null, "body_hash": null, "checked_at": null},
   "sentinel": {"live_at": null, "window_end": null, "passes": 0, "environments": [], "stages": {}},
   "gates": ["merge"],

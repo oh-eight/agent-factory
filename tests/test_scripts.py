@@ -6669,7 +6669,8 @@ class WaveCRolloutMergeResilienceTest(Base):
             )
             self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "wait_nurse", rev_txt)
 
-        # Draft-phase last_seen (< ready_at) does NOT satisfy review check:
+        # Draft-phase last_seen (< ready_at) does NOT satisfy review check,
+        # while a quiet zero-comment PR with review.checked_at >= ready_at DOES advance:
         self.write_run_status(
             stage="nurse",
             branch={"name": "feat-1", "pushed_sha": "abc12345"},
@@ -6682,7 +6683,39 @@ class WaveCRolloutMergeResilienceTest(Base):
         )
         self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "wait_nurse")
 
-        # Parked escalated run on S1 with S1 merged externally advances to S2 with draft=True & sanity/review reset:
+        write(os.path.join(self.run_dir, "nurse", "log.md"), "2026-01-01T01:16:00Z pass=3 head=abc1234 green\n")
+        self.write_run_status(
+            stage="nurse",
+            branch={"name": "feat-1", "pushed_sha": "abc12345"},
+            pr={"number": 42, "url": "https://example.test/pull/42", "draft": False,
+                "ready_at": "2026-01-01T01:15:00Z", "merged_sha": None},
+            nurse={"done": True, "passes": 3, "last_head": "abc12345", "retries": {}, "blocked": None},
+            sanity={"verdict": "MATCH", "head": "abc12345", "body_hash": "h", "checked_at": "2026-01-01T01:00:00Z"},
+            review={"last_seen": None, "checked_at": "2026-01-01T01:17:00Z", "open_items": 0, "review_decision": ""},
+            gates=[],
+        )
+        self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "merge")
+
+        # Stale unapplied "waive approvals" does NOT override a later applied revocation ("applied: require approvals"):
+        self.write_run_status(
+            stage="nurse",
+            branch={"name": "feat-1", "pushed_sha": "abc12345"},
+            pr={"number": 42, "url": "https://example.test/pull/42", "draft": False,
+                "ready_at": "2026-01-01T01:15:00Z", "merged_sha": None},
+            nurse={"done": True, "passes": 3, "last_head": "abc12345", "retries": {}, "blocked": None},
+            sanity={"verdict": "MATCH", "head": "abc12345", "body_hash": "h", "checked_at": "2026-01-01T01:00:00Z"},
+            review={"last_seen": None, "checked_at": "2026-01-01T01:17:00Z", "open_items": 0, "review_decision": "REVIEW_REQUIRED"},
+            instructions=["waive approvals", "require approvals"],
+            history=[
+                {"ts": "2026-01-01T00:00:00Z", "event": "created"},
+                {"ts": "2026-01-01T01:18:00Z", "event": "applied: require approvals"},
+            ],
+            gates=[],
+        )
+        self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "wait_nurse")
+
+        # Merge-gated stacked run on S1 with S1 merged externally advances to S2,
+        # while stopped/escalated stacked runs stay parked until `go`:
         write(os.path.join(self.run_dir, "slices.json"), json.dumps({
             "source_branch": "feat-all", "base": "main",
             "slices": [
@@ -6691,13 +6724,32 @@ class WaveCRolloutMergeResilienceTest(Base):
             ],
         }))
         self.write_run_status(
-            stage="escalated", slice="S1",
+            stage="stopped", slice="S1",
+            branch={"name": "feat-s1", "pushed_sha": "aaaa1111"},
+            pr={"number": 201, "url": "https://example.test/pull/201", "draft": False,
+                "ready_at": "2026-01-01T01:05:00Z", "merged_sha": "bbbb2222"},
+            gates=[],
+        )
+        self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "none")
+        go_stop = self.clock_json("go", "--run", self.run_dir, "--now", "2026-01-01T01:19:00Z")
+        self.assertEqual(go_stop["stage"], "nurse")
+        self.assertEqual(json.loads(read(os.path.join(self.run_dir, "status.json")))["slice"], "S2")
+
+        write(os.path.join(self.run_dir, "slices.json"), json.dumps({
+            "source_branch": "feat-all", "base": "main",
+            "slices": [
+                {"id": "S1", "branch": "feat-s1", "base_branch": "main", "pr_number": 201, "state": "open"},
+                {"id": "S2", "branch": "feat-s2", "base_branch": "feat-s1", "pr_number": 202, "state": "open"},
+            ],
+        }))
+        self.write_run_status(
+            stage="gated", pending_gate="merge", slice="S1",
             branch={"name": "feat-s1", "pushed_sha": "aaaa1111"},
             pr={"number": 201, "url": "https://example.test/pull/201", "draft": False,
                 "ready_at": "2026-01-01T01:05:00Z", "merged_sha": "bbbb2222"},
             sanity={"verdict": "MATCH", "head": "aaaa1111", "body_hash": "h", "checked_at": "2026-01-01T01:00:00Z"},
             review={"last_seen": "2026-01-01T01:11:00Z", "open_items": 0, "review_decision": "APPROVED"},
-            gates=[],
+            gates=["merge"],
         )
         b_esc = self.clock_json("burst", "--run", self.run_dir, "--apply", "--now", "2026-01-01T01:20:00Z")
         self.assertEqual((b_esc["final_stage"], b_esc["stopped_on"]), ("nurse", "wait_nurse"))
@@ -6744,6 +6796,98 @@ class WaveCRolloutMergeResilienceTest(Base):
             (sk_out["stage_state"]["soak_settled"], sk_out["stage_state"]["skipped"], sk_out["stage_state"]["healthy"]),
             (True, True, False),
         )
+        # Even 3 hours later, skipped upstream `staging` never triggers periodic recheck while `prod` awaits release:
+        d_after_skip = self.clock_json("decide", "--run", self.run_dir, "--now", "2026-01-01T05:00:00Z")
+        self.assertEqual((d_after_skip["action"], d_after_skip["rollout"]["env"]), ("wait_deploy", "prod"))
+
+        # Stopped stack after `resync` (which clears pr.merged_sha) still reopens to `nurse` on S2:
+        write(os.path.join(self.run_dir, "slices.json"), json.dumps({
+            "source_branch": "feat-all", "base": "main",
+            "slices": [
+                {"id": "S1", "branch": "feat-s1", "base_branch": "main", "pr_number": 201, "state": "open"},
+                {"id": "S2", "branch": "feat-s2", "base_branch": "feat-s1", "pr_number": 202, "state": "open"},
+            ],
+        }))
+        self.write_run_status(
+            stage="stopped", slice="S1",
+            branch={"name": "feat-s1", "pushed_sha": "aaaa1111"},
+            pr={"number": 201, "url": "https://example.test/pull/201", "draft": False,
+                "ready_at": "2026-01-01T01:05:00Z", "merged_sha": None},
+            gates=[],
+        )
+        pr201 = os.path.join(self.tmp, "pr201.json")
+        write(pr201, json.dumps({"number": 201, "state": "MERGED", "mergeCommit": {"oid": "bbbb2222"}}))
+        rs_stop = self.clock_json("resync", "--run", self.run_dir, "--pr-json", pr201, "--now", "2026-01-01T02:10:00Z")
+        self.assertEqual(rs_stop["stage"], "stopped")
+        go_after_rs = self.clock_json("go", "--run", self.run_dir, "--now", "2026-01-01T02:11:00Z")
+        self.assertEqual(go_after_rs["stage"], "nurse")
+        self.assertEqual(json.loads(read(os.path.join(self.run_dir, "status.json")))["slice"], "S2")
+
+        # Ordinary stopped stack BEFORE any slice merge still reopens to `prepare`:
+        write(os.path.join(self.run_dir, "slices.json"), json.dumps({
+            "source_branch": "feat-all", "base": "main",
+            "slices": [
+                {"id": "S1", "branch": "feat-s1", "base_branch": "main", "pr_number": 201, "state": "open"},
+                {"id": "S2", "branch": "feat-s2", "base_branch": "feat-s1", "pr_number": 202, "state": "open"},
+            ],
+        }))
+        self.write_run_status(
+            stage="stopped", slice="S1",
+            branch={"name": "feat-s1", "pushed_sha": "aaaa1111"},
+            pr={"number": 201, "url": "https://example.test/pull/201", "draft": True,
+                "ready_at": None, "merged_sha": None},
+            gates=[],
+        )
+        go_pre_merge = self.clock_json("go", "--run", self.run_dir, "--now", "2026-01-01T02:12:00Z")
+        self.assertEqual(go_pre_merge["stage"], "prepare")
+
+        # Non-merge gate `go` and `resume_from_escalation` burst retarget S1 -> S2 cleanly:
+        write(os.path.join(self.run_dir, "slices.json"), json.dumps({
+            "source_branch": "feat-all", "base": "main",
+            "slices": [
+                {"id": "S1", "branch": "feat-s1", "base_branch": "main", "pr_number": 201, "state": "open"},
+                {"id": "S2", "branch": "feat-s2", "base_branch": "feat-s1", "pr_number": 202, "state": "open"},
+            ],
+        }))
+        self.write_run_status(
+            stage="gated", pending_gate="pr", slice="S1",
+            branch={"name": "feat-s1", "pushed_sha": "aaaa1111"},
+            pr={"number": 201, "url": "https://example.test/pull/201", "draft": False,
+                "ready_at": "2026-01-01T01:05:00Z", "merged_sha": "bbbb2222"},
+            gates=["pr"],
+        )
+        go_pr_gate = self.clock_json("go", "--run", self.run_dir, "--now", "2026-01-01T02:15:00Z")
+        self.assertEqual(go_pr_gate["stage"], "nurse")
+        self.assertEqual(json.loads(read(os.path.join(self.run_dir, "status.json")))["slice"], "S2")
+
+        write(os.path.join(self.run_dir, "slices.json"), json.dumps({
+            "source_branch": "feat-all", "base": "main",
+            "slices": [
+                {"id": "S1", "branch": "feat-s1", "base_branch": "main", "pr_number": 201, "state": "open"},
+                {"id": "S2", "branch": "feat-s2", "base_branch": "feat-s1", "pr_number": 202, "state": "open"},
+            ],
+        }))
+        self.write_run_status(
+            stage="escalated", slice="S1",
+            branch={"name": "feat-s1", "pushed_sha": "aaaa1111"},
+            pr={"number": 201, "url": "https://example.test/pull/201", "draft": False,
+                "ready_at": "2026-01-01T01:05:00Z", "merged_sha": "bbbb2222"},
+            instructions=["proceed with approach B"],
+            gates=[],
+        )
+        b_esc_res = self.clock_json("burst", "--run", self.run_dir, "--apply", "--now", "2026-01-01T02:20:00Z")
+        self.assertEqual(b_esc_res["stopped_on"], "resume_from_escalation")
+        self.assertEqual(json.loads(read(os.path.join(self.run_dir, "status.json")))["slice"], "S2")
+        os.remove(os.path.join(self.run_dir, "slices.json"))
+
+        # Final merge with no remaining slices advances even from a non-merge gate:
+        self.write_run_status(
+            stage="gated", pending_gate="spec",
+            pr={"number": 42, "url": "https://example.test/pull/42", "draft": False,
+                "ready_at": "2026-01-01T01:05:00Z", "merged_sha": "bbbb2222"},
+            gates=["spec"],
+        )
+        self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "advance")
 
 
 

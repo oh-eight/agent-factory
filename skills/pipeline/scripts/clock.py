@@ -290,20 +290,27 @@ def branch_name_of(status):
     return None
 
 
-def round_history_slice(history, round_n):
-    """History entries belonging to the current round."""
+def round_start_index(history, round_n):
+    """Index of the first history entry belonging to `round_n`."""
     if round_n <= 1 or not history:
-        return list(history or [])
+        return 0
     for idx, h in enumerate(history):
         ev = (h.get("event") if isinstance(h, dict) else "") or ""
         if re.search(r"(?:^|\b|_)round[= ]+%d\b" % round_n, ev, re.I):
-            return history[idx:]
+            return idx
     for idx in range(len(history) - 1, -1, -1):
         h = history[idx]
         ev = (h.get("event") if isinstance(h, dict) else "") or ""
         if re.search(r"(?:^|\b|_)round[= ]+%d\b" % (round_n - 1), ev, re.I):
-            return history[idx + 1:]
-    return list(history)
+            return idx + 1
+    return 0
+
+
+def round_history_slice(history, round_n):
+    """History entries belonging to the current round."""
+    if not history:
+        return []
+    return list(history[round_start_index(history, round_n):])
 
 
 def last_opened_gate(history_slice):
@@ -480,16 +487,56 @@ def is_approvals_waived(status, config):
             break
     waived = bool(req_flag is False and eff_steps.get("request_reviewers") is False)
     round_n = max(1, _safe_int(status.get("round"), 1))
-    hslice = round_history_slice(status.get("history") or [], round_n)
-    for h in hslice:
-        d = _approval_waiver_delta((h.get("event") or "").strip())
-        if d is not None:
-            waived = d
-    for txt in unapplied_instructions(status):
+    history = status.get("history") or []
+    start_idx = round_start_index(history, round_n)
+    pre_hist = history[:start_idx]
+    hslice = history[start_idx:]
+
+    pre_applied = {}
+    for h in pre_hist:
+        ev = (h.get("event") or "").strip()
+        if ev.startswith("applied:"):
+            txt = ev[len("applied:"):].strip()
+            pre_applied[txt] = pre_applied.get(txt, 0) + 1
+
+    seen_inst = {}
+    round_inst = []
+    for raw in instruction_texts(status):
+        txt = raw.strip()
+        if not txt:
+            continue
+        seen_inst[txt] = seen_inst.get(txt, 0) + 1
+        if seen_inst[txt] > pre_applied.get(txt, 0):
+            round_inst.append(txt)
+
+    inst_budget = {}
+    for txt in round_inst:
+        inst_budget[txt] = inst_budget.get(txt, 0) + 1
         d = _approval_waiver_delta(txt)
         if d is not None:
             waived = d
+
+    seen_h = {}
+    for h in hslice:
+        ev = (h.get("event") or "").strip()
+        if ev.startswith("applied:"):
+            payload = ev[len("applied:"):].strip()
+            seen_h[payload] = seen_h.get(payload, 0) + 1
+            if seen_h[payload] <= inst_budget.get(payload, 0):
+                continue
+        d = _approval_waiver_delta(ev)
+        if d is not None:
+            waived = d
     return waived
+
+
+def _stopped_reopen_target(run_dir, status):
+    """Target stage when reopening a stopped run (reopens to next slice only when current slice merged)."""
+    if as_dict(status.get("pr")).get("merged_sha"):
+        rem = remaining_unmerged_slices_for_run(run_dir, status)
+        if rem:
+            return "nurse" if rem[0].get("pr_number") is not None else "pr"
+    return "prepare"
 
 
 def guarded_stage_for_gate(status):
@@ -835,7 +882,7 @@ def _retarget_to_next_unmerged_slice(run_dir, status, repo_path=None, persist_sl
     nurse_obj.pop("ci_pending", None)
 
     status["sanity"] = {"verdict": None, "head": None, "body_hash": None, "checked_at": None}
-    status["review"] = {"last_seen": None, "open_items": 0, "approvals": 0, "required_approvals": None}
+    status["review"] = {"last_seen": None, "checked_at": None, "open_items": 0, "approvals": 0, "required_approvals": None}
 
     cfg = config if isinstance(config, dict) else load_config(run_dir)
     default_draft = not bool(cfg.get("pr_ready"))
@@ -1203,6 +1250,21 @@ def has_green_nurse_after_ready(run_dir, ready_dt, want_head):
     return False
 
 
+def has_review_pass_after_ready(run_dir, ready_dt):
+    log_path = os.path.join(run_dir, "nurse", "log.md")
+    if not os.path.exists(log_path):
+        return False
+    pat = re.compile(r"^(\S+)\s+review\s+pass=\d+\b", re.I)
+    for line in read_text(log_path).split("\n"):
+        m = pat.match(line.strip())
+        if not m:
+            continue
+        log_dt = parse_ts(m.group(1))
+        if log_dt is not None and ready_dt is not None and log_dt >= ready_dt:
+            return True
+    return False
+
+
 def is_ci_actively_pending(run_dir, status):
     """True when CI is actively running/retrying for the current head so rebase should hold."""
     nurse_obj = as_dict(status.get("nurse"))
@@ -1433,10 +1495,13 @@ def decide_multi_env_sentinel(stage, lane, envs, sentinel_obj, now_dt):
 
     for j in range(frontier_idx):
         ecfg_j = envs[j]
+        est_j = as_dict(stages_map.get(ecfg_j["name"]))
+        if est_j.get("skipped") is True:
+            continue
         recheck_m = float(ecfg_j.get("recheck_minutes", 30))
         if recheck_m <= 0:
             continue
-        last_chk = env_last_check_dt(stages_map.get(ecfg_j["name"]))
+        last_chk = env_last_check_dt(est_j)
         if last_chk is not None and now_dt is not None:
             if (now_dt - last_chk) >= datetime.timedelta(minutes=recheck_m):
                 return make_decision(
@@ -1524,20 +1589,22 @@ def decide_state(run_dir, status, config, repo_override=None, approvals=None,
                     stage, "advance", post_merge,
                     "PR externally merged; advancing from %s" % stage, lane=None,
                 )
-            nxt_park = rem_slices_parked[0]
-            nxt_park_stage = "nurse" if nxt_park.get("pr_number") is not None else "pr"
-            return make_decision(
-                stage, "advance", nxt_park_stage,
-                "tracked slice externally merged; advancing to %s for remaining slices" % nxt_park_stage,
-                lane=None,
-            )
+            elif stage == "gated" and status.get("pending_gate") in (None, "merge"):
+                nxt_park = rem_slices_parked[0]
+                nxt_park_stage = "nurse" if nxt_park.get("pr_number") is not None else "pr"
+                return make_decision(
+                    stage, "advance", nxt_park_stage,
+                    "tracked slice externally merged; advancing to %s for remaining slices" % nxt_park_stage,
+                    lane=None,
+                )
 
     if stage == "stopped":
         has_reopen = any(re.match(r"^(?:go|reopen|resume)\b", x, re.I) for x in pending_inst)
         if not has_reopen:
             last_stop = -1
             for idx, h in enumerate(history):
-                if re.search(r"\bstop(?:ped)?\b", h.get("event") or "", re.I):
+                ev_s = (h.get("event") or "").strip()
+                if re.search(r"\bstop(?:ped)?\b", ev_s, re.I) and not ev_s.startswith(("applied:", "resync ")):
                     last_stop = idx
             if last_stop >= 0:
                 has_reopen = any(
@@ -1545,7 +1612,8 @@ def decide_state(run_dir, status, config, repo_override=None, approvals=None,
                     for h in history[last_stop + 1:]
                 )
         if has_reopen:
-            return make_decision(stage, "resume", "prepare", "reopen instruction received", lane=lane)
+            reopen_target = _stopped_reopen_target(run_dir, status)
+            return make_decision(stage, "resume", reopen_target, "reopen instruction received", lane=lane)
         return make_decision(stage, "none", "stopped", "run is stopped", lane=lane,
                              blockers=["run is stopped"])
 
@@ -1557,6 +1625,10 @@ def decide_state(run_dir, status, config, repo_override=None, approvals=None,
             gate_inst = pending_inst
         if not pgate or gate_inst:
             target = guarded_stage_for_gate(status)
+            if as_dict(status.get("pr")).get("merged_sha"):
+                rem_g = remaining_unmerged_slices_for_run(run_dir, status)
+                if rem_g:
+                    target = "nurse" if rem_g[0].get("pr_number") is not None else "pr"
             return make_decision(stage, "resume", target, "gate %s cleared" % (pgate or "none"),
                                  lane=lane, gate=pgate)
         return make_decision(stage, "wait_gate", "gated", "waiting on gate %s" % pgate,
@@ -1568,7 +1640,7 @@ def decide_state(run_dir, status, config, repo_override=None, approvals=None,
             last_esc = -1
             for idx, h in enumerate(history):
                 ev = (h.get("event") or "").strip()
-                if re.search(r"\b(?:escalat(?:e|ed)|valve\b)", ev, re.I) and not ev.startswith("applied:"):
+                if re.search(r"\b(?:escalat(?:e|ed)|valve\b)", ev, re.I) and not ev.startswith(("applied:", "resync ")):
                     last_esc = idx
             if last_esc >= 0:
                 has_esc_answer = any(
@@ -1859,10 +1931,18 @@ def decide_state(run_dir, status, config, repo_override=None, approvals=None,
             else:
                 rdec_present = "review_decision" in review_obj
                 rdec = str(review_obj.get("review_decision") or "").strip().upper()
+                checked_dt = parse_ts(review_obj.get("checked_at"))
                 last_seen_dt = parse_ts(review_obj.get("last_seen"))
-                seen_after_ready = (
-                    last_seen_dt is not None and ready_dt is not None and last_seen_dt >= ready_dt
-                )
+                if "checked_at" in review_obj and review_obj.get("checked_at") is not None:
+                    seen_after_ready = checked_dt is not None and ready_dt is not None and checked_dt >= ready_dt
+                else:
+                    seen_after_ready = (
+                        ready_dt is not None
+                        and (
+                            has_review_pass_after_ready(run_dir, ready_dt)
+                            or (last_seen_dt is not None and last_seen_dt >= ready_dt)
+                        )
+                    )
                 if rdec == "APPROVED" or review_obj.get("approved") is True:
                     pass
                 elif rdec == "REVIEW_REQUIRED":
@@ -2007,7 +2087,13 @@ def apply_transition_in_memory(status, to_stage, ts, event=None, lane_arg=None,
     elif prev_stage == "spec" and to_stage == "verify":
         status["lane"] = None
 
+    prev_round = max(1, _safe_int(status.get("round"), 1))
     if round_arg is not None:
+        if int(round_arg) > prev_round:
+            hist_pre = status.setdefault("history", [])
+            for inst_txt in unapplied_instructions(status):
+                if _approval_waiver_delta(inst_txt) is not None:
+                    hist_pre.append({"ts": ts, "event": "applied: " + inst_txt})
         status["round"] = int(round_arg)
 
     if event:
@@ -2028,6 +2114,14 @@ def apply_transition_in_memory(status, to_stage, ts, event=None, lane_arg=None,
 
 
 def persist_transition(run_dir, status, prev_stage, to_stage, ts, ev):
+    if (
+        prev_stage in ("escalated", "stopped", "gated")
+        and to_stage not in ("gated", "stopped", "escalated", "incident", "done")
+        and as_dict(status.get("pr")).get("merged_sha")
+        and remaining_unmerged_slices_for_run(run_dir, status)
+    ):
+        repo_p = expand_path(as_dict(status.get("repo")).get("path"), run_dir)
+        _retarget_to_next_unmerged_slice(run_dir, status, repo_path=repo_p, persist_slices=True, now_ts=ts)
     if prev_stage == "sentinel" and to_stage == "learn":
         cfg_tr = load_config(run_dir)
         envs = normalize_sentinel_environments(status, cfg_tr)
@@ -2225,8 +2319,18 @@ def cmd_resync(a):
             ))
 
         eff_state = "MERGED" if (raw_state == "MERGED" or pr_obj.get("merged_sha")) else (raw_state or "OPEN")
-        rem_slices_after = remaining_unmerged_slices_for_run(run_dir)
-        if eff_state == "MERGED" and rem_slices_after:
+        rem_slices_after = remaining_unmerged_slices_for_run(run_dir, status)
+        hold_parked = (
+            prev_stage in ("stopped", "escalated")
+            or (prev_stage == "gated" and status.get("pending_gate") not in (None, "merge"))
+        )
+        if eff_state == "MERGED" and rem_slices_after and hold_parked:
+            pr_obj["merge_requested_head"] = None
+            pr_obj["merge_requested_at"] = None
+            ev = "resync pr #%s (MERGED; slice advance held)" % (
+                number if number is not None else "?",
+            )
+        elif eff_state == "MERGED" and rem_slices_after:
             next_sl = rem_slices_after[0]
             status["slice"] = next_sl.get("id")
             next_sha = next_sl.get("head_sha")
@@ -2249,7 +2353,7 @@ def cmd_resync(a):
             nurse_obj["last_head"] = next_sha
             nurse_obj.pop("ci_pending", None)
             status["sanity"] = {"verdict": None, "head": None, "body_hash": None, "checked_at": None}
-            status["review"] = {"last_seen": None, "open_items": 0, "approvals": 0, "required_approvals": None}
+            status["review"] = {"last_seen": None, "checked_at": None, "open_items": 0, "approvals": 0, "required_approvals": None}
             cfg = load_config(run_dir)
             default_draft = not bool(cfg.get("pr_ready"))
             if next_sl.get("pr_number") is not None:
@@ -2404,6 +2508,15 @@ def cmd_burst(a):
                     if is_gate_control_instruction(inst_txt, pgate):
                         hist = status.setdefault("history", [])
                         hist.append({"ts": ts, "event": "applied: " + inst_txt})
+                if (
+                    as_dict(status.get("pr")).get("merged_sha")
+                    and remaining_unmerged_slices_for_run(run_dir, status)
+                ):
+                    repo_p = a.repo or expand_path(as_dict(status.get("repo")).get("path"), run_dir)
+                    _retarget_to_next_unmerged_slice(
+                        run_dir, status, repo_path=repo_p, persist_slices=bool(a.apply),
+                        config=config, now_ts=ts,
+                    )
                 if prev_stage == "gated" and pgate:
                     if pgate == "split" and any(is_split_decline_instruction(x) for x in pending_inst):
                         ev = "split declined"
@@ -2432,6 +2545,18 @@ def cmd_burst(a):
             continue
 
         if act in EXECUTABLE_ACTIONS:
+            if (
+                act == "resume_from_escalation"
+                and a.apply
+                and as_dict(status.get("pr")).get("merged_sha")
+                and remaining_unmerged_slices_for_run(run_dir, status)
+            ):
+                repo_p = a.repo or expand_path(as_dict(status.get("repo")).get("path"), run_dir)
+                nxt_esc = _retarget_to_next_unmerged_slice(
+                    run_dir, status, repo_path=repo_p, persist_slices=True, config=config, now_ts=ts,
+                )
+                if nxt_esc is not None:
+                    write_whole(spath, json.dumps(status, indent=2) + "\n")
             next_handler = ACTION_HANDLERS.get(act, act)
             next_command = format_next_command(act, key, status, dec)
             steps.append({
@@ -2515,6 +2640,13 @@ def cmd_go(a):
             ev = "split declined"
         else:
             ev = "gate %s go" % pgate
+        if as_dict(status.get("pr")).get("merged_sha") and remaining_unmerged_slices_for_run(run_dir, status):
+            repo_p = expand_path(as_dict(status.get("repo")).get("path"), run_dir)
+            nxt_g = _retarget_to_next_unmerged_slice(
+                run_dir, status, repo_path=repo_p, persist_slices=True, now_ts=ts,
+            )
+            if nxt_g is not None:
+                target = "nurse" if nxt_g.get("pr_number") is not None else "pr"
         prev_stage, ev_out = apply_transition_in_memory(
             status, target, ts, event=ev, pending_gate=None, round_arg=cur_round,
         )
@@ -2527,6 +2659,12 @@ def cmd_go(a):
         with contextlib.redirect_stdout(buf):
             costslib.main(["rebase", "--run", run_dir, "--round", str(cur_round)])
         status = load_json(spath, status)
+        if (
+            as_dict(status.get("pr")).get("merged_sha")
+            and remaining_unmerged_slices_for_run(run_dir, status)
+        ):
+            repo_p = expand_path(as_dict(status.get("repo")).get("path"), run_dir)
+            _retarget_to_next_unmerged_slice(run_dir, status, repo_path=repo_p, persist_slices=True, now_ts=ts)
         new_round = cur_round + 1
         ev = "escalated go -> prepare round %d" % new_round
         prev_stage, ev_out = apply_transition_in_memory(
@@ -2534,11 +2672,17 @@ def cmd_go(a):
         )
         persist_transition(run_dir, status, prev_stage, "prepare", ts, ev_out)
     elif stage == "stopped":
+        reopen_to = _stopped_reopen_target(run_dir, status)
+        if as_dict(status.get("pr")).get("merged_sha") and remaining_unmerged_slices_for_run(run_dir, status):
+            repo_p = expand_path(as_dict(status.get("repo")).get("path"), run_dir)
+            _retarget_to_next_unmerged_slice(
+                run_dir, status, repo_path=repo_p, persist_slices=True, now_ts=ts,
+            )
         ev = "reopen from stopped"
         prev_stage, ev_out = apply_transition_in_memory(
-            status, "prepare", ts, event=ev, pending_gate=None, round_arg=cur_round,
+            status, reopen_to, ts, event=ev, pending_gate=None, round_arg=cur_round,
         )
-        persist_transition(run_dir, status, prev_stage, "prepare", ts, ev_out)
+        persist_transition(run_dir, status, prev_stage, reopen_to, ts, ev_out)
     else:
         ev_out = "go noop (stage %s)" % stage
 
