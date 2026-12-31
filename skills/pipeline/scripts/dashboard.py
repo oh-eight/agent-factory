@@ -12,12 +12,15 @@ lattice.py turns the collected state into the HTML page.
 """
 import argparse
 import datetime
+import http.server
 import json
 import math
 import os
 import re
 import signal
 import sys
+import tempfile
+import threading
 import time
 import webbrowser
 from pathlib import Path
@@ -27,6 +30,7 @@ import calibrate  # noqa: E402
 import clock  # noqa: E402
 import costs  # noqa: E402
 import decisions as decisionlib  # noqa: E402
+import demo_fixtures  # noqa: E402
 import lattice  # noqa: E402
 import report  # noqa: E402
 import spec as speclib  # noqa: E402
@@ -114,6 +118,383 @@ def portable_path(path):
 def md_cell(text):
     s = re.sub(r"\s+", " ", str(text or "")).strip()
     return s.replace("|", "\\|") if s else "–"
+
+
+def claim_is_pass(st):
+    s = str(st or "")
+    return s == "pass" or s.startswith("pass-")
+
+
+def claim_is_fail(st):
+    s = str(st or "")
+    return s == "fail" or s.startswith("fail-")
+
+
+def claim_is_pending(st):
+    s = str(st or "")
+    return s in ("", "pending", "open") or s.startswith("added-") or s.startswith("changed-")
+
+
+def _merge_claim_verdict(dst, cid, verdict):
+    v = str(verdict or "").strip().lower()
+    if not cid or v not in ("pass", "fail"):
+        return
+    if cid not in dst or v == "fail":
+        dst[cid] = v
+    elif v == "pass" and dst[cid] != "fail":
+        dst[cid] = "pass"
+
+
+def _extract_report_verdicts(parsed_rep):
+    verdicts = {}
+    for cid, cinfo in (parsed_rep.get("claims") or {}).items():
+        v_up = str((cinfo or {}).get("verdict") or "").upper()
+        if v_up in ("PASS", "FAIL"):
+            _merge_claim_verdict(verdicts, cid, v_up.lower())
+    for f in parsed_rep.get("findings") or []:
+        fl = f.get("fields") or {}
+        fclaim = str(fl.get("claim") or "")
+        ftriage = str(fl.get("triage") or "pending")
+        if re.match(r"^C\d+$", fclaim) and ftriage not in ("dismiss", "nit"):
+            _merge_claim_verdict(verdicts, fclaim, "fail")
+    return verdicts
+
+
+def _report_duration_minutes(parsed_rep):
+    meta = parsed_rep.get("meta") or {}
+    sdt = clock.parse_ts(meta.get("started"))
+    fdt = clock.parse_ts(meta.get("finished"))
+    if sdt and fdt and fdt >= sdt:
+        return (fdt - sdt).total_seconds() / 60.0
+    return 0.0
+
+
+def _normalize_role_family(raw_role):
+    s = str(raw_role or "").strip()
+    if not s:
+        return "agent"
+    for prefix in ("verifier", "qa", "builder", "mutation"):
+        if s.startswith(prefix):
+            return prefix
+    if s in ("cartographer", "decomposer"):
+        return "prepare"
+    if s in ("intent-verifier", "spec-critic", "spec-writer"):
+        return "spec-design"
+    return s
+
+
+def _kv_int(line, key):
+    m = re.search(r"(?<![A-Za-z0-9_])" + re.escape(key) + r"\s*(\d+)", line or "")
+    return int(m.group(1)) if m else None
+
+
+def collect_run_analytics(run_dir, status, cost_rows, claims, round_n, latest_verdict, stage, costs_dict, now_dt):
+    stage_spawns = {}
+    raw_by_stage = _as_dict(_as_dict(status.get("costs")).get("by_stage"))
+    for st_k, st_v in raw_by_stage.items():
+        stage_spawns[str(st_k)] = _safe_int(st_v, 0)
+
+    spans = []
+    role_map = {}
+    stage_minutes = {}
+    row_stage_spawns = {}
+    has_open_spans = False
+
+    for row in cost_rows or []:
+        if not isinstance(row, dict):
+            continue
+        st = str(row.get("stage") or "spec")
+        rl = _normalize_role_family(row.get("role") or st)
+        usd = _safe_float(row.get("cost_usd"), 0.0)
+        sdt = clock.parse_ts(row.get("started"))
+        edt = clock.parse_ts(row.get("ended"))
+        if sdt and edt is None:
+            has_open_spans = True
+            edt = now_dt or sdt
+        row_stage_spawns[st] = row_stage_spawns.get(st, 0) + 1
+        dur_m = 0.0
+        if sdt and edt and edt >= sdt:
+            t0 = sdt.timestamp()
+            t1 = edt.timestamp()
+            dur_m = (t1 - t0) / 60.0
+            spans.append({"stage": st, "role": rl, "t0": t0, "t1": t1, "dur_min": dur_m, "usd": usd})
+        stage_minutes[st] = round(stage_minutes.get(st, 0.0) + dur_m, 2)
+        rec = role_map.setdefault(rl, {"role": rl, "spawns": 0, "agent_minutes": 0.0, "cost_usd": 0.0})
+        rec["spawns"] += 1
+        rec["agent_minutes"] = round(rec["agent_minutes"] + dur_m, 2)
+        rec["cost_usd"] = round(rec["cost_usd"] + usd, 4)
+
+    for st_k, cnt in row_stage_spawns.items():
+        stage_spawns[st_k] = max(stage_spawns.get(st_k, 0), cnt)
+
+    total_elapsed_min = 0.0
+    active_wall_min = 0.0
+    peak_concurrency = 0
+    timeline = []
+    spawns_spark = []
+    spend_spark = []
+    wall_spark = []
+
+    if spans:
+        spans.sort(key=lambda sp: (sp["t0"], sp["t1"]))
+        min_t = spans[0]["t0"]
+        max_t = spans[0]["t1"]
+        union_s = 0.0
+        cur_s, cur_e = spans[0]["t0"], spans[0]["t1"]
+        for sp in spans[1:]:
+            if sp["t1"] > max_t:
+                max_t = sp["t1"]
+            if sp["t0"] <= cur_e:
+                if sp["t1"] > cur_e:
+                    cur_e = sp["t1"]
+            else:
+                union_s += max(0.0, cur_e - cur_s)
+                cur_s, cur_e = sp["t0"], sp["t1"]
+        union_s += max(0.0, cur_e - cur_s)
+        total_elapsed_min = round(max(0.0, (max_t - min_t) / 60.0), 2)
+        active_wall_min = round(max(0.0, union_s / 60.0), 2)
+
+        events = []
+        for sp in spans:
+            end_eff = sp["t1"] if sp["t1"] > sp["t0"] else (sp["t0"] + 1.0)
+            events.append((sp["t0"], 1))
+            events.append((end_eff, -1))
+        events.sort(key=lambda ev: (ev[0], ev[1]))
+        cur_c = 0
+        for _ts_ev, delta in events:
+            cur_c += delta
+            if cur_c > peak_concurrency:
+                peak_concurrency = cur_c
+
+        samples_n = 20
+        total_s = max(60.0, max_t - min_t)
+        life_sp = costs_dict["lifetime_spawns"]
+        spawn_scale = (float(life_sp) / float(len(spans))) if life_sp > len(spans) else 1.0
+        for i in range(samples_n):
+            frac = float(i) / float(samples_n - 1)
+            probe_t = min_t + frac * total_s
+            raw_sp = 0
+            conc = 0
+            cum_usd = 0.0
+            for sp in spans:
+                if sp["t0"] <= probe_t:
+                    raw_sp += 1
+                    if sp["t1"] <= probe_t or sp["t1"] == sp["t0"]:
+                        cum_usd += sp["usd"]
+                    else:
+                        part = max(0.0, min(1.0, (probe_t - sp["t0"]) / (sp["t1"] - sp["t0"])))
+                        cum_usd += sp["usd"] * part
+                end_eff = sp["t1"] if sp["t1"] > sp["t0"] else (sp["t0"] + 1.0)
+                if sp["t0"] <= probe_t < end_eff:
+                    conc += 1
+            cum_sp = int(round(raw_sp * spawn_scale))
+            timeline.append({
+                "elapsed_min": round((frac * total_s) / 60.0, 2),
+                "cumulative_spawns": cum_sp,
+                "concurrent_agents": conc,
+                "cumulative_usd": round(cum_usd, 4),
+            })
+            spawns_spark.append(float(cum_sp))
+            spend_spark.append(round(cum_usd, 4))
+        for sp in spans:
+            if sp["dur_min"] > 0.05:
+                wall_spark.append(round(sp["dur_min"], 2))
+    else:
+        total_elapsed_min = float(costs_dict["lifetime_wall_minutes"])
+        active_wall_min = total_elapsed_min
+        life_sp = costs_dict["lifetime_spawns"]
+        life_u = costs_dict["lifetime_cost_usd"]
+        peak_concurrency = 2 if (life_sp > 1 and stage != "done") else (1 if life_sp > 0 else 0)
+        pts_n = 8
+        for i in range(pts_n):
+            f = float(i) / float(pts_n - 1)
+            s = f * f * (3.0 - 2.0 * f)
+            timeline.append({
+                "elapsed_min": round(f * max(1.0, total_elapsed_min), 2),
+                "cumulative_spawns": int(round(s * life_sp)),
+                "concurrent_agents": 2 if (0 < i < pts_n - 1 and stage != "done" and life_sp > 1) else (1 if life_sp > 0 else 0),
+                "cumulative_usd": round(s * life_u, 4),
+            })
+            spawns_spark.append(round(s * life_sp, 2))
+            spend_spark.append(round(s * life_u, 4))
+            wall_spark.append(round((0.6 + 0.4 * math.sin(i * 1.1)) * max(1.0, total_elapsed_min / pts_n), 2))
+        for st_k, cnt in stage_spawns.items():
+            if cnt > 0:
+                role_map[st_k] = {
+                    "role": st_k,
+                    "spawns": cnt,
+                    "agent_minutes": round(max(1.0, total_elapsed_min * cnt / max(1, life_sp)), 2),
+                    "cost_usd": round(life_u * cnt / max(1, life_sp), 4),
+                }
+        if not role_map and life_sp > 0:
+            role_map[stage] = {
+                "role": stage,
+                "spawns": life_sp,
+                "agent_minutes": round(max(1.0, total_elapsed_min), 2),
+                "cost_usd": round(life_u, 4),
+            }
+
+    role_efforts = sorted(
+        role_map.values(),
+        key=lambda x: (-round(x["agent_minutes"], 1), -x["spawns"], x["role"]),
+    )
+
+    round_map = {}
+    run_log = read_text_safe(os.path.join(run_dir, "run.log"))
+    for line in run_log.splitlines():
+        if "checkpoint " in line:
+            rn = _kv_int(line, "round=")
+            if rn:
+                rm = round_map.setdefault(rn, {"round": rn, "pass_count": 0, "fail_count": 0,
+                                              "loop_findings": 0, "wall_minutes": 0.0, "verdict": ""})
+                rw = _kv_int(line, "round_wall=")
+                if rw is not None:
+                    rm["wall_minutes"] = float(rw)
+        elif "verify round " in line:
+            m_vr = re.search(r"\bverify round (\d+)\b(.*)$", line)
+            if m_vr:
+                rn = int(m_vr.group(1))
+                rest = m_vr.group(2)
+                rm = round_map.setdefault(rn, {"round": rn, "pass_count": 0, "fail_count": 0,
+                                              "loop_findings": 0, "wall_minutes": 0.0, "verdict": ""})
+                if "CLEAN" in rest:
+                    rm["verdict"] = "CLEAN"
+                elif "FINDINGS" in rest:
+                    rm["verdict"] = "FINDINGS"
+                fc = _kv_int(rest, "fail=")
+                lc = _kv_int(rest, "loop=")
+                if fc is not None:
+                    rm["fail_count"] = fc
+                if lc is not None:
+                    rm["loop_findings"] = lc
+
+    vdir = os.path.join(run_dir, "verification")
+    merged_rounds = set()
+    persona_rounds = {}
+    if os.path.isdir(vdir):
+        for fn in sorted(os.listdir(vdir)):
+            m_merged = re.match(r"^round-(\d+)\.md$", fn)
+            m_persona = re.match(r"^round-(\d+)-(.+)\.md$", fn)
+            if not m_merged and not m_persona:
+                continue
+            rtext = read_text_safe(os.path.join(vdir, fn))
+            if not rtext:
+                continue
+            prep = report.parse_report(rtext)
+            dur_r = _report_duration_minutes(prep)
+            verdicts = _extract_report_verdicts(prep)
+            cov = prep.get("coverage") or ""
+            if m_merged:
+                rn = int(m_merged.group(1))
+                merged_rounds.add(rn)
+                rm = round_map.setdefault(rn, {"round": rn, "pass_count": 0, "fail_count": 0,
+                                              "loop_findings": 0, "wall_minutes": 0.0, "verdict": ""})
+                if prep["meta"].get("verdict"):
+                    rm["verdict"] = prep["meta"]["verdict"]
+                pc = _kv_int(cov, "pass:")
+                fc = _kv_int(cov, "fail:")
+                if pc is not None:
+                    rm["pass_count"] = pc
+                if fc is not None:
+                    rm["fail_count"] = fc
+                if rm["pass_count"] == 0 and rm["fail_count"] == 0 and verdicts:
+                    rm["pass_count"] = sum(1 for v in verdicts.values() if v == "pass")
+                    rm["fail_count"] = sum(1 for v in verdicts.values() if v == "fail")
+                if rm["loop_findings"] == 0 and prep.get("findings"):
+                    rm["loop_findings"] = len(prep["findings"])
+                if rm["wall_minutes"] <= 0.01 and dur_r > 0:
+                    rm["wall_minutes"] = round(dur_r, 2)
+            else:
+                rn = int(m_persona.group(1))
+                agg = persona_rounds.setdefault(rn, {"verdicts": {}, "pass": 0, "fail": 0, "findings": 0, "dur": 0.0})
+                for cid, cv in verdicts.items():
+                    _merge_claim_verdict(agg["verdicts"], cid, cv)
+                pc = _kv_int(cov, "pass:")
+                fc = _kv_int(cov, "fail:")
+                if pc is not None:
+                    agg["pass"] += pc
+                if fc is not None:
+                    agg["fail"] += fc
+                agg["findings"] += len(prep.get("findings") or [])
+                if dur_r > agg["dur"]:
+                    agg["dur"] = dur_r
+
+    for rn, agg in sorted(persona_rounds.items()):
+        if rn in merged_rounds:
+            continue
+        rm = round_map.setdefault(rn, {"round": rn, "pass_count": 0, "fail_count": 0,
+                                      "loop_findings": 0, "wall_minutes": 0.0, "verdict": ""})
+        if agg["verdicts"]:
+            rm["pass_count"] = sum(1 for v in agg["verdicts"].values() if v == "pass")
+            rm["fail_count"] = sum(1 for v in agg["verdicts"].values() if v == "fail")
+        else:
+            rm["pass_count"] = agg["pass"]
+            rm["fail_count"] = agg["fail"]
+        rm["loop_findings"] = max(rm["loop_findings"], agg["findings"])
+        if not rm["verdict"]:
+            rm["verdict"] = "FINDINGS" if (rm["fail_count"] > 0 or rm["loop_findings"] > 0) else "ACTIVE"
+        if rm["wall_minutes"] <= 0.01 and agg["dur"] > 0:
+            rm["wall_minutes"] = round(agg["dur"], 2)
+
+    live_claims = [c for c in claims if c.get("live")]
+    live_n = len(live_claims)
+    pass_n = sum(1 for c in live_claims if claim_is_pass(c.get("status")))
+
+    if not round_map and round_n >= 1:
+        eff_w = active_wall_min if active_wall_min > 0 else total_elapsed_min
+        for k in range(1, round_n + 1):
+            if k < round_n:
+                fc = max(1, round_n - k)
+                pc = max(0, live_n - fc)
+                verd = "FINDINGS"
+            else:
+                pc = max(1, live_n) if latest_verdict == "CLEAN" else pass_n
+                fc = 0 if latest_verdict == "CLEAN" else max(0, live_n - pass_n)
+                verd = latest_verdict or ""
+            round_map[k] = {
+                "round": k,
+                "pass_count": pc,
+                "fail_count": fc,
+                "loop_findings": fc,
+                "wall_minutes": round(max(1.0, eff_w / float(round_n)), 2),
+                "verdict": verd,
+            }
+
+    rounds_out = []
+    pass_rate_spark = []
+    prior_wall = 0.0
+    eff_w = active_wall_min if active_wall_min > 0 else total_elapsed_min
+    for rn in sorted(round_map):
+        rm = round_map[rn]
+        if rm["pass_count"] == 0 and rm["fail_count"] == 0 and live_n > 0:
+            if rm["verdict"] == "CLEAN":
+                rm["pass_count"] = live_n
+            elif rm["verdict"] in ("", "ACTIVE"):
+                rm["pass_count"] = pass_n
+                rm["verdict"] = "ACTIVE"
+        if rm["wall_minutes"] <= 0.01:
+            rm["wall_minutes"] = round(max(1.0, eff_w - prior_wall), 2)
+        prior_wall += rm["wall_minutes"]
+        tot = rm["pass_count"] + rm["fail_count"]
+        rate = (float(rm["pass_count"]) * 100.0 / float(tot)) if tot > 0 else (100.0 if rm["verdict"] == "CLEAN" else 50.0)
+        pass_rate_spark.append(round(rate, 1))
+        rounds_out.append(rm)
+
+    return {
+        "total_elapsed_min": total_elapsed_min,
+        "active_wall_min": active_wall_min,
+        "peak_concurrency": peak_concurrency,
+        "has_open_spans": has_open_spans,
+        "stage_spawns": stage_spawns,
+        "stage_minutes": stage_minutes,
+        "timeline": timeline,
+        "role_efforts": role_efforts,
+        "rounds": rounds_out,
+        "spend_spark": spend_spark,
+        "spawns_spark": spawns_spark,
+        "wall_spark": wall_spark,
+        "pass_rate_spark": pass_rate_spark,
+    }
 
 
 def parse_profile_md(text, now_dt):
@@ -555,10 +936,15 @@ def collect_run(key, run_dir, config, front_door, now_str, now_dt):
     round_findings = []
     if os.path.isdir(vdir):
         rnums = []
-        for fn in os.listdir(vdir):
+        active_persona_files = []
+        for fn in sorted(os.listdir(vdir)):
             m = re.match(r"^round-(\d+)\.md$", fn)
             if m:
                 rnums.append(int(m.group(1)))
+                continue
+            mp = re.match(r"^round-(\d+)-(.+)\.md$", fn)
+            if mp and int(mp.group(1)) == round_n:
+                active_persona_files.append(os.path.join(vdir, fn))
         if rnums:
             ln = verdict_round = max(rnums)
             rtext = read_text_safe(os.path.join(vdir, "round-%d.md" % ln))
@@ -579,6 +965,54 @@ def collect_run(key, run_dir, config, front_door, now_str, now_dt):
                         "triage": fl.get("triage", "pending"),
                         "observed": fl.get("observed", ""),
                     })
+                if ln >= round_n:
+                    m_verdicts = _extract_report_verdicts(parsed_rep)
+                    for c in claims:
+                        if c["live"] and claim_is_pending(c["status"]) and c["id"] in m_verdicts:
+                            c["status"] = m_verdicts[c["id"]]
+
+        if (verdict_round or 0) < round_n and active_persona_files:
+            live_verdicts = {}
+            live_findings = []
+            seen_fps = set()
+            persona_count = 0
+            for ppath in active_persona_files:
+                ptext = read_text_safe(ppath)
+                if not ptext:
+                    continue
+                persona_count += 1
+                prep = report.parse_report(ptext)
+                if not latest_isolation and prep["meta"].get("isolation"):
+                    latest_isolation = prep["meta"].get("isolation")
+                for cid, cv in _extract_report_verdicts(prep).items():
+                    _merge_claim_verdict(live_verdicts, cid, cv)
+                for f in prep.get("findings") or []:
+                    fkey = f["fp"] or f["id"]
+                    if not fkey or fkey not in seen_fps:
+                        if fkey:
+                            seen_fps.add(fkey)
+                        fl = f.get("fields") or {}
+                        live_findings.append({
+                            "id": f["id"],
+                            "fingerprint": f["fp"],
+                            "claim": fl.get("claim", "spec"),
+                            "severity": fl.get("severity", ""),
+                            "stakes": fl.get("stakes", ""),
+                            "category": fl.get("category", ""),
+                            "triage": fl.get("triage", "pending"),
+                            "observed": fl.get("observed", ""),
+                        })
+            for c in claims:
+                if c["live"] and claim_is_pending(c["status"]) and c["id"] in live_verdicts:
+                    c["status"] = live_verdicts[c["id"]]
+            if live_findings:
+                round_findings = live_findings
+            if persona_count > 0:
+                pc = sum(1 for v in live_verdicts.values() if v == "pass")
+                fc = sum(1 for v in live_verdicts.values() if v == "fail")
+                latest_coverage = "claims: %d  pass: %d  fail: %d  personas: %d reporting" % (
+                    pc + fc, pc, fc, persona_count
+                )
 
     problems, limits = report.leftovers(report.at(run_dir, verdict_round)) if verdict_round else ([], [])
 
@@ -835,6 +1269,26 @@ def collect_run(key, run_dir, config, front_door, now_str, now_dt):
         if os.path.exists(fp_full):
             artifacts.append(portable_path(fp_full))
 
+    costs_dict = {
+        "cost_usd": win_usd,
+        "lifetime_cost_usd": life_usd,
+        "max_cost_usd": _safe_float(budget.get("max_cost_usd"), 0.0),
+        "spawns": win_spawns,
+        "lifetime_spawns": life_spawns,
+        "max_spawns": _safe_int(budget.get("max_agent_spawns"), 60),
+        "wall_minutes": win_wall,
+        "lifetime_wall_minutes": life_wall,
+        "max_wall_minutes": _safe_int(budget.get("max_wall_minutes"), 240),
+        "round": win_rounds,
+        "lifetime_round": round_n,
+        "max_rounds": _safe_int(budget.get("max_rounds"), 5),
+        "rebased": rebased,
+        "by_isolation": by_iso,
+    }
+    analytics = collect_run_analytics(
+        run_dir, status, cost_rows, claims, round_n, latest_verdict, stage, costs_dict, now_dt
+    )
+
     return {
         "key": rkey,
         "dir": portable_path(run_dir),
@@ -859,22 +1313,7 @@ def collect_run(key, run_dir, config, front_door, now_str, now_dt):
         "resumable": bool(resumable_reason),
         "resumable_reason": resumable_reason,
         "lock": {"owner": lock_owner, "since": lock_since, "expired": lock_expired},
-        "costs": {
-            "cost_usd": win_usd,
-            "lifetime_cost_usd": life_usd,
-            "max_cost_usd": _safe_float(budget.get("max_cost_usd"), 0.0),
-            "spawns": win_spawns,
-            "lifetime_spawns": life_spawns,
-            "max_spawns": _safe_int(budget.get("max_agent_spawns"), 60),
-            "wall_minutes": win_wall,
-            "lifetime_wall_minutes": life_wall,
-            "max_wall_minutes": _safe_int(budget.get("max_wall_minutes"), 240),
-            "round": win_rounds,
-            "lifetime_round": round_n,
-            "max_rounds": _safe_int(budget.get("max_rounds"), 5),
-            "rebased": rebased,
-            "by_isolation": by_iso,
-        },
+        "costs": costs_dict,
         "waves": wave_pkgs,
         "wave_summary": wave_summary,
         "slices": slices_list,
@@ -926,6 +1365,7 @@ def collect_run(key, run_dir, config, front_door, now_str, now_dt):
         "last_event": str(last_hist.get("event") or ""),
         "last_ts": str(last_hist.get("ts") or ""),
         "artifacts": artifacts,
+        "analytics": analytics,
     }
 
 
@@ -1305,18 +1745,20 @@ def watch_lock(html_path):
     return fh
 
 
-NOT_STATE = {".git", "node_modules", "scratch", "_repos"}
+NOT_STATE = {".git", "node_modules", "scratch", "_repos", "_self", "_tools", "build", "__pycache__", ".venv", ".pytest_cache"}
 
 
 def fingerprint(home_dir):
     """{path: (mtime, size)} of the state files; worktrees, clones and the dashboard's own files are left out."""
     seen = {}
+    if not os.path.isdir(home_dir):
+        return seen
     base = home_dir.rstrip(os.sep).count(os.sep)
     for root, dirs, files in os.walk(home_dir):
-        dirs[:] = [] if root.count(os.sep) - base >= 4 else [
-            d for d in dirs if d not in NOT_STATE and not d.startswith("wt-")]
+        dirs[:] = [] if root.count(os.sep) - base >= 5 else [
+            d for d in dirs if d not in NOT_STATE and not d.startswith("wt-") and not d.startswith("scratch-")]
         for f in files:
-            if f.startswith("_dashboard.") or f.endswith(".tmp"):
+            if f.startswith("_dashboard.") or f.endswith(".tmp") or f.endswith(".swp") or f == ".DS_Store":
                 continue
             try:
                 st = os.stat(os.path.join(root, f))
@@ -1324,6 +1766,35 @@ def fingerprint(home_dir):
             except OSError:
                 pass  # gone since the listing
     return seen
+
+
+def _changed_relpath(home_dir, prev_fp, next_fp):
+    if not prev_fp:
+        return ""
+    best_path, best_mtime = "", -1
+    for path, stamp in next_fp.items():
+        if prev_fp.get(path) != stamp and stamp[0] >= best_mtime:
+            best_mtime = stamp[0]
+            best_path = path
+    if not best_path:
+        for path in prev_fp:
+            if path not in next_fp:
+                best_path = path
+                break
+    if not best_path:
+        return ""
+    try:
+        return os.path.relpath(best_path, home_dir)
+    except ValueError:
+        return os.path.basename(best_path)
+
+
+def load_demo_state(md_path, html_path, now_str=None):
+    with tempfile.TemporaryDirectory(prefix="factory-demo-") as tmp_dir:
+        demo_fixtures.write_demo_home(tmp_dir)
+        st = collect_state(tmp_dir, md_path, html_path, now_str=now_str or "2026-12-31T04:00:00Z")
+        st["home"] = "$FACTORY_HOME (demo)"
+        return st
 
 
 def half_written(seen):
@@ -1407,6 +1878,260 @@ def watch(home_dir, md_path, html_path, every, idle_minutes, open_page):
     return 0
 
 
+def serve(home_dir, md_path, html_path, host, port, poll_ms, idle_minutes, open_page, start_demo):
+    """Serve live interactive dashboard over HTTP + Server-Sent Events (`/events`)."""
+    def tell(text):
+        print("dashboard.py: " + text, file=sys.stderr, flush=True)
+
+    poll_ms = max(50, min(10000, int(poll_ms)))
+    demo_cache = load_demo_state(md_path, html_path)
+
+    class LiveHub:
+        def __init__(self):
+            self.cond = threading.Condition()
+            self.stopping = False
+            self.demo = bool(start_demo)
+            self.poll_ms = poll_ms
+            self.paused = False
+            self.seq = 0
+            self.rev = ""
+            self.state = None
+            self.views = None
+            self.scan_ms = 0.0
+            self.changed = ""
+            self.force_rescan = False
+
+        def refresh(self, changed_rel="", force_notify=False):
+            t0 = time.monotonic()
+            if self.demo:
+                next_state = demo_cache
+            else:
+                next_state = collect_state(home_dir, md_path, html_path)
+            scan_ms = round((time.monotonic() - t0) * 1000.0, 2)
+            next_rev = lattice.revision(next_state) + ("-demo" if self.demo else "")
+            with self.cond:
+                rev_changed = next_rev != self.rev
+                self.scan_ms = scan_ms
+                if changed_rel:
+                    self.changed = changed_rel
+                if rev_changed or self.state is None or force_notify:
+                    self.state = next_state
+                    self.rev = next_rev
+                    self.views = lattice.render_live_fragments(next_state, next_rev)
+                    self.seq += 1
+                    self.cond.notify_all()
+                return self.snapshot_locked()
+
+        def snapshot_locked(self):
+            return {
+                "seq": self.seq,
+                "rev": self.rev,
+                "poll_ms": self.poll_ms,
+                "paused": self.paused,
+                "demo": self.demo,
+                "scan_ms": self.scan_ms,
+                "changed": self.changed,
+                "state": self.state,
+                "views": self.views,
+            }
+
+        def stop(self):
+            with self.cond:
+                self.stopping = True
+                self.cond.notify_all()
+
+    hub = LiveHub()
+    hub.refresh(force_notify=True)
+
+    class _Server(http.server.ThreadingHTTPServer):
+        daemon_threads = True
+        allow_reuse_address = True
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, fmt, *args):
+            return
+
+        def _send_bytes(self, status_code, content_type, body):
+            self.send_response(status_code)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            path_only = self.path.split("?", 1)[0]
+            if path_only in ("/", "/index.html"):
+                with hub.cond:
+                    snap = hub.snapshot_locked()
+                page = lattice.render_html(
+                    snap["state"],
+                    rev=snap["rev"],
+                    sidecar="",
+                    watch=snap["state"]["watch_command"],
+                    serve_cfg={
+                        "poll_ms": snap["poll_ms"],
+                        "paused": snap["paused"],
+                        "demo": snap["demo"],
+                        "scan_ms": snap["scan_ms"],
+                        "changed": snap["changed"],
+                    },
+                )
+                self._send_bytes(200, "text/html; charset=utf-8", page.encode("utf-8"))
+                return
+
+            if path_only == "/api/state":
+                with hub.cond:
+                    snap = hub.snapshot_locked()
+                self._send_bytes(200, "application/json; charset=utf-8", json.dumps(snap).encode("utf-8"))
+                return
+
+            if path_only == "/events":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache, no-store")
+                self.send_header("Connection", "keep-alive")
+                self.send_header("X-Accel-Buffering", "no")
+                self.end_headers()
+                seen_seq = -1
+                try:
+                    while True:
+                        with hub.cond:
+                            if hub.stopping:
+                                break
+                            if hub.seq == seen_seq:
+                                hub.cond.wait(timeout=15.0)
+                                if hub.stopping:
+                                    break
+                            if hub.seq == seen_seq:
+                                payload = None
+                            else:
+                                seen_seq = hub.seq
+                                payload = hub.snapshot_locked()
+                        if payload is None:
+                            self.wfile.write(b": keepalive\n\n")
+                        else:
+                            msg = "event: snapshot\ndata: %s\n\n" % json.dumps(payload, separators=(",", ":"))
+                            self.wfile.write(msg.encode("utf-8"))
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                return
+
+            self._send_bytes(404, "text/plain; charset=utf-8", b"not found\n")
+
+        def do_POST(self):
+            path_only = self.path.split("?", 1)[0]
+            if path_only != "/api/control":
+                self._send_bytes(404, "text/plain; charset=utf-8", b"not found\n")
+                return
+            length = _safe_int(self.headers.get("Content-Length"), 0)
+            raw = self.rfile.read(max(0, min(length, 65536))).decode("utf-8", errors="replace") if length > 0 else "{}"
+            try:
+                req = _as_dict(json.loads(raw))
+            except ValueError:
+                req = {}
+            act = str(req.get("action") or "")
+            if act == "toggle_demo":
+                with hub.cond:
+                    hub.demo = not hub.demo
+                    hub.changed = ""
+                snap = hub.refresh(force_notify=True)
+            elif act == "set_poll":
+                with hub.cond:
+                    if "poll_ms" in req:
+                        hub.poll_ms = max(50, min(10000, _safe_int(req.get("poll_ms"), hub.poll_ms)))
+                    if "paused" in req:
+                        hub.paused = bool(req.get("paused"))
+                    hub.force_rescan = not hub.paused
+                    hub.cond.notify_all()
+                snap = hub.refresh(force_notify=True)
+            elif act == "rescan":
+                with hub.cond:
+                    hub.force_rescan = True
+                    hub.cond.notify_all()
+                snap = hub.refresh(force_notify=True)
+            else:
+                with hub.cond:
+                    snap = hub.snapshot_locked()
+            self._send_bytes(200, "application/json; charset=utf-8", json.dumps(snap).encode("utf-8"))
+
+    httpd = _Server((host, port), _Handler)
+    bound_host, bound_port = httpd.server_address[0], httpd.server_address[1]
+    url = "http://%s:%d/" % (bound_host, bound_port)
+
+    def poll_worker():
+        seen_fp = fingerprint(home_dir)
+        tries = 0
+        changed_at = last_clock_at = time.monotonic()
+        while not hub.stopping:
+            with hub.cond:
+                wait_s = float(hub.poll_ms) / 1000.0
+                hub.cond.wait(timeout=wait_s)
+                if hub.stopping:
+                    break
+                is_demo = hub.demo
+                is_paused = hub.paused
+                forced = hub.force_rescan
+                hub.force_rescan = False
+            now_m = time.monotonic()
+            if idle_minutes and (now_m - changed_at >= idle_minutes * 60.0):
+                hub.stop()
+                threading.Thread(target=httpd.shutdown, daemon=True).start()
+                break
+            if is_demo or (is_paused and not forced):
+                continue
+            cur_fp = fingerprint(home_dir)
+            fs_diff = cur_fp != seen_fp
+            has_open = any(
+                (r.get("analytics") or {}).get("has_open_spans")
+                or ((r.get("sentinel") or {}).get("soak") or {}).get("remaining_minutes", 0) > 0
+                for r in ((hub.state or {}).get("runs") or [])
+            )
+            clock_due = has_open and (now_m - last_clock_at >= 1.0)
+            if forced or fs_diff or clock_due:
+                if fs_diff and tries < 4 and half_written(cur_fp):
+                    tries += 1
+                    continue
+                rel = _changed_relpath(home_dir, seen_fp, cur_fp) if fs_diff else ""
+                if fs_diff:
+                    changed_at = now_m
+                seen_fp = cur_fp
+                tries = 0
+                last_clock_at = now_m
+                try:
+                    hub.refresh(changed_rel=rel)
+                except Exception:
+                    pass
+
+    poller = threading.Thread(target=poll_worker, daemon=True)
+    poller.start()
+
+    def _handle_sig(signum, frame):
+        hub.stop()
+        threading.Thread(target=httpd.shutdown, daemon=True).start()
+
+    for sname in ("SIGINT", "SIGTERM", "SIGHUP"):
+        if hasattr(signal, sname):
+            signal.signal(getattr(signal, sname), _handle_sig)
+
+    tell("serving %s (watching %s every %dms, Ctrl-C to stop)" % (url, portable_path(home_dir), poll_ms))
+    if open_page:
+        webbrowser.open(url)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        hub.stop()
+        httpd.server_close()
+    tell("stopped")
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--home", help="factory state home (default: $FACTORY_HOME or $HOME/.factory)")
@@ -1414,19 +2139,28 @@ def main(argv=None):
     ap.add_argument("--html", help="output HTML path (default: <home>/_dashboard.html)")
     ap.add_argument("--json", action="store_true", help="print structured JSON summary including resumable runs")
     ap.add_argument("--tick", action="store_true", help="heartbeat render: update last_tick instead of last_view")
+    ap.add_argument("--demo", action="store_true", help="render built-in multi-run demo fixtures")
+    ap.add_argument("--serve", action="store_true", help="serve live dashboard over HTTP + SSE on 127.0.0.1")
+    ap.add_argument("--host", default="127.0.0.1", help="with --serve: bind address (default: 127.0.0.1)")
+    ap.add_argument("--port", type=int, default=8765, help="with --serve: TCP port, 0 picks a free port (default: 8765)")
+    ap.add_argument("--poll-ms", type=int, default=250, help="with --serve: poll interval in ms (default: 250)")
     ap.add_argument("--watch", nargs="?", type=float, const=2.0, metavar="SECONDS",
                     help="keep rendering while the state changes (default: look every 2 seconds)")
-    ap.add_argument("--open", action="store_true", help="with --watch: open the page in the browser")
+    ap.add_argument("--open", action="store_true", help="with --watch or --serve: open the page in the browser")
     ap.add_argument("--idle", type=float, default=60.0, metavar="MINUTES",
-                    help="with --watch: stop after this long without a change (default: 60)")
+                    help="with --watch or --serve: stop after this long without a change (default: 60)")
     ap.add_argument("--now", help="override current UTC ISO timestamp")
     a = ap.parse_args(argv)
-    if a.watch is None and a.open:
-        ap.error("--open needs --watch")
-    if a.watch is not None and (a.json or a.tick or a.now):
-        ap.error("--watch does not go with --json, --tick or --now")
+    if a.watch is None and not a.serve and a.open:
+        ap.error("--open needs --watch or --serve")
+    if a.watch is not None and (a.serve or a.json or a.tick or a.now):
+        ap.error("--watch does not go with --serve, --json, --tick or --now")
+    if a.serve and (a.json or a.tick or a.now):
+        ap.error("--serve does not go with --json, --tick or --now")
     if a.watch is not None and not (0.2 <= a.watch <= 3600 and a.idle > 0):
         ap.error("--watch takes 0.2 to 3600 seconds, --idle more than 0 minutes")
+    if a.serve and not (0 <= a.port <= 65535 and a.idle > 0):
+        ap.error("--port must be 0..65535 and --idle more than 0 minutes")
 
     default_home = os.environ.get("FACTORY_HOME") or os.path.join(
         os.environ.get("HOME") or os.path.expanduser("~"), ".factory"
@@ -1435,31 +2169,37 @@ def main(argv=None):
     md_path = os.path.abspath(clock.expand_path(a.md) if a.md else os.path.join(home_dir, "_dashboard.md"))
     html_path = os.path.abspath(clock.expand_path(a.html) if a.html else os.path.join(home_dir, "_dashboard.html"))
 
+    if a.serve:
+        return serve(home_dir, md_path, html_path, a.host, a.port, a.poll_ms, a.idle, a.open, a.demo)
+
     if a.watch is not None:
         return watch(home_dir, md_path, html_path, a.watch, a.idle, a.open)
 
-    state = collect_state(home_dir, md_path, html_path, now_str=a.now)
+    state = load_demo_state(md_path, html_path, now_str=a.now) if a.demo else collect_state(
+        home_dir, md_path, html_path, now_str=a.now
+    )
     rev = lattice.revision(state)
     md_out = write_page(state, md_path, html_path, rev)
-    lock = watch_lock(html_path)
-    if lock is not None:  # a watcher says so itself, and says it is live
-        write_sidecar(html_path, rev, 2, False)
-        lock.close()
+    if not a.demo:
+        lock = watch_lock(html_path)
+        if lock is not None:  # a watcher says so itself, and says it is live
+            write_sidecar(html_path, rev, 2, False)
+            lock.close()
 
-    hb_path = os.path.join(home_dir, "_heartbeat.json")
-    hb_doc = _as_dict(load_json_safe(hb_path, {}))
-    if not hb_doc.get("loop"):
-        hb_doc["loop"] = "none"
-    if a.tick:
-        hb_doc["last_tick"] = state["generated_at"]
-    else:
-        hb_doc["last_view"] = state["generated_at"]
-        prev_seen = [str(x) for x in _as_list(hb_doc.get("seen_lessons"))]
-        for item in state.get("learned") or []:
-            if item not in prev_seen:
-                prev_seen.append(item)
-        hb_doc["seen_lessons"] = prev_seen[-100:]
-    write_whole(hb_path, json.dumps(hb_doc, indent=2) + "\n")
+        hb_path = os.path.join(home_dir, "_heartbeat.json")
+        hb_doc = _as_dict(load_json_safe(hb_path, {}))
+        if not hb_doc.get("loop"):
+            hb_doc["loop"] = "none"
+        if a.tick:
+            hb_doc["last_tick"] = state["generated_at"]
+        else:
+            hb_doc["last_view"] = state["generated_at"]
+            prev_seen = [str(x) for x in _as_list(hb_doc.get("seen_lessons"))]
+            for item in state.get("learned") or []:
+                if item not in prev_seen:
+                    prev_seen.append(item)
+            hb_doc["seen_lessons"] = prev_seen[-100:]
+        write_whole(hb_path, json.dumps(hb_doc, indent=2) + "\n")
 
     if a.json:
         summary = {
