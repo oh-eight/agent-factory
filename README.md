@@ -167,13 +167,14 @@ edit:
 From then on a problem of that kind follows your rule instead of the table
 above. Reviewers never see your rules, so they still look for everything and
 report what they find. No rule reaches data loss, leaks, open access or a
-security problem of high severity: those are always fixed. A problem of
-medium severity or more with a high-stakes claim is never hidden either: if you
-don't want it fixed, the PR says it first.
+security problem of high severity: those are always fixed. A problem with
+a high-stakes claim is never hidden either: if you don't want it fixed, the PR
+lists it, and says it first unless it is minor. Only a missing test can be
+ignored there.
 
 When you overrule the factory (you drop a claim, change its stakes, ask for a
 listed problem to be fixed, or a reviewer asks for a change) it takes note.
-After two such corrections that agree, from different runs, the final report
+When the latest two runs you corrected agree, the final report
 proposes one rule, and nothing changes until you say yes. The dashboard shows
 your rules and what each one changed in a run.
 

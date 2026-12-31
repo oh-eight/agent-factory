@@ -1218,7 +1218,7 @@ class CalibrateTest(Rounds):
         calibrate.save(self.home, kind, action, "test")
 
     def test_two_people_get_different_rounds_from_the_same_problems(self):
-        found = [("C1", "c1-off-screen", {"kind": "layout"}), ("C2", "c2-odd", {"kind": "wording", "severity": "low"})]
+        found = [("C1", "c1-off-screen", {"kind": "layout"}), ("C3", "c3-odd", {"kind": "wording", "severity": "low"})]
         self.rule("layout", "list")
         self.rule("wording", "fix")
         self.play(1, found)
@@ -1276,7 +1276,7 @@ class CalibrateTest(Rounds):
         self.rule("crash", "fix-once")
         self.play(1, [("C1", "c1-off", {"kind": "layout"}), ("C5", "c5-dies", {"kind": "crash"})])
         got = lambda: json.loads(read(os.path.join(self.v, "rules-round-1.json")))
-        self.assertEqual(got(), [{"id": "F-1-1", "claim": "C1", "rule": "layout: list (without it: loop)"}])
+        self.assertEqual(got(), [{"id": "F-1-1", "claim": "C1", "rule": "layout: list (without it: loop)", "triage": "limit"}])
         self.assertNotIn("without it", read(os.path.join(self.v, "round-1.md")), "the retest verifier reads this")
         os.remove(self.rules)
         self.report("triage", 1, "--offline")
@@ -1575,6 +1575,68 @@ class CalibrateTest(Rounds):
         self.assertEqual([report.decide(gap, "high", tries_left=False, rule=r)[0] for r in ("list", "ignore")], ["limit", "ignored"])
         broken = {"category": "implementation-bug", "kind": "layout", "severity": "medium", "claim": "C1"}
         self.assertEqual(report.decide(broken, "high", rule="ignore")[0], "open")
+
+    def test_merging_reports_never_loses_what_is_always_fixed(self):
+        def member(persona, **fields):
+            return {"persona": persona, "id": "F-1-" + persona, "fp": "c2-x", "fields": dict({"claim": "C2", "category": "implementation-bug"}, **fields)}
+        crash = member("fuzzer", kind="crash", severity="high")
+        for other, kind in ((member("attacker", kind="security", severity="high"), "security"),
+                            (member("attacker", category="security", severity="high"), "security"),
+                            (member("attacker", kind="leak", severity="medium"), "leak"),
+                            (member("attacker", kind="security", severity="medium"), "crash")):
+            for members in ([crash, other], [other, crash]):
+                got = report.merged_finding(report.at(self.run_dir, 1), "c2-x", {"id": "F-1-1", "members": members}, {})
+                self.assertIn("- kind: " + kind, got)
+
+    def test_serious_security_is_fixed_whatever_the_claim_the_rule_or_the_rounds_left(self):
+        for more in ({"kind": "security"}, {"category": "security"}, {"kind": "security", "impact": "none"}):
+            fields = dict({"claim": "C2", "category": "implementation-bug", "severity": "high"}, **more)
+            for stakes in ("high", "medium", "low"):
+                self.assertEqual(report.decide(fields, stakes, tries_left=False), ("loop", "high"), (more, stakes))
+
+    def test_ignoring_a_minor_failure_of_a_high_claim_lists_it(self):
+        self.stakes(C2="high")
+        self.rule("wrong-result", "ignore")
+        done = self.play(1, [("C2", "c2-odd", {"kind": "wrong-result", "severity": "low"})])
+        self.assertEqual((self.last_triage["limit"], done["ignored"]), (["F-1-1"], 0))
+        self.assertIn("Known limits", self.report("pr-notes", 1)[1])
+
+    def test_the_latest_two_runs_outweigh_an_older_one(self):
+        self.given(("A-1", "layout", "fix"), ("A-2", "layout", "list"), ("A-3", "layout", "list"))
+        p = self.propose()
+        self.assertEqual((p["action"], len(p["evidence"])), ("list", 2))
+        self.given(("A-1", "layout", "list"), ("A-2", "layout", "list"), ("A-3", "layout", "fix"))
+        self.assertEqual(calibrate.due(self.home), [])
+
+    def test_fix_and_fix_once_agree_on_the_weaker(self):
+        self.rule("layout", "list")
+        self.given(("A-1", "layout", "fix"), ("A-2", "layout", "fix-once"))
+        self.assertEqual([(d["action"], d["now"]) for d in calibrate.due(self.home)], [("fix-once", "list")])
+        self.rule("layout", "fix")
+        self.assertEqual(calibrate.due(self.home), [], "nobody asked for less")
+
+    def test_the_merged_report_does_not_say_what_the_person_ignores(self):
+        self.rule("wording", "ignore")
+        self.play(1, [("C3", "c3-word", {"kind": "wording"})])
+        self.assertNotIn("ignored", read(os.path.join(self.v, "round-1.md")))
+        self.assertIn("- triage: ignored", read(os.path.join(self.v, "deferred-findings.md")), "the spec-writer fixes what says note")
+
+    def test_rules_that_cannot_be_read_are_said_and_never_overwritten(self):
+        with open(self.rules, "wb") as fh:
+            fh.write("- layout: list (José)\n".encode("latin-1"))
+        before = open(self.rules, "rb").read()
+        rules, problems = calibrate.load(self.home)
+        self.assertEqual((rules, len(problems)), ([], 1))
+        self.assertRaises(ValueError, calibrate.save, self.home, "wording", "list", "test")
+        self.assertEqual(open(self.rules, "rb").read(), before)
+
+    def test_a_person_can_be_asked_again(self):
+        for kind in calibrate.KINDS:
+            if kind not in calibrate.FLOOR:
+                self.rule(kind, "list")
+        got = self.calibrate("sample", "--home", self.home)
+        self.assertEqual((got["questions"], got["examples"]), ([], False))
+        self.assertEqual(len(self.calibrate("sample", "--home", self.home, "--again")["questions"]), 8)
 
     def test_a_reviewer_finding_without_a_kind_does_not_stop_the_next_round(self):
         self.play(1, [("C1", "c1-off", {"kind": "layout"})],

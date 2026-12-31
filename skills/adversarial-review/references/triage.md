@@ -18,8 +18,8 @@ repository's own rule before the general one, and the first row that fits decide
 | `fix` | `loop`, as high |
 | `fix-once` | `loop` while the run's one round is left, else `open` |
 | `list` or `ignore`, on a high claim, severity medium or more, not a `test-gap` | `open`: it costs no round, and the PR says it first |
-| `list` | `limit` |
-| `ignore` | `ignored`: in `deferred-findings.md`, not in the PR |
+| `list`; or `ignore` on a high claim, not a `test-gap` | `limit` |
+| `ignore` | `ignored`: in `deferred-findings.md`, not in the PR; the report itself says `note` |
 | no rule for the kind, or no kind | the table below |
 
 What a rule changed is in `verification/rules-round-N.json`, never in a report:
@@ -34,7 +34,7 @@ priority:
 
 | Priority | Finding | Fixed |
 |---|---|---|
-| high | `impact` is `data-loss`, `leak` or `access`; a `high` `security` finding that names no impact; or severity medium or more on a high claim, unless it is a `test-gap` | until clean |
+| high | `impact` is `data-loss`, `leak` or `access`; a `high` finding whose kind or category is `security`; or severity medium or more on a high claim, unless it is a `test-gap` | until clean |
 | medium | severity medium or more on a medium claim; a `test-gap` like that on a high claim; whatever kept a medium claim from being verified | in the run's one round |
 | low | severity low, or stakes low | along with that round, when there is one |
 

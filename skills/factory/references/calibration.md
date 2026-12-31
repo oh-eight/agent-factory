@@ -12,7 +12,9 @@ from a job title or from anything else you know about them.
 
 1. `python3 "$CAL" sample --home "$H"` prints up to eight `questions`. With
    `examples: true` say once that these are examples, since there are no past
-   problems to ask about.
+   problems to ask about. No questions: every kind has a rule. Show them
+   (`rules`, below) and offer to change one, or to be asked again (`sample
+   --again`, which also asks about kinds that have a rule).
 2. A question with `kind: null` comes from an older run: name its kind from
    "Kinds" in `../../adversarial-review/references/report-template.md`. One that
    turns out to be `data-loss`, `leak` or `access` is not asked: those are

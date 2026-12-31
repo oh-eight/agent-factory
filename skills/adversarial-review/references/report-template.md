@@ -54,7 +54,7 @@ written is a finding of category env.>
 - scope: in-bound | out-of-bound
 - impact: data-loss | leak | access | none     # what the break you saw does
 - stakes: high | medium | low                   # this line and the next: filled by report.py triage
-- triage: loop | open | limit | deferred → <follow-up key> | note | ignored
+- triage: loop | open | limit | deferred → <follow-up key> | note
 - repro: <exact steps or command a stranger can rerun>
 - observed: <what happened>
 - expected: <what the spec says>

@@ -738,7 +738,9 @@ def merged_finding(run, key, group, notes):
     src = min(with_repro, key=lambda f: len(f["fields"]["repro"])) if with_repro else ms[0]
     rep, _ = earlier_id(run, key)
     worst = sorted(ms, key=lambda f: -SEV.get(f["fields"].get("severity", "low").strip(), 0))
-    kind = next((f["fields"]["kind"].strip() for f in worst if f["fields"].get("kind")), None)
+    named = [f["fields"]["kind"].strip() for f in worst if f["fields"].get("kind")]
+    kind = next((k for k in named if k in IMPACTS), None) or \
+        ("security" if any(serious_security(f["fields"]) for f in ms) else named[0] if named else None)
     hurts = next((i for i in IMPACTS if any(f["fields"].get("impact", "").strip() == i for f in ms)), None)
     out = ["### %s  fingerprint: %s  repeat-of: %s  personas: %s" % (group["id"], key, rep or "none", ", ".join(personas)),
            "- claim: " + first.get("claim", "spec"),
@@ -1120,10 +1122,14 @@ def kind_of(fields):
     return "test-gap" if fields.get("category", "").strip() == "test-gap" else None
 
 
+def serious_security(fields):
+    return fields.get("severity", "").strip() == "high" and \
+        "security" in (fields.get("category", "").strip(), (fields.get("kind") or "").strip())
+
+
 def always_fixed(fields):
     """Whether no rule of the person's applies: it did harm, or it is a serious security problem."""
-    kind, security = kind_of(fields), "security" in (fields.get("category", "").strip(), (fields.get("kind") or "").strip())
-    return kind in IMPACTS or (security and fields.get("severity", "").strip() == "high")
+    return kind_of(fields) in IMPACTS or serious_security(fields)
 
 
 def rank(fields, stakes, blocks_a_claim=False, rule=None):
@@ -1134,8 +1140,7 @@ def rank(fields, stakes, blocks_a_claim=False, rule=None):
         return {"fix": "high", "fix-once": "medium"}.get(rule, "low")
     sev = SEV.get(fields.get("severity", "low").strip(), 0)
     category = fields.get("category", "").strip()
-    impact = fields.get("impact", "").strip()
-    if impact in IMPACTS or kind_of(fields) in IMPACTS or (not impact and category == "security" and sev >= SEV["high"]):
+    if always_fixed(fields):
         return "high"
     if stakes == "low" or (sev < SEV["medium"] and not blocks_a_claim):
         return "low"
@@ -1157,9 +1162,11 @@ def decide(fields, stakes, blocks_a_claim=False, defer_below="medium", tries_lef
     if rule:
         if stakes == "high" and sev >= SEV["medium"] and category != "test-gap":
             return "open", stakes  # what matters most is broken: the person who merges is told
+        if stakes == "high" and category != "test-gap":
+            return "limit", stakes  # however little is broken, it is not hidden
         return {"list": "limit", "ignore": "ignored"}[rule], stakes
     level = rank(fields, stakes, blocks_a_claim)
-    if kind_of(fields) in IMPACTS or (level == "high" and category == "security" and stakes != "high"):
+    if always_fixed(fields):
         return "loop", "high"
     if (category == "env" or spec_level) and not blocks_a_claim and sev < SEV["medium"]:
         return "note", stakes
@@ -1345,7 +1352,8 @@ def cmd_triage(run, a):
             idx = next((i + 1 for i in range(start, end) if lines[i].startswith("- severity:")), start + 1)
             lines.insert(idx, "")
             end += 1
-        lines[idx] = "- triage: " + value
+        # The retest verifier reads this report: `ignored` would tell it a rule of the person's.
+        lines[idx] = "- triage: " + ("note" if value == "ignored" else value)
         at = next((i for i in range(start, end) if lines[i].startswith("- stakes:")), None)
         if at is None:
             lines.insert(idx, "")
@@ -1353,15 +1361,15 @@ def cmd_triage(run, a):
         lines[at] = "- stakes: " + stakes
         changed = judge.changed(fl, blocked.get(fid, ()))
         if changed:
-            ruled.insert(0, {"id": fid, "claim": claim, "rule": changed})
+            ruled.insert(0, {"id": fid, "claim": claim, "rule": changed, "triage": verdict})
         if verdict != "loop" and fp not in recorded:
-            record.append(lines[start:end])
+            record.append(["- triage: " + value if l.startswith("- triage:") else l for l in lines[start:end]])
     for k in result:
         result[k].reverse()
     speclib.write_whole(path, "\n".join(lines))
     for f in triage_build(run, judge):
         if f["rule"]:
-            ruled.append({"id": f["id"], "claim": f["claim"], "rule": f["rule"]})
+            ruled.append({"id": f["id"], "claim": f["claim"], "rule": f["rule"], "triage": f["triage"]})
         result[f["triage"] if f["triage"] in ("loop", "open", "ignored") else
                "limit" if f["triage"] in ("limit", "deferred") else "note"].append(f["id"])
     # Beside the report, not in it: the retest verifier reads merged reports and must not see the person's rules.
@@ -1400,6 +1408,16 @@ def cmd_ticket(run, a):
 
 
 # ---------------------------------------------------------------- finish
+
+def with_ignored(run, rep):
+    """The report with `ignored` where it says `note` because of the person's rule."""
+    rows = load_json(run.aux("rules"), [])
+    ids = {r.get("id") for r in rows if isinstance(r, dict) and r.get("triage") == "ignored"} if isinstance(rows, list) else ()
+    for f in rep["findings"]:
+        if f["id"] in ids:
+            f["fields"]["triage"] = "ignored"
+    return rep
+
 
 def update_ledger(run, rep, verdict, built=()):
     path = os.path.join(run.v, "ledger.json")
@@ -1527,7 +1545,7 @@ def cmd_finish(run, a):
             "started: %s  finished: pending" % now(), "", "## Claims", "", "## Findings", "",
             "## Spec-level findings", "", "## Files opened", "", "## Coverage", "", ""]))
     lines = speclib.read(path).split("\n")
-    rep = parse_report("\n".join(lines))
+    rep = with_ignored(run, parse_report("\n".join(lines)))
     gaps = [] if a.invalid else recheck_gaps(run, rep) + review_gaps(run)
     if gaps:
         # Writing a verdict here would mark an unchecked finding fixed in the ledger.

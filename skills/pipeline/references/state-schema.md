@@ -66,7 +66,7 @@ $FACTORY_HOME/
       plan-round-N.json       # scripts/report.py plan: scope, head, rigor, steps, stakes, targets, carried, settled and scripted claims, findings to recheck, personas and their claims, attempts, reviewers and why the others do not run, preflight when setup failed
       red.json                # scripts/baseline.py --red-at: each claim's check as run at the base commit; "red": true means it was seen failing
       soak.json               # {wait_minutes, started_at, settled, settled_at}; mechanical post-merge soak timer settled by scripts/clock.py
-      rules-round-N.json      # what the person's rules changed: [{id, claim, rule}]; never shown to a verifier
+      rules-round-N.json      # what the person's rules changed: [{id, claim, rule, triage}]; never shown to a verifier
       clusters-round-N.json   # fingerprints judged to be the same break (optional)
       scratch-round-N-<persona>/
     escalation.md

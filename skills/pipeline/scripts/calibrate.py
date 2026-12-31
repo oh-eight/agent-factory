@@ -3,7 +3,7 @@
 
     calibrate.py rules --home <factory home> [--repo owner/repo]
     calibrate.py set --home <factory home> --kind <kind> --action <action> [--repo owner/repo] [--source <text>]
-    calibrate.py sample --home <factory home>
+    calibrate.py sample --home <factory home> [--again]
     calibrate.py understand --answers <file>
     calibrate.py save --home <factory home> --rules <file>
 
@@ -27,6 +27,7 @@ import argparse
 import collections
 import datetime
 import glob
+import itertools
 import json
 import os
 import re
@@ -74,16 +75,23 @@ def wrong(kind, action):
 
 
 def text_of(home):
+    """"" without the file. ValueError when it is there and cannot be read: it may hold rules, so nobody may overwrite it."""
     try:
         return speclib.read(path_of(home))
-    except (OSError, ValueError):
+    except (FileNotFoundError, NotADirectoryError):
         return ""
+    except (OSError, ValueError) as e:
+        raise ValueError("%s cannot be read (%s); save it as UTF-8" % (path_of(home), e))
 
 
 def load(home):
     """(rules, problems): [{kind, action, repo, source}] and what is wrong with the lines that are no rule."""
     rules, problems = [], []
-    for line in text_of(home).split("\n"):
+    try:
+        text = text_of(home)
+    except ValueError as e:
+        return [], ["%s: none of its rules apply" % e]
+    for line in text.split("\n"):
         if not line.startswith("- "):
             continue
         m = LINE_RE.match(line)
@@ -168,9 +176,11 @@ def run_dirs(home):
     return sorted(os.path.dirname(p) for p in paths)
 
 
-def sample(home, most=MOST):
-    """Problems to ask about: one of each kind, then more of them, newest first, then examples of other kinds."""
-    rules, runs = load(home)[0], []
+def sample(home, most=MOST, again=False):
+    """Problems to ask about: one of each kind, then more of them, newest first, then examples of other kinds.
+
+    again: also of kinds that have a rule."""
+    rules, runs = [] if again else load(home)[0], []
     for d in run_dirs(home):
         try:
             runs.append(found_in(d))
@@ -293,10 +303,17 @@ def due(home):
         groups.setdefault((s["kind"], rule["repo"] if rule else None), []).append((s, rule["action"] if rule else None))
     out = []
     for (kind, repo), rows in groups.items():
-        wants, now = {s["wants"] for s, _ in rows}, rows[0][1]
-        if len(wants) == 1 and now not in wants and len({s["run"] for s, _ in rows}) > 1:
-            out.append({"kind": kind, "repo": repo, "action": wants.pop(), "now": now,
-                        "evidence": ["%s %s %s" % (s["run"], s["did"], s["ref"]) for s, _ in rows]})
+        now, last = rows[0][1], collections.OrderedDict()
+        for s, _ in reversed(rows):  # what each run said last, the newest run first
+            last.setdefault(s["run"], s)
+        fixing = lambda s: s["wants"] in ("fix", "fix-once")
+        agree = list(itertools.takewhile(lambda s: fixing(s) == fixing(next(iter(last.values()))), last.values()))[::-1]
+        wants = {s["wants"] for s in agree}
+        if len(agree) > 1 and now not in wants:
+            # Of `fix` and `fix-once` the one that costs less, of `list` and `ignore` the one that hides less.
+            action = min(wants, key=("fix-once", "fix", "list", "ignore").index)
+            out.append({"kind": kind, "repo": repo, "action": action, "now": now,
+                        "evidence": ["%s %s %s" % (s["run"], s["did"], s["ref"]) for s in agree]})
     return sorted(out, key=lambda p: -len(p["evidence"]))
 
 
@@ -354,8 +371,8 @@ def cmd_signal(a):
 
 
 def cmd_sample(a):
-    got = sample(a.home)
-    print(json.dumps({"questions": got, "examples": not any(q["from"] for q in got)}, indent=1))
+    got = sample(a.home, again=a.again)
+    print(json.dumps({"questions": got, "examples": bool(got) and not any(q["from"] for q in got)}, indent=1))
     return 0
 
 
@@ -423,6 +440,7 @@ def main(argv=None):
     p.set_defaults(fn=cmd_signal)
     p = sub.add_parser("sample")
     p.add_argument("--home", required=True)
+    p.add_argument("--again", action="store_true")
     p.set_defaults(fn=cmd_sample)
     p = sub.add_parser("understand")
     p.add_argument("--answers", required=True)
