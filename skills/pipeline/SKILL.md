@@ -161,9 +161,9 @@ to `run.log` with every line prefixed `stderr: ` (never to `escalation.md`
 or the tracker), set only `stage: escalated` when `status.json` still parses,
 `chat.dm` with the resume command, release the lock and stop.
 
-Tripped → write `escalation.md` (why, quoting every reason; the open findings with repro, what
-each round tried, the one question that unblocks), `stage: escalated`,
-hygiene comment, `chat.dm` with the question and the resume command,
+Tripped → write `escalation.md` (why, quoting every reason; the open
+findings with repro; what each round tried; the one question that
+unblocks), `stage: escalated`, hygiene comment, `chat.dm` with the question and the resume command,
 release the lock, stop. Resume path: `<front door> KEY <answer>` then
 `<front door> KEY go`. Running `go` on an `escalated` run calls
 `python3 scripts/costs.py rebase --run "<run dir>"` so the

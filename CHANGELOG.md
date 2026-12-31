@@ -2,11 +2,54 @@
 
 Versions follow [semantic versioning](https://semver.org). Before 1.0, a
 minor release may change the layout of `config.json`, `status.json` or a run
-directory, so a run started on 0.2 stops on 0.3 until you accept the new
+directory, so a run started on 0.3 stops on 0.4 until you accept the new
 version (see "Releases" in the README); a patch release never does.
 
 The top section is the next release's notes: `.github/workflows/release.yml`
 publishes the section whose heading matches the pushed tag.
+
+## [0.4.0] - 2026-12-31
+
+The steps a model used to decide by reading instructions are now decided by
+Python scripts: what stage comes next, when to escalate, how to split work
+and what the dashboard shows. A run started on 0.3 stops on 0.4 until you
+accept it (`/factory KEY accept the new factory version`), or check out
+v0.3.0 to finish it first. Rerun `./install.sh` after upgrading.
+
+### Added
+
+- `clock.py` decides every stage change, writes it atomically and runs
+  straight through the stages that wait for nothing (`config.burst`).
+- In-run waves (`waves.py`) build independent packages of one ticket in
+  parallel; `split_pr.py` splits a large diff into stacked pull requests by
+  code owner (`steps.split_pr`, off by default).
+- Rigor tiers (`config.rigor`: `auto`, `lean`, `standard`, `strict`) and step
+  toggles (`config.steps`). A light run is `lean` but keeps its mutation run;
+  a run that turned full is `standard`.
+- A USD budget (`budget.max_cost_usd`, off by default), and a fresh budget
+  window when an escalated run is resumed.
+- Staged rollouts across environments, merge-queue retries, and an
+  owner-merge mode (`config.pr_require_approvals`).
+- An interactive dashboard, `_dashboard.html`, next to `_dashboard.md`.
+- `thinness.py` scores a brief before the refiner runs, and `pain_points.py`
+  skips the learner's agent after a run with nothing to learn.
+- Roles run in child sessions on harnesses that have sessions but no
+  subagents.
+
+### Changed
+
+- A run goes from one stage to the next in the same session instead of
+  waiting for the next heartbeat. `burst: false` goes one stage at a time.
+- With `rigor: auto`, size-S tickets and small size-M ones get one verifier
+  with one or two attempts per claim, and a small size-M ticket skips the
+  mutation run. Set `rigor: standard` for the 0.3 behaviour; that also turns
+  the light path off.
+- The valve lives in `clock.py` and lists every condition that holds. A build
+  whose summary says `outcome: blocked` now always escalates.
+
+### Removed
+
+- `valve.sh`, replaced by `clock.py`.
 
 ## [0.3.0] - 2026-12-15
 
@@ -82,6 +125,7 @@ First public version: the factory skills (intake-oss front door, pipeline,
 prepare, spec-task, adversarial-review, nurses, sentinel, learner), the
 installer, the toy repo, the lints, and the explainer site.
 
+[0.4.0]: https://github.com/oh-eight/agent-factory/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/oh-eight/agent-factory/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/oh-eight/agent-factory/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/oh-eight/agent-factory/compare/v0.1.0...v0.2.0
