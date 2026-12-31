@@ -131,6 +131,7 @@ FUZZER_1 = HEADER.format(n=1, p="fuzzer", scope="full") + passed("C1", "fuzzer",
 ### F-1-1  fingerprint: c2-word-accepted  repeat-of: none
 - claim: C2
 - category: implementation-bug
+- kind: wrong-result
 - severity: high
 - scope: in-bound
 - repro: python3 calc.py a; echo $?
@@ -140,6 +141,7 @@ FUZZER_1 = HEADER.format(n=1, p="fuzzer", scope="full") + passed("C1", "fuzzer",
 ### F-1-2  fingerprint: c1-float-crash  repeat-of: none
 - claim: C1
 - category: implementation-bug
+- kind: crash
 - severity: medium
 - scope: out-of-bound
 - repro: python3 calc.py 1.5
@@ -171,6 +173,7 @@ ATTACKER_1 = HEADER.format(n=1, p="attacker", scope="full") + passed("C1", "atta
 ### F-1-1  fingerprint: c2-letters-exit-zero  repeat-of: none
 - claim: C2
 - category: implementation-bug
+- kind: wrong-result
 - severity: medium
 - repro: python3 calc.py a
 - observed: exit 0
@@ -856,8 +859,8 @@ FINDING = """### F-{n}-{i}  fingerprint: {fp}  repeat-of: none
 """
 
 
-class StakesTest(Base):
-    """Rounds played through report.py and clock.py: what a finding costs follows what it breaks."""
+class Rounds(Base):
+    """Plays rounds through report.py and clock.py."""
 
     def setUp(self):
         super().setUp()
@@ -904,6 +907,10 @@ class StakesTest(Base):
         code, out, err = run_script("clock.py", cmd, "--run", self.run_dir, "--no-fetch")
         self.assertEqual(code, 0, out + err)
         return json.loads(out)
+
+
+class StakesTest(Rounds):
+    """What a finding costs follows what it breaks."""
 
     def test_a_settled_finding_that_turns_out_worse_is_reopened(self):
         self.stakes(C2="low")
@@ -1152,7 +1159,7 @@ class StakesTest(Base):
         self.assertIn("STAKES C1 missing", run_script("spec.py", "lint", path, "--run", self.run_dir)[1])
 
 
-class CalibrateTest(Base):
+class CalibrateTest(Rounds):
     """What a person says matters to them, and what the factory does with it."""
 
     def setUp(self):
@@ -1204,6 +1211,113 @@ class CalibrateTest(Base):
     def test_the_home_of_an_epic_is_the_factory_home(self):
         for name in ("TOY-1", "_epics/TOY-2", "_drafts/idea"):
             self.assertEqual(calibrate.home_of(os.path.join(self.home, name)), self.home)
+
+    def rule(self, kind, action):
+        calibrate.save(self.home, kind, action, "test")
+
+    def test_two_people_get_different_rounds_from_the_same_problems(self):
+        found = [("C1", "c1-off-screen", {"kind": "layout"}), ("C2", "c2-odd", {"kind": "wording", "severity": "low"})]
+        self.rule("layout", "list")
+        self.rule("wording", "fix")
+        self.play(1, found)
+        self.assertEqual((self.last_triage["loop"], self.last_triage["limit"]), (["F-1-2"], ["F-1-1"]))
+        self.rule("layout", "fix")
+        self.rule("wording", "ignore")
+        self.play(1, found)
+        self.assertEqual((self.last_triage["loop"], self.last_triage["ignored"]), (["F-1-1"], ["F-1-2"]))
+
+    def test_no_rule_moves_data_loss_leaks_or_access(self):
+        write(self.rules, "".join("- %s: ignore\n" % k for k in calibrate.KINDS))
+        self.stakes(C1="low")
+        for impact in ("data-loss", "leak", "access"):
+            self.play(1, [("C1", "c1-bad", {"kind": "layout", "impact": impact})])
+            self.assertEqual(self.last_triage["loop"], ["F-1-1"], impact)
+            self.play(1, [("C1", "c1-bad", {"kind": impact})])
+            self.assertEqual(self.last_triage["loop"], ["F-1-1"], impact)
+        for fields in ({"category": "security", "severity": "high"}, {"kind": "security", "severity": "high"}):
+            self.play(1, [("C2", "c2-bad", fields)])
+            self.assertEqual(self.last_triage["loop"], ["F-1-1"], fields)
+
+    def test_ignoring_a_failing_high_claim_still_lists_it_first(self):
+        self.stakes(C2="high")
+        for action in ("ignore", "list"):
+            self.rule("wrong-result", action)
+            done = self.play(1, [("C2", "c2-odd", {"kind": "wrong-result"})])
+            self.assertEqual((done["verdict"], done["open"]), ("OPEN", ["F-1-1"]))
+            self.assertIn("### Open problems", self.report("pr-notes", 1)[1])
+
+    def test_ignored_is_recorded_and_stays_out_of_the_pr(self):
+        self.rule("wording", "ignore")
+        done = self.play(1, [("C3", "c3-word", {"kind": "wording"})])
+        self.assertEqual((done["verdict"], done["ignored"]), ("CLEAN", 1))
+        self.assertEqual(self.ledger()["c3-word"]["status"], "ignored")
+        self.assertIn("c3-word", read(os.path.join(self.v, "deferred-findings.md")))
+        self.assertNotIn("c3-word", self.report("pr-notes", 1)[1])
+        self.rule("wording", "list")
+        self.play(2, [("C3", "c3-word", {"kind": "wording"})])
+        self.assertEqual(self.ledger()["c3-word"]["status"], "limit")
+
+    def test_fix_once_is_the_run_s_one_round(self):
+        self.rule("layout", "fix-once")
+        self.assertEqual(self.play(1, [("C1", "c1-a", {"kind": "layout", "severity": "low"})])["loop"], ["F-1-1"])
+        self.assertEqual(self.play(2, [("C1", "c1-b", {"kind": "layout", "severity": "low"})])["open"], ["F-2-1"])
+
+    def test_fix_until_clean_does_not_use_up_the_one_round(self):
+        self.rule("layout", "fix")
+        for n in (1, 2, 3):
+            self.assertEqual(self.play(n, [("C1", "c1-%d" % n, {"kind": "layout", "severity": "low"})])["loop"], ["F-%d-1" % n])
+        self.play(4, [("C1", "c1-wrong", {"kind": "wrong-result"})])
+        self.assertEqual(self.last_triage["loop"], ["F-4-1"])
+
+    def test_what_a_rule_changed_is_recorded_where_no_verifier_looks(self):
+        self.rule("layout", "list")
+        self.rule("crash", "fix-once")
+        self.play(1, [("C1", "c1-off", {"kind": "layout"}), ("C5", "c5-dies", {"kind": "crash"})])
+        got = lambda: json.loads(read(os.path.join(self.v, "rules-round-1.json")))
+        self.assertEqual(got(), [{"id": "F-1-1", "claim": "C1", "rule": "layout: list (without it: loop)"}])
+        self.assertNotIn("without it", read(os.path.join(self.v, "round-1.md")), "the retest verifier reads this")
+        os.remove(self.rules)
+        self.report("triage", 1, "--offline")
+        self.assertEqual(got(), [])
+
+    def test_rules_leave_what_kept_a_claim_from_being_checked_and_the_spec_alone(self):
+        for kind in calibrate.KINDS:
+            if kind not in calibrate.FLOOR:
+                self.rule(kind, "ignore")
+        judge = report.Judge(report.at(self.run_dir, 1), "medium")
+        for fields, blocks in (({"category": "env", "claim": "C1", "kind": "docs"}, ()),
+                               ({"category": "spec-gap", "claim": "spec", "kind": "docs"}, ()),
+                               ({"category": "implementation-bug", "claim": "C1", "kind": "crash"}, ["C2"])):
+            self.assertIsNone(judge.rule(fields, blocks), fields)
+        self.assertEqual(judge.rule({"category": "implementation-bug", "claim": "C1", "kind": "crash"})["action"], "ignore")
+
+    def test_a_reviewer_s_finding_follows_the_rule_too(self):
+        self.rule("layout", "ignore")
+        self.rule("test-gap", "list")
+        block = ("### F-1-ux-%d  fingerprint: c1-%s\n- claim: C1  category: %s  severity: medium\n%s- repro: open it\n"
+                 "- observed: off\n- expected: on\n\n")
+        self.play(1, reviews={"ux.md": block % (1, "off", "implementation-bug", "- kind: layout\n") + block % (2, "thin", "test-gap", "")})
+        got = {f["id"]: (f["kind"], f["triage"], f["rule"])
+               for f in json.loads(read(os.path.join(self.run_dir, "build", "round-1", "findings.json")))}
+        self.assertEqual(got, {"F-1-ux-1": ("layout", "ignored", "layout: ignore (without it: loop)"),
+                               "F-1-ux-2": ("test-gap", "limit", "test-gap: list (without it: note)")})
+        self.assertEqual(self.last_triage["ignored"], ["F-1-ux-1"])
+
+    def test_a_reviewer_must_name_a_kind_from_the_list(self):
+        for line, want in (("- kind: layot\n", "R12 F-1-1 kind layot"), ("", "R12 F-1-1 kind missing"), ("- kind: crash\n", "")):
+            write(os.path.join(self.v, "round-1-fuzzer.md"), FUZZER_1.replace("- kind: wrong-result\n", line))
+            self.json("plan", 1)
+            out = self.report("selfcheck", 1, "--persona", "fuzzer")[1]
+            self.assertEqual([l for l in out.split("\n") if l.startswith("R12")], [want] if want else [])
+
+    def test_the_merged_finding_has_the_kind_of_the_worst_report(self):
+        write(os.path.join(self.v, "round-1-fuzzer.md"), FUZZER_1)
+        write(os.path.join(self.v, "round-1-attacker.md"),
+              ATTACKER_1.replace("c2-letters-exit-zero", "c2-word-accepted").replace("wrong-result", "misleading"))
+        self.json("plan", 1)
+        self.json("merge", 1, "--personas", "attacker,fuzzer")
+        got = report.parse_report(read(os.path.join(self.v, "round-1.md")))["findings"]
+        self.assertEqual(next(f for f in got if f["fp"] == "c2-word-accepted")["fields"]["kind"], "wrong-result")
 
 
 class ClaimLintTest(Base):

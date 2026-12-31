@@ -165,7 +165,8 @@ checks `git status` after you return and treats a dirty tree as INVALID.
    or numbered UI steps, from a clean start. `observed:` and `expected:`
    quote the real output and the spec. `- scope: in-bound` or
    `out-of-bound` against the claim's `bounds:` (spec-level and env
-   findings are `in-bound`). `- impact:` says what the break you saw does:
+   findings are `in-bound`). `- kind:` is one word from "Kinds" in `template`,
+   not on spec-level and env findings. `- impact:` says what the break you saw does:
    `data-loss`, `leak` (someone sees what is not theirs), `access` (someone
    does what they may not) or `none`; it is fixed whatever the claim's
    stakes, so claim it only with the repro that shows it. Write
@@ -185,7 +186,8 @@ checks `git status` after you return and treats a dirty tree as INVALID.
    finding that has `repro:` or `reason:`), `R9 …` (a recheck neither
    reported again nor shown `fixed` with its rerun), `R10 head …` (the
    `head:` line is not `head_sha`; a report for another commit is thrown
-   away, so check out nothing and write the head you were given). Do the missing work,
+   away, so check out nothing and write the head you were given), `R12 F-N-1
+   kind …` (no kind, or one that is not on the list). Do the missing work,
    rewrite `output`, run it again; two such passes at most. `R5 <path>`
    (a source file outside Entry points under `## Files opened`) cannot be
    undone: leave the line in the report and say so in your return. Never

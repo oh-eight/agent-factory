@@ -49,11 +49,12 @@ written is a finding of category env.>
 ### F-N-1  fingerprint: <claim-id>-<short-slug>  repeat-of: F-(N-1)-2 | none  personas: fuzzer, stranger
 - claim: C4
 - category: implementation-bug | spec-gap | env
+- kind: wrong-result | crash | layout | …       # what kind of problem it is, from the list below
 - severity: high | medium | low
 - scope: in-bound | out-of-bound
 - impact: data-loss | leak | access | none     # what the break you saw does
 - stakes: high | medium | low                   # this line and the next: filled by report.py triage
-- triage: loop | open | limit | deferred → <follow-up key> | note
+- triage: loop | open | limit | deferred → <follow-up key> | note | ignored
 - repro: <exact steps or command a stranger can rerun>
 - observed: <what happened>
 - expected: <what the spec says>
@@ -184,6 +185,25 @@ them to `verification/clusters-round-N.json` (`{"<member slug>":
 - `low`: cosmetic, wording, a nice-to-have the spec did not promise. Layout too:
   something off screen, cut off, misplaced or badly focused, as long as the
   person can still finish what they came to do.
+
+## Kinds
+
+`- kind:` says what went wrong, whatever it costs. Take the first that fits; a
+spec-level or `env` finding has none.
+
+| Kind | Use it when |
+|---|---|
+| `data-loss`, `leak`, `access` | the break you saw does this; the `impact` says the same |
+| `security` | a weakness, and nothing reached through it yet |
+| `wrong-result` | the answer, the total or the saved value is wrong |
+| `crash` | it stops, hangs or shows a stack trace |
+| `misleading` | it works, and tells the person something untrue |
+| `accessibility` | someone using a keyboard, a screen reader or low vision is left out |
+| `layout` | off screen, cut off, overlapping, misplaced |
+| `performance` | right, and too slow or too heavy |
+| `wording` | true, and unclear or badly put |
+| `test-gap` | the product is fine; a test is missing, weak or flaky |
+| `docs` | a README, a comment or help text disagrees with the product |
 
 ## Lint (`report.py lint` and `report.py finish` on the merged file)
 
