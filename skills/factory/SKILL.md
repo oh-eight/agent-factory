@@ -101,6 +101,7 @@ capability only and update the profile.
 | `config <text>` | edit one key from the sentence per `config-schema.md`; show the diff first; then drop the key's `pending_questions[]` entry and log the change (`decisions.py add --home … --by human --ref <key>`, `--supersedes` the default it replaces) |
 | `config rediscover` | rerun discovery, rewrite `profile.md`, print the summary and the diff against the old profile; reuse stored answers |
 | `config ignore <family or server>` | add to `discovery.ignore`, then rediscover |
+| `calibrate`, `calibrate yes\|no <kind>`, `calibrate rules` | `references/calibration.md`: what matters to this person, asked in about two minutes; the answer to a proposed change; the rules as they are |
 | `refine <input…>` | classify as usual, then `ticket-refiner --always` before the ticket is drafted or loaded |
 | `<KEY> refine` | `ticket-refiner KEY --always` on an existing run's ticket; rewrite `intake.md`, then `pipeline KEY` with the instruction `ticket refined; re-read intake.md` |
 | `<KEY> go` / `<KEY> stop` | gate behaviour from `pipeline/references/gates.md` |

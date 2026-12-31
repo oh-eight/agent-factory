@@ -17,6 +17,9 @@ together.
 | `/factory config <text>` | edit one key from a sentence ("default project VE", "gates spec,merge", "turn mutation off", "parallel 3"); print the diff, then write |
 | `/factory config rediscover` | rerun discovery, rewrite `profile.md`, print the summary and what changed; stored answers are reused, so no question unless a new gap appeared |
 | `/factory config ignore <name>` | add a tool family or MCP server name to `config.discovery.ignore`, then rediscover |
+| `/factory calibrate` | up to eight problems from past runs, one at a time, and the rules that follow from the answers (`calibration.md`) |
+| `/factory calibrate yes\|no <kind>` | answer the change a final report proposed |
+| `/factory calibrate rules` | print the rules; edit them in `$FACTORY_HOME/priorities.md` |
 | `/factory refine <input…>` | classify as usual, then run the `ticket-refiner` interview regardless of thinness before the ticket is drafted or loaded |
 | `/factory <KEY> refine` | interview on an existing run's ticket; rewrite `intake.md` (and the tracker description after consent), then `pipeline KEY` |
 
@@ -37,7 +40,7 @@ ticket writer decides whether to resume, enrich or create.
 ## Precedence
 
 1. Empty → dashboard.
-2. First token is exactly `tick`, `config` or `refine` → that form.
+2. First token is exactly `tick`, `config`, `calibrate` or `refine` → that form.
 3. First token is a key with a run directory and the second token is `go`,
    `stop` or `refine` and nothing follows → gate form (or refine form).
 4. First token is a key with a run directory and more text follows →

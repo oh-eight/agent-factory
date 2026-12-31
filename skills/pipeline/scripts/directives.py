@@ -31,11 +31,13 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import calibrate as calibratelib  # noqa: E402
 import spec as speclib  # noqa: E402
 import suite as suitelib  # noqa: E402
 
 TEXT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "references", "directives.md")
 PERSONAS = ("fuzzer", "attacker", "stranger", "retest")
+WEIGH = ("spec-writer", "spec-critic")  # who sets stakes; nobody who looks for problems sees the person's rules
 REFUSED = 4
 
 # Commands that run every test when nothing narrows them.
@@ -185,7 +187,19 @@ def show(role, run=None, round_n=None):
         else:
             body = "\n".join(b for b in re.split(r"\n(?=- )", body) if "{test}" not in b)
         out += [body] if body else []
-    return "\n".join(out)
+    return "\n".join(out + (what_matters(run) if run and role_of(role) in WEIGH else []))
+
+
+def what_matters(run):
+    rules = calibratelib.load(speclib.home_of(run))[0]
+    repo = speclib.repo_name(speclib.load_json(os.path.join(run, "status.json"), {}))
+    mine = [r for r in rules if calibratelib.rule_for(rules, r["kind"], repo) is r]
+    if not mine:
+        return []
+    return ["", "## What matters to this person", "",
+            "What each kind of problem costs once it is found. Set the stakes of claims with these in mind. They do",
+            "not change what a claim promises or how it is checked.", ""] + \
+        ["- %s: %s (%s)" % (r["kind"], r["action"], calibratelib.MEANS[r["action"]]) for r in mine]
 
 
 def git(*args):
