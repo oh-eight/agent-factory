@@ -336,7 +336,7 @@ def collect_run(key, run_dir, config, front_door, now_str, now_dt):
             wave_summary = {
                 "total": len(wave_pkgs),
                 "done": len(nxt["done"]),
-                "running": len(nxt["running"]),
+                "running": nxt["running"],
                 "ready": nxt["ready_ids"],
                 "failed": nxt["failed"],
                 "all_done": nxt["all_done"],
@@ -885,7 +885,7 @@ def _format_waves_or_stack(r):
         if ws["ready"]:
             wtxt += " (ready: %s)" % ",".join(ws["ready"])
         elif ws["running"]:
-            wtxt += " (run: %s)" % ",".join(ws["running"])
+            wtxt += " (running: %s)" % ",".join(ws["running"])
         parts.append(wtxt)
     slices = r.get("slices") or []
     if slices:
