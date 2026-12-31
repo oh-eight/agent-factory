@@ -91,7 +91,7 @@ capability only and update the profile.
 
 | Argument | Action |
 |---|---|
-| nothing | `pipeline dashboard` (`python3 scripts/dashboard.py --home "$FACTORY_HOME"`: writes `_dashboard.md` and `_dashboard.html`, prints Markdown, resumes `resumable` runs) |
+| nothing | `pipeline dashboard` (its `scripts/dashboard.py --home "$FACTORY_HOME"`: writes `_dashboard.md` and `_dashboard.html`, prints Markdown, resumes `resumable` runs) |
 | `tick` | `pipeline tick` |
 | `config` | print the effective config with the source of every value |
 | `config <text>` | edit one key from the sentence per `config-schema.md`; show the diff first |

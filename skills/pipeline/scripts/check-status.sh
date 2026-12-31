@@ -130,13 +130,19 @@ out="$(jq -R -s -r --arg end "$end" --arg utf8 "$utf8" --arg strict "$strict" '
     elif k == "round" then
       want(k; "integer >= 1"; type == "number" and . == floor and . >= 1; num_or_type)
     elif k == "profile" or k == "harness" or k == "factory_version" then str(k)
-    elif k == "epic" or k == "pending_gate" then strnull(k)
+    elif k == "epic" or k == "pending_gate" or k == "improvement_for" then strnull(k)
+    elif k == "rigor" then
+      if type == "null" then empty
+      elif type != "string" then want(k; "string or null"; false; type)
+      else enum(k; ["auto", "lean", "standard", "strict"]) end
+    elif k == "gate_instruction_cursor" or k == "escalation_instruction_cursor" then
+      want(k; "integer >= 0"; type == "number" and . == floor and . >= 0; num_or_type)
     elif k == "children" or k == "gates" or k == "instructions" or k == "gaps" or k == "history" then arr(k)
     else obj(k) end;
   def required: ["key", "mode", "stage", "round"];
-  def order: ["key", "profile", "mode", "epic", "stage", "round", "lane", "light", "factory_version", "harness", "repo",
+  def order: ["key", "profile", "mode", "epic", "improvement_for", "stage", "round", "lane", "light", "rigor", "steps", "factory_version", "harness", "repo",
     "branch", "ticket", "children", "pr", "nurse", "review", "sanity", "sentinel",
-    "gates", "pending_gate", "overrides", "budget", "instructions", "gaps", "lock", "costs",
+    "gates", "pending_gate", "gate_instruction_cursor", "escalation_instruction_cursor", "overrides", "budget", "instructions", "gaps", "lock", "costs",
     "history"];
   def costs:
     (if has("spawns") then .spawns
@@ -145,7 +151,13 @@ out="$(jq -R -s -r --arg end "$end" --arg utf8 "$utf8" --arg strict "$strict" '
     (if has("by_stage") then .by_stage | obj("costs.by_stage") else empty end),
     (if has("wall_minutes") then .wall_minutes
        | want("costs.wall_minutes"; "number >= 0"; type == "number" and . >= 0; num_or_type)
-     else empty end);
+     else empty end),
+    (if has("by_isolation") then .by_isolation | obj("costs.by_isolation") else empty end),
+    (("cost_usd", "tokens_in", "tokens_out", "baseline_rounds", "baseline_spawns", "baseline_wall_minutes",
+      "baseline_cost_usd") as $c
+     | if has($c) then .[$c]
+         | want("costs." + $c; "number >= 0"; type == "number" and . >= 0; num_or_type)
+       else empty end);
   (if $utf8 == "1" and $strict == "1" then (try [fromjson] catch null) else null end) as $w
   | (if $w == null or ($w | length) != 1 then "(root): not valid JSON"
      elif ($w[0] | type) != "object" then "(root): want object, got \($w[0] | type)"

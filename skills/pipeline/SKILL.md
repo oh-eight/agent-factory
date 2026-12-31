@@ -43,7 +43,9 @@ pipeline dashboard    render and print the dashboard (references/dashboard.md)
    and go on. Exit 3 → print its line, write `escalation.md` (`why:
    factory version changed`, the line, and the two ways on: check out the
    run's version and re-run `install.sh`, or `/factory KEY accept the
-   new factory version`), `stage: escalated`, release the lock, stop. Exit
+   new factory version`), `clock.py transition --run "<run dir>" --to
+   escalated --event "escalated: factory version changed"`, release the
+   lock, stop. Exit
    2 → print its stderr and stop without writing.
 4. Drive the **event-driven burst loop** (`config.burst`, default `true`)
    before consuming stage-level instructions (so `clock.py` sees unapplied
@@ -143,23 +145,23 @@ findings and notes never loop; they are in
 
 ### Valve
 
-Evaluated mechanically by `scripts/clock.py decide` (subtracting any
-`baseline_rounds`, `baseline_spawns`, `baseline_wall_minutes` and
-`baseline_cost_usd` recorded in `status.json.costs` after a resume). Trip
-when any holds:
+Evaluated by `scripts/clock.py` from the run's files; never judge the
+conditions yourself. They are listed in `references/governor.md` ("Valve"):
+rounds, a finding that repeats, two BLOCKED or two INVALID rounds in a row,
+a decision the builder needs, and the budgets, all counted from the last
+resume. When it does not trip, the same step re-checks a light run
+(`light.py`), which turns full after two rounds that were not clean or past
+the light limits.
 
-- Effective rounds `>= budget.max_rounds` on a non-CLEAN verdict.
-- The same fingerprint appears in two consecutive rounds after a fix
-  attempt (`ledger.json` shows `rounds: [N-1, N]` with `status: open`).
-- BLOCKED in two consecutive rounds (the environment cannot be fixed by
-  re-spec).
-- INVALID in two consecutive rounds.
-- The builder's report has non-empty `## Decisions needed`, or `summary.md`
-  says `outcome: blocked`.
-- Any budget in `governor.md` exceeded (`max_agent_spawns`,
-  `max_wall_minutes`, `max_inner_passes`, or `max_cost_usd` when `> 0`).
+A reason that starts with `valve could not evaluate:` names an input that is
+there but malformed: escalate as below with that line as the why, and do not
+start a round. When `clock.py` itself exits with anything but 0, write
+`escalation.md` (`why: clock could not evaluate the run`), append its stderr
+to `run.log` with every line prefixed `stderr: ` (never to `escalation.md`
+or the tracker), set only `stage: escalated` when `status.json` still parses,
+`chat.dm` with the resume command, release the lock and stop.
 
-Tripped → write `escalation.md` (why, the open findings with repro, what
+Tripped → write `escalation.md` (why, quoting every reason; the open findings with repro, what
 each round tried, the one question that unblocks), `stage: escalated`,
 hygiene comment, `chat.dm` with the question and the resume command,
 release the lock, stop. Resume path: `<front door> KEY <answer>` then
@@ -170,8 +172,7 @@ resumed run gets a fresh budget window (`baseline_spawns`,
 preserving lifetime totals on `status.json.costs`; the answer lands in
 `instructions[]` and round N+1 of `prepare` reads it.
 
-Only
-an instruction that starts with `answer:` and that a human typed as
+Only an instruction that starts with `answer:` and that a human typed as
 `<front door> KEY <text>` raises a budget for this run: Start of every run
 step 4.2 applies it by writing `status.json.budget.<key>` (e.g.
 `"budget": {"max_wall_minutes": 360}`), which the valve reads before
@@ -302,7 +303,7 @@ Invoke `learner KEY`. Then `stage: done`, run
 
 After every stage change and after each invoked skill returns, run
 `"$SKILL_DIR/scripts/check-status.sh" "<run dir>/status.json"` (the same
-run directory as the Valve, never a path built from KEY). Any exit other
+run directory as everywhere here, never a path built from KEY). Any exit other
 than 0 (1, 2, 126, 127, 128+n or anything else) → print its lines (or its
 stderr), write `escalation.md` (`why: status.json invalid` plus, on exit
 1, its field lines; on any other non-zero exit its stderr goes to

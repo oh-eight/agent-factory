@@ -15,6 +15,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import costs as costslib  # noqa: E402
 import light as lightlib  # noqa: E402
 import spec as speclib  # noqa: E402
 
@@ -23,14 +24,7 @@ STAGES = (
     "merge", "sentinel", "incident", "learn", "done", "escalated", "stopped",
 )
 
-BUDGET = {
-    "max_rounds": 5,
-    "max_inner_passes": 3,
-    "max_agent_spawns": 60,
-    "max_wall_minutes": 240,
-    "max_round_minutes": 60,
-    "max_cost_usd": 0,
-}
+BUDGET = costslib.BUDGET
 
 GATE_STAGE = {
     "ticket": "prepare",
@@ -193,8 +187,11 @@ def append_line(path, line):
 def load_json(path, default):
     if not os.path.exists(path):
         return default
-    with open(path, encoding="utf-8") as fh:
-        return json.load(fh)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except ValueError as e:
+        raise ValueError("%s: %s" % (os.path.basename(path), e))
 
 
 def expand_path(raw, run_dir=None):
@@ -1062,6 +1059,8 @@ def builder_decisions_needed(run_dir, round_n):
     for name in names:
         secs = speclib.sections(read_text(os.path.join(bdir, name)))
         for raw_line in secs.get("Decisions needed", []):
+            if raw_line.startswith("# "):
+                break  # a level-1 heading ends the section too
             cleaned = re.sub(r"<!--.*?-->", "", raw_line).strip()
             if not cleaned:
                 continue
@@ -1168,10 +1167,10 @@ def inner_passes_count(run_dir, round_n):
     bdir = os.path.join(run_dir, "build", "round-%d" % round_n)
     if not os.path.isdir(bdir):
         return 0
-    return sum(
-        1 for f in os.listdir(bdir)
-        if re.match(r"^(?:builder-fix-\d+|builder-consolidate(?:-\d+)?)\.md$", f)
-    )
+    names = os.listdir(bdir)
+    reports = sum(1 for f in names if re.match(r"^(?:builder-fix-\d+|builder-consolidate(?:-\d+)?)\.md$", f))
+    # A pass that died before its report has only its findings file.
+    return max(reports, sum(1 for f in names if re.match(r"^fix-pass-.*\.md$", f)))
 
 
 def parse_round_verdict(run_dir, round_n):
@@ -1183,7 +1182,7 @@ def parse_round_verdict(run_dir, round_n):
     lines = text.split("\n")
     first_sec = next((i for i, l in enumerate(lines) if l.startswith("## ")), len(lines))
     header = "\n".join(lines[:first_sec])
-    mv = re.search(r"^verdict:\s*(CLEAN|FINDINGS|BLOCKED|INVALID)\b", header, re.M)
+    mv = re.search(r"^verdict:[ \t]*(CLEAN|FINDINGS|BLOCKED|INVALID)(?=\s|$)", header, re.M)
     if not mv:
         return None
     mf = re.search(r"\bfinished:\s*(\S+)", header)
@@ -1192,52 +1191,183 @@ def parse_round_verdict(run_dir, round_n):
     return mv.group(1)
 
 
-def evaluate_valve(run_dir, status, config, round_n, verdict=None):
-    """Return list of valve trip reasons (empty when untripped)."""
-    budget = dict(BUDGET)
-    budget.update(as_dict(config.get("budget")))
+class ValveInputError(ValueError):
+    """A file the valve needs is there but cannot be read or evaluated."""
 
-    costs_obj = as_dict(status.get("costs"))
-    eff_rounds = round_n - int(costs_obj.get("baseline_rounds", 0) or 0)
-    eff_spawns = int(costs_obj.get("spawns", 0) or 0) - int(costs_obj.get("baseline_spawns", 0) or 0)
-    eff_wall = int(costs_obj.get("wall_minutes", 0) or 0) - int(costs_obj.get("baseline_wall_minutes", 0) or 0)
-    eff_cost_usd = round(
-        float(costs_obj.get("cost_usd", 0.0) or 0.0) - float(costs_obj.get("baseline_cost_usd", 0.0) or 0.0), 6
-    )
+
+def _valve_text(run_dir, rel):
+    """Text of an optional input, or None when it does not exist."""
+    path = os.path.join(run_dir, rel)
+    if not os.path.lexists(path):
+        return None
+    if not os.path.isfile(path):
+        raise ValveInputError("%s: not a readable file" % rel)
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        raise ValveInputError("%s: not a readable file" % rel)
+
+
+def _is_int(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value == value // 1
+
+
+def _printable(text):
+    """JSON-encoded, ASCII only: a fingerprint comes from a report and must not carry control characters."""
+    return json.dumps(text).replace("\x7f", "\\u007f")
+
+
+def _repeat_in_ledger(run_dir, round_n):
+    """Open ledger fingerprints seen in rounds N-1 and N, sorted."""
+    text = _valve_text(run_dir, os.path.join("verification", "ledger.json"))
+    if text is None:
+        return []
+    try:
+        ledger = json.loads(text)
+    except ValueError:
+        raise ValveInputError("verification/ledger.json: not one JSON object")
+    if not isinstance(ledger, dict):
+        raise ValveInputError("verification/ledger.json: not one JSON object")
+    hits = []
+    for fp, entry in ledger.items():
+        if not isinstance(entry, dict):
+            raise ValveInputError("verification/ledger.json: an entry is not an object")
+        rounds = entry.get("rounds")
+        if not isinstance(rounds, list) or not all(_is_int(r) for r in rounds):
+            raise ValveInputError("verification/ledger.json: rounds is not a list of integers")
+        if not isinstance(entry.get("status"), str):
+            raise ValveInputError("verification/ledger.json: status is not a string")
+        if entry["status"] == "open" and round_n - 1 in rounds and round_n in rounds:
+            hits.append(fp)
+    return sorted(hits)
+
+
+def _repeat_in_ci_findings(run_dir, round_n):
+    """(fingerprint, round) of a CI finding of round N-1 or N marked `repeat-of:`, or None."""
+    text = _valve_text(run_dir, os.path.join("nurse", "ci-findings.md"))
+    section, hits = None, []
+
+    def field(words, name):
+        for k in range(1, len(words) - 1):
+            if words[k] == name and not words[k + 1].endswith(":"):
+                return words[k + 1]
+        return ""
+
+    for line in (text or "").split("\n"):
+        m = re.match(r"^# CI findings round (\d+)", line)
+        if m:
+            section = int(m.group(1))
+        elif line.startswith("### F-") and section in (round_n - 1, round_n):
+            words = line.split()
+            if field(words, "repeat-of:").lower() in ("", "none"):
+                continue
+            fp = field(words, "fingerprint:")
+            if not fp:
+                raise ValveInputError("nurse/ci-findings.md: a repeat has no fingerprint")
+            hits.append((fp, section))
+    return sorted(hits, key=lambda h: (h[0], -h[1]))[0] if hits else None
+
+
+def _spawn_rows(run_dir):
+    """Isolated spawns recorded in costs.json."""
+    text = _valve_text(run_dir, "costs.json")
+    if text is None:
+        return 0
+    rows, dec, i = [], json.JSONDecoder(), 0
+    text = text.strip()
+    if not text:
+        raise ValveInputError("costs.json: empty")
+    while i < len(text):
+        try:
+            value, i = dec.raw_decode(text, i)
+        except ValueError:
+            raise ValveInputError("costs.json: not JSON")
+        rows += value if isinstance(value, list) else [value]
+        while i < len(text) and text[i].isspace():
+            i += 1
+    if not all(isinstance(r, dict) for r in rows):
+        raise ValveInputError("costs.json: an entry is not an object")
+    return sum(1 for r in rows if costslib.is_isolated_spawn(r))
+
+
+CHECKPOINT_TS_RE = re.compile(
+    r"^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\dZ$", re.ASCII)
+
+
+def _checkpoint_wall(run_dir):
+    """`wall=` of the last run.log checkpoint in this budget window (it is already net of the baseline), or 0."""
+    wall = 0
+    for line in (_valve_text(run_dir, "run.log") or "").split("\n"):
+        words = line.split()
+        if len(words) < 2 or not CHECKPOINT_TS_RE.match(words[0]) or line[:1].isspace():
+            continue
+        if words[1:3] == ["costs", "rebased"]:
+            wall = 0
+        elif words[1] == "checkpoint":
+            wall = 0
+            for w in words[2:]:
+                m = re.match(r"^wall=(\d+)(?:\.\d+)?/", w, re.ASCII)
+                if m:
+                    wall = int(m.group(1))
+    return wall
+
+
+def _cost_number(costs_obj, name):
+    value = costs_obj.get(name)
+    if value is None:
+        return 0
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < float("inf"):
+        raise ValveInputError("status.json: costs.%s is not a number >= 0" % name)
+    return value
+
+
+def evaluate_valve(run_dir, status, config, round_n, verdict=None):
+    """Return list of valve trip reasons (empty when untripped). An input it cannot evaluate trips it too."""
+    try:
+        return _valve_reasons(run_dir, status, config, round_n, verdict)
+    except ValueError as e:
+        return ["valve could not evaluate: %s" % e]
+
+
+def _valve_reasons(run_dir, status, config, round_n, verdict):
+    budget = costslib.effective_budget(status, config, strict=True)
+    costs_obj = status.get("costs")
+    if costs_obj is not None and not isinstance(costs_obj, dict):
+        raise ValveInputError("status.json: costs is not an object")
+    costs_obj = costs_obj or {}
+    eff_rounds = round_n - int(_cost_number(costs_obj, "baseline_rounds"))
+    spawns = max(int(_cost_number(costs_obj, "spawns")), _spawn_rows(run_dir))
+    eff_spawns = spawns - int(_cost_number(costs_obj, "baseline_spawns"))
+    eff_wall = int(_cost_number(costs_obj, "wall_minutes")) - int(_cost_number(costs_obj, "baseline_wall_minutes"))
+    eff_wall = max(eff_wall, _checkpoint_wall(run_dir))
+    eff_cost_usd = round(_cost_number(costs_obj, "cost_usd") - _cost_number(costs_obj, "baseline_cost_usd"), 6)
     inner = inner_passes_count(run_dir, round_n)
 
     reasons = []
     if verdict in ("FINDINGS", "BLOCKED", "INVALID"):
-        if eff_rounds >= int(budget["max_rounds"]):
-            reasons.append("max_rounds reached (%d/%d)" % (eff_rounds, int(budget["max_rounds"])))
+        if eff_rounds >= budget["max_rounds"]:
+            reasons.append("max_rounds reached (%d/%d)" % (eff_rounds, budget["max_rounds"]))
+        for fp in _repeat_in_ledger(run_dir, round_n):
+            reasons.append("repeat open fingerprint %s in rounds %d and %d" % (_printable(fp), round_n - 1, round_n))
+        ci = _repeat_in_ci_findings(run_dir, round_n)
+        if ci:
+            reasons.append("repeat CI finding %s in round %d" % (_printable(ci[0]), ci[1]))
+        prev_verdict = parse_round_verdict(run_dir, round_n - 1) if round_n >= 2 else None
+        for twice in ("BLOCKED", "INVALID"):
+            if verdict == twice and prev_verdict == twice:
+                reasons.append("two consecutive %s rounds (%d, %d)" % (twice, round_n - 1, round_n))
 
-        if round_n >= 2:
-            ledger = load_json(os.path.join(run_dir, "verification", "ledger.json"), {})
-            if isinstance(ledger, dict):
-                for fp, entry in ledger.items():
-                    if not isinstance(entry, dict) or entry.get("status") != "open":
-                        continue
-                    rounds = entry.get("rounds") or []
-                    if (round_n - 1) in rounds and round_n in rounds:
-                        reasons.append("repeat open fingerprint %s in rounds %d and %d" % (fp, round_n - 1, round_n))
-
-            prev_verdict = parse_round_verdict(run_dir, round_n - 1)
-            if verdict == "BLOCKED" and prev_verdict == "BLOCKED":
-                reasons.append("two consecutive BLOCKED rounds (%d, %d)" % (round_n - 1, round_n))
-            if verdict == "INVALID" and prev_verdict == "INVALID":
-                reasons.append("two consecutive INVALID rounds (%d, %d)" % (round_n - 1, round_n))
-
-    decisions = builder_decisions_needed(run_dir, round_n)
-    if decisions:
+    if builder_decisions_needed(run_dir, round_n):
         reasons.append("builder reported decisions needed")
 
-    if eff_spawns > int(budget["max_agent_spawns"]):
-        reasons.append("spawns %d > %d" % (eff_spawns, int(budget["max_agent_spawns"])))
-    if eff_wall > int(budget["max_wall_minutes"]):
-        reasons.append("wall_minutes %d > %d" % (eff_wall, int(budget["max_wall_minutes"])))
-    if inner > int(budget["max_inner_passes"]):
-        reasons.append("inner_passes %d > %d" % (inner, int(budget["max_inner_passes"])))
-    max_cost = float(budget.get("max_cost_usd", 0) or 0.0)
+    if eff_spawns > budget["max_agent_spawns"]:
+        reasons.append("spawns %d > %d" % (eff_spawns, budget["max_agent_spawns"]))
+    if eff_wall > budget["max_wall_minutes"]:
+        reasons.append("wall_minutes %d > %d" % (eff_wall, budget["max_wall_minutes"]))
+    if inner > budget["max_inner_passes"]:
+        reasons.append("inner_passes %d > %d" % (inner, budget["max_inner_passes"]))
+    max_cost = float(budget["max_cost_usd"])
     if max_cost > 0.0 and eff_cost_usd > max_cost:
         reasons.append("cost_usd %.2f > %.2f" % (eff_cost_usd, max_cost))
 
@@ -2639,7 +2769,6 @@ def cmd_burst(a):
 def _rebase_costs_in_place(run_dir, status, cur_round):
     import contextlib
     import io
-    import costs as costslib  # noqa: E402
     spath = os.path.join(run_dir, "status.json")
     pre_len = len(load_json(spath, {}).get("history") or [])
     buf = io.StringIO()
@@ -2925,7 +3054,11 @@ def main(argv=None):
     p.set_defaults(fn=cmd_mark_merge_requested)
 
     a = ap.parse_args(argv)
-    return a.fn(a)
+    try:
+        return a.fn(a)
+    except (OSError, ValueError) as e:
+        print("clock.py: cannot evaluate the run: %s" % e, file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

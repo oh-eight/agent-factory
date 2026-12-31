@@ -39,6 +39,39 @@ def find_factory_home(run):
     return parent
 
 
+def effective_budget(status, config, strict=False):
+    """The limits of this run: the defaults, then config.json, then status.json.budget up to twice that value.
+
+    `strict` raises ValueError on a value that is not a limit; otherwise such a value is ignored.
+    """
+    layers = []
+    for name, doc in (("config.json", config), ("status.json", status)):
+        raw = doc.get("budget") if isinstance(doc, dict) else None
+        if raw is not None and not isinstance(raw, dict):
+            if strict:
+                raise ValueError("%s: budget is not an object or null" % name)
+            raw = None
+        layer = {}
+        for key, value in (raw or {}).items():
+            if key not in BUDGET or value is None:
+                continue
+            number = isinstance(value, (int, float)) and not isinstance(value, bool)
+            if key == "max_cost_usd":
+                ok, want = number and 0 <= value < float("inf"), "a number >= 0"
+            else:
+                ok, want = number and 1 <= value < float("inf") and value == int(value), "an integer >= 1"
+            if ok:
+                layer[key] = value if key == "max_cost_usd" else int(value)
+            elif strict and key != "max_round_minutes":  # a target, never a valve
+                raise ValueError("%s: budget.%s is not %s" % (name, key, want))
+        layers.append(layer)
+    out = dict(BUDGET)
+    out.update(layers[0])
+    for key, value in layers[1].items():
+        out[key] = min(value, 2 * out[key])
+    return out
+
+
 def now():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -254,15 +287,9 @@ def inner_passes(run, n):
 
 def cmd_checkpoint(a):
     rows = read_rows(os.path.join(a.run, "costs.json"))
-    budget = dict(BUDGET)
-    budget.update(load(os.path.join(find_factory_home(a.run), "config.json"), {}).get("budget", {}))
     spath = os.path.join(a.run, "status.json")
     status = load(spath, {})
-    # A per-run raise a human typed (status.json.budget), capped at twice the
-    # config value as valve.sh caps it, so both report the same limits.
-    for key, value in (status.get("budget") or {}).items():
-        if key in budget and isinstance(value, int) and not isinstance(value, bool) and value > 0:
-            budget[key] = min(value, 2 * budget[key])
+    budget = effective_budget(status, load(os.path.join(find_factory_home(a.run), "config.json"), {}))
     costs_obj = status.get("costs", {}) if status else {}
     spawns, wall, cost_usd = lifetime_totals(a.run, rows, costs_obj)
     base_rounds = int(costs_obj.get("baseline_rounds", 0) or 0)

@@ -244,7 +244,7 @@ def collect_epics(home_dir, runs_by_key, front_door):
     return epics, epic_needs
 
 
-def collect_run(key, run_dir, config, budget, front_door, now_str, now_dt):
+def collect_run(key, run_dir, config, front_door, now_str, now_dt):
     status = load_json_safe(os.path.join(run_dir, "status.json"), None)
     if not isinstance(status, dict):
         return None
@@ -286,6 +286,7 @@ def collect_run(key, run_dir, config, budget, front_door, now_str, now_dt):
     rigor = report.resolve_rigor(str(raw_rigor), config, status, live_types)
 
     # Costs & budgets
+    budget = costs.effective_budget(status, config)
     cost_rows = costs.read_rows(os.path.join(run_dir, "costs.json"))
     costs_obj = status.get("costs") if isinstance(status.get("costs"), dict) else {}
     life_spawns, life_wall, life_usd = costs.lifetime_totals(run_dir, cost_rows, costs_obj)
@@ -747,9 +748,6 @@ def collect_state(home_dir, md_path, html_path, now_str=None):
     config = load_json_safe(os.path.join(home_dir, "config.json"), {})
     if not isinstance(config, dict):
         config = {}
-    budget = dict(clock.BUDGET)
-    if isinstance(config.get("budget"), dict):
-        budget.update(config["budget"])
 
     prof_text = read_text_safe(os.path.join(home_dir, "profile.md"))
     prof_info = parse_profile_md(prof_text, now_dt)
@@ -772,7 +770,7 @@ def collect_state(home_dir, md_path, html_path, now_str=None):
                 continue
             if not os.path.isfile(os.path.join(rdir, "status.json")):
                 continue
-            r = collect_run(entry, rdir, config, budget, front_door, ts, now_dt)
+            r = collect_run(entry, rdir, config, front_door, ts, now_dt)
             if r is not None:
                 runs.append(r)
 

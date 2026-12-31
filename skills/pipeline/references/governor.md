@@ -34,56 +34,52 @@ trips the valve (below, and `pipeline/SKILL.md`
 
 ## Valve
 
-`pipeline/scripts/valve.sh <run dir>` evaluates the valve from the files
-in a run directory and prints one line: `ok` (exit 0) or the reason of the
-first condition that holds, in the order below (exit 3). Exit 2 means it
-could not evaluate an input (stdout empty); the pipeline escalates then
-too. N is `status.json.round`. A missing optional file (`verification/`,
-`build/`, `nurse/`, `costs.json`, `run.log`, `config.json`) trips nothing;
-one that is present but unreadable or malformed is exit 2. Fingerprints
-are printed JSON-encoded, with every code point outside printable ASCII
-as `\uXXXX`. On exit 2, stderr names files inside the run directory
-relative to it; the pipeline appends it to `run.log` with every line
-prefixed `stderr: `, never to `escalation.md` or a tracker comment.
+`scripts/clock.py` evaluates the valve in stage `verify` from the files in
+the run directory. `decide` and `burst` return `action: escalate` with every
+condition that holds in `blockers`, in the order below. N is
+`status.json.round`. A missing optional file (`verification/`, `build/`,
+`nurse/`, `costs.json`, `run.log`, `config.json`) trips nothing; one that is
+present but unreadable or malformed trips it with `valve could not evaluate:
+<file>: <problem>`. (A `config.json` or `status.json` that is not JSON makes
+`clock.py` exit 2 with nothing on stdout.) Fingerprints are printed
+JSON-encoded in ASCII.
 
-| # | Trips when | Reason line |
+| # | Trips when | Reason |
 |---|---|---|
-| 1 | `round >= max_rounds` | `tripped: max_rounds round=N limit=M` |
-| 2 | the same fingerprint in rounds N-1 and N after a fix attempt: an entry of `verification/ledger.json` with `status: open` whose `rounds` holds N-1 and N (the first key in byte order), else a `### F-` line of `nurse/ci-findings.md` in a `# CI findings round R` section with R = N-1 or N whose `repeat-of:` is set and not `none` (a `### F-` line before any `# CI findings round` heading belongs to no round and is ignored) | `tripped: repeat fingerprint="<fp>" source=ledger rounds=N-1,N`, else `tripped: repeat fingerprint="<fp>" source=ci-findings round=R` |
-| 3 | the first `verdict:` line of `verification/round-<N-1>.md` and of `round-<N>.md` is `BLOCKED` | `tripped: blocked twice rounds=N-1,N` |
-| 4 | the same with `INVALID` | `tripped: invalid twice rounds=N-1,N` |
-| 5 | `build/round-N/builder.md` or a `build/round-N/builder-fix-*.md` has a line under `## Decisions needed` that is not blank or `none` | `tripped: decision needed round=N` |
-| 6 | a budget is exceeded, checked as `max_agent_spawns`, then `max_wall_minutes`, then `max_inner_passes` | `tripped: budget <key> used=U limit=L` |
+| 1 | rounds in this window `>= max_rounds` | `max_rounds reached (N/M)` |
+| 2 | the same fingerprint in rounds N-1 and N after a fix attempt: an entry of `verification/ledger.json` with `status: open` whose `rounds` holds both | `repeat open fingerprint "<fp>" in rounds N-1 and N` |
+| 3 | a `### F-` line of `nurse/ci-findings.md` in a `# CI findings round R` section with R = N-1 or N whose `repeat-of:` is set and not `none` (a line before any such heading belongs to no round and is ignored) | `repeat CI finding "<fp>" in round R` |
+| 4 | rounds N-1 and N are both `BLOCKED`, or both `INVALID` | `two consecutive BLOCKED rounds (N-1, N)` |
+| 5 | a builder report of round N has a line under `## Decisions needed` that is not blank or `none` | `builder reported decisions needed` |
+| 6 | a budget is exceeded | `spawns U > L`, `wall_minutes U > L`, `inner_passes U > L`, `cost_usd U > L` |
 
-Budget limits, per key, first that is set: `status.json.budget.<key>` (a
-per-run override; the pipeline writes it only from an `answer:`
-instruction a human typed as `<front door> KEY <text>`, never from a
-dedupe or chat-intake brief, a `sanity:` line or a stage agent), then
-`budget.<key>` in the `config.json` beside the run directories (the run
-directory's parent; the script does not read `FACTORY_HOME`), then the
-default in the table above. A `status.json.budget.<key>` above twice the
+1 to 4 apply only to a round that did not come back CLEAN. 5 and 6 are
+checked before a verification round is spawned as well. A `summary.md` that
+says `outcome: blocked` escalates on its own, before the valve.
+
+Budget limits, per key: the default in the table above, then
+`budget.<key>` in `config.json`, then `status.json.budget.<key>` (a per-run
+raise; the pipeline writes it only from an `answer:` instruction a human
+typed as `<front door> KEY <text>`, never from a dedupe or chat-intake
+brief, a `sanity:` line or a stage agent). A per-run value above twice the
 `config.json` value (or the default when config has none) counts as twice
-that value; going further needs a `config.json` edit. Used amounts and
-comparisons:
+that value; going further needs a `config.json` edit. `costs.py checkpoint`
+and the dashboard use the same limits. Used amounts, each less its
+`baseline_*` in `status.json.costs` after a resume:
 
 - `max_agent_spawns`: the larger of `status.json.costs.spawns` and the
-  number of `costs.json` entries (a JSON array, or one object per line);
-  trips when used > limit.
-- `max_wall_minutes`: the larger of `status.json.costs.wall_minutes`
-  and the `wall=` of the last `run.log` checkpoint line, both floored
-  (250.5 counts as 250); trips when used > limit. A checkpoint line is one
-  whose first field is exactly a `YYYY-MM-DDTHH:MM:SSZ` stamp (month
-  01–12, day 01–31, hour 00–23, minute and second 00–59; no calendar
-  check, no fraction, offset or basic format) and whose second is
-  `checkpoint`, so a `stderr: ` line in `run.log` is never one. It is not derived from `costs.json` timestamps, which
-  include time spent escalated or at a gate.
-- `max_inner_passes`: the number of `build/round-N/fix-pass-*.md`; trips
-  when used > limit, or used = limit and `build/round-N/summary.md` says
-  `outcome: blocked` (the cap stopped the round with blocking findings
-  open).
+  isolated rows of `costs.json` (a JSON array, or one object per line).
+- `max_wall_minutes`: the larger of `status.json.costs.wall_minutes` and the
+  `wall=` of the last `run.log` checkpoint line since the last `costs
+  rebased` line (it is already net of the baseline), both floored. A
+  checkpoint line is one whose first field is exactly a
+  `YYYY-MM-DDTHH:MM:SSZ` stamp and whose second is `checkpoint`, so a
+  `stderr: ` line is never one.
+- `max_inner_passes`: the larger of the round's pass reports
+  (`builder-fix-*.md`, `builder-consolidate*.md`) and its
+  `fix-pass-*.md` files.
 
-A run exactly at a spawn or wall limit, or at the inner-pass limit with
-`outcome: complete`, prints `ok`.
+A run exactly at a limit does not trip.
 
 ## Accounting
 
@@ -95,7 +91,7 @@ and `subsession` count as isolated spawns (`status.json.costs.spawns` and
 `budget.max_agent_spawns`); `--same-session` does not:
 
 ```bash
-python3 scripts/costs.py add --run "$FACTORY_HOME/<KEY>" --stage spec --role builder \
+python3 scripts/costs.py add --run "<run dir>" --stage spec --role builder \
   --model opus --started "<iso taken before the call>" \
   [--subsession | --same-session | --isolation subagent|subsession|same-session] \
   [--cost-usd 0.42 --tokens-in 18000 --tokens-out 2400]
@@ -124,7 +120,7 @@ valve: a round over it prints `slow: round N took M min, target T` and
 the run goes on. Read `costs.py summary` to see which step ran long.
 
 When a human resumes an `escalated` run via `<front door> KEY go`, run
-`python3 scripts/costs.py rebase --run "$FACTORY_HOME/<KEY>" [--round N]`.
+`python3 scripts/costs.py rebase --run "<run dir>" [--round N]`.
 It records `baseline_spawns`, `baseline_wall_minutes`, `baseline_cost_usd`
 and `baseline_rounds` on `status.json.costs` without erasing lifetime
 `spawns`, `wall_minutes`, `cost_usd` or `by_stage`, and appends

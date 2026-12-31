@@ -7054,6 +7054,156 @@ class LightTest(Base):
         self.assertEqual(json.loads(out)["blockers"], ["escalated child: own/repo#3"])
 
 
+class ValveTest(Base):
+    """The valve rules valve.sh was tested on, now evaluated by clock.py."""
+
+    def setUp(self):
+        super().setUp()
+        self.st = {"key": "TOY-1", "mode": "code", "stage": "verify", "round": 2, "lane": "spec",
+                   "costs": {"spawns": 10, "by_stage": {}, "wall_minutes": 30}}
+        self.verdicts("FINDINGS", "FINDINGS")
+        self.put("verification/ledger.json", {"a": {"rounds": [1, 2], "status": "fixed"},
+                                              "b": {"rounds": [2], "status": "open"}})
+
+    def put(self, rel, value):
+        write(os.path.join(self.run_dir, rel), value if isinstance(value, str) else json.dumps(value))
+
+    def verdicts(self, *names):
+        for n, name in enumerate(names, 1):
+            self.put("verification/round-%d.md" % n, "# Round\nstarted: x finished: y\nverdict: %s\n\n## Findings\n" % name)
+
+    def blockers(self, **fields):
+        self.st.update(fields)
+        self.put("status.json", self.st)
+        code, out, err = run_script("clock.py", "decide", "--run", self.run_dir, "--no-fetch")
+        self.assertEqual(code, 0, out + err)
+        dec = json.loads(out)
+        self.assertEqual(dec["action"], "escalate" if dec["valve_tripped"] else "next_round", dec)
+        return dec["blockers"]
+
+    def test_a_run_under_every_limit_goes_on(self):
+        self.assertEqual(self.blockers(), [])
+        self.assertEqual(self.blockers(costs={"spawns": 60, "wall_minutes": 240.9}), [], "at the limit is not over it")
+
+    def test_rounds_and_budgets_read_config_then_the_capped_raise(self):
+        self.configure({"budget": {"max_rounds": 2}})
+        self.assertEqual(self.blockers(), ["max_rounds reached (2/2)"])
+        self.assertEqual(self.blockers(budget={"max_rounds": 3}), [], "a raise typed by a human wins")
+        self.configure({"budget": {"max_agent_spawns": 4}})
+        self.assertEqual(self.blockers(budget={"max_agent_spawns": 100}), ["spawns 10 > 8"], "at most twice the config")
+        self.configure({"budget": None})
+        self.assertEqual(self.blockers(budget={"max_wall_minutes": 9999}, costs={"wall_minutes": 481}),
+                         ["wall_minutes 481 > 480"], "at most twice the default")
+        self.assertEqual(self.blockers(budget={"max_sheep": 1, "max_rounds": None}, costs={}), [], "unknown keys do nothing")
+
+    def test_a_repeat_in_the_ledger(self):
+        self.put("verification/ledger.json", {
+            "z": {"rounds": [2, 1], "status": "open"}, "b": {"rounds": [1, 2], "status": "open"},
+            "old": {"rounds": [1], "status": "open"}})
+        self.assertEqual(self.blockers(), ['repeat open fingerprint "b" in rounds 1 and 2',
+                                           'repeat open fingerprint "z" in rounds 1 and 2'])
+        self.put("verification/ledger.json", {"x\n\x1b[31m\x7f\u202e": {"rounds": [1, 2], "status": "open"}})
+        self.assertEqual(self.blockers(),
+                         ['repeat open fingerprint "x\\n\\u001b[31m\\u007f\\u202e" in rounds 1 and 2'])
+
+    def test_a_repeat_in_the_ci_findings(self):
+        line = "### F-2-1 fingerprint: ci-x repeat-of: %s\n"
+        self.put("nurse/ci-findings.md", "# CI findings round 2\n" + line % "none")
+        self.assertEqual(self.blockers(), [])
+        self.put("nurse/ci-findings.md", line % "F-0-1" + "# CI findings round 1\n### F-1-1 fingerprint: b repeat-of:\n")
+        self.assertEqual(self.blockers(), [], "before any section, or repeat-of left empty")
+        for rnd in (1, 2):
+            self.put("nurse/ci-findings.md", "# CI findings round %d\n" % rnd + line % "F-1-1")
+            self.assertEqual(self.blockers(), ['repeat CI finding "ci-x" in round %d' % rnd])
+        self.verdicts("FINDINGS", "FINDINGS", "FINDINGS", "FINDINGS")
+        self.assertEqual(self.blockers(round=4), [], "too old")
+
+    def test_two_bad_rounds_in_a_row(self):
+        for name in ("BLOCKED", "INVALID"):
+            self.verdicts(name, name)
+            self.assertEqual(self.blockers(), ["two consecutive %s rounds (1, 2)" % name])
+        self.verdicts("BLOCKED", "INVALID")
+        self.assertEqual(self.blockers(lane="spec"), [])
+        self.verdicts("BLOCKED-ish", "BLOCKED")
+        self.assertEqual(self.blockers(), [], "a look-alike is no verdict")
+
+    def test_a_decision_ends_at_the_next_heading(self):
+        report = "# Builder\n\n## Decisions needed\n- (none)\n\n# Appendix\n- not a decision\n"
+        self.put("build/round-2/builder.md", report)
+        self.assertEqual(self.blockers(), [])
+        self.put("build/round-2/builder-fix-1.md", "## Decisions needed\n- which exit code?\n")
+        self.assertTrue(self.blockers())
+
+    def test_spawns_and_wall_take_the_larger_record(self):
+        row = {"stage": "spec", "role": "qa"}
+        for text in (json.dumps([row] * 61), "\n".join([json.dumps(row)] * 61)):
+            self.put("costs.json", text)
+            self.assertEqual(self.blockers(), ["spawns 61 > 60"])
+        self.put("costs.json", [dict(row, isolation="same-session")] * 61)
+        self.assertEqual(self.blockers(), [], "same-session roles are not spawns")
+        ck = "%s checkpoint round=2 spawns=1/60 wall=%s/240min\n"
+        self.put("run.log", ck % ("2026-01-01T00:00:00Z", "250.5"))
+        self.assertEqual(self.blockers(), ["wall_minutes 250 > 240"])
+        self.put("run.log", ck % ("2026-01-01T00:00:00Z", "250") + ck % ("2026-01-02T00:00:00Z", "20"))
+        self.assertEqual(self.blockers(), [], "the last checkpoint counts")
+        self.put("run.log", ck % ("2026-01-01T00:00:00Z", "250") + "2026-01-02T00:00:00Z costs rebased spawns=1 wall=250min\n")
+        self.assertEqual(self.blockers(), [], "a checkpoint of the window before the resume does not count")
+        for stamp in ("stderr: 2026-01-01T00:00:00Z", "2026-13-01T00:00:00Z", "2026-01-00T00:00:00Z", "2026-01-01T24:00:00Z",
+                      "2026-01-01T00:60:00Z", "2026-01-01T00:00:00.5Z", "2026-01-01T00:00:00+00:00", "20260101T000000Z",
+                      " 2026-01-01T00:00:00Z", "2026-01-01T00:00:00Zx"):
+            self.put("run.log", ck % (stamp, "250"))
+            self.assertEqual(self.blockers(), [], stamp)
+
+    def test_inner_passes_count_a_pass_that_left_no_report(self):
+        for k in range(1, 5):
+            self.put("build/round-2/fix-pass-%d.md" % k, "x")
+        self.put("build/round-2/builder-fix-1.md", "x")
+        self.put("build/round-2/summary.md", "outcome: complete\n")
+        self.assertEqual(self.blockers(), ["inner_passes 4 > 3"])
+
+    def test_every_condition_is_listed_in_order(self):
+        self.verdicts("BLOCKED", "BLOCKED")
+        self.configure({"budget": {"max_rounds": 2, "max_agent_spawns": 1, "max_wall_minutes": 1}})
+        self.put("verification/ledger.json", {"b": {"rounds": [1, 2], "status": "open"}})
+        self.assertEqual([b.split()[0] for b in self.blockers()], ["max_rounds", "repeat", "two", "spawns", "wall_minutes"])
+
+    def test_an_input_it_cannot_evaluate_escalates(self):
+        def bad(want, **fields):
+            got = self.blockers(**fields)
+            self.assertEqual(len(got), 1)
+            self.assertTrue(got[0].startswith("valve could not evaluate: " + want), got)
+        for value in ("{", [], {"a": 1}, {"a": {"rounds": "1", "status": "open"}}, {"a": {"rounds": [1]}}):
+            self.put("verification/ledger.json", value)
+            bad("verification/ledger.json")
+        os.remove(os.path.join(self.v, "ledger.json"))
+        for text in ("", "  \n", "{oops", "[1]"):
+            self.put("costs.json", text)
+            bad("costs.json")
+        os.remove(os.path.join(self.run_dir, "costs.json"))
+        os.makedirs(os.path.join(self.v, "ledger.json"))
+        bad("verification/ledger.json: not a readable file")
+        os.rmdir(os.path.join(self.v, "ledger.json"))
+        self.put("nurse/ci-findings.md", "# CI findings round 2\n### F-2-1 repeat-of: F-1-1\n")
+        bad("nurse/ci-findings.md")
+        os.remove(os.path.join(self.run_dir, "nurse", "ci-findings.md"))
+        for value in ("big", [], {"max_rounds": 0}, {"max_rounds": -1}, {"max_rounds": 1.5}, {"max_cost_usd": "5"}):
+            bad("status.json: budget", budget=value)
+        self.st.pop("budget")
+        for value in ("big", [], {"max_rounds": 0}):
+            self.configure({"budget": value})
+            bad("config.json: budget")
+        self.configure({})
+        bad("status.json: costs.spawns", costs={"spawns": "10"})
+
+    def test_a_config_that_is_not_json_exits_2_with_nothing_on_stdout(self):
+        self.put("status.json", self.st)
+        for text in ("", " \n", "{oops"):
+            write(os.path.join(os.path.dirname(self.run_dir), "config.json"), text)
+            code, out, err = run_script("clock.py", "decide", "--run", self.run_dir, "--no-fetch")
+            self.assertEqual((code, out), (2, ""))
+            self.assertIn("config.json", err)
+
+
 class VersionTest(Base):
     def setUp(self):
         super().setUp()

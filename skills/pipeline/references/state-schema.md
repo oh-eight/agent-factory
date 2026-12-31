@@ -78,6 +78,8 @@ $FACTORY_HOME/
   "round": 1,
   "lane": null,
   "light": null,
+  "rigor": null,
+  "steps": {},
   "factory_version": "0.2.0",
   "harness": "claude-code",
   "repo": {"path": "$HOME/work/repo", "remote": "owner/repo", "base": "main", "base_sha": null},
@@ -108,11 +110,13 @@ line per problem and exit 1, and never repairs the file):
 - Required: `key`, `mode`, `stage`, `round`. Every other field is optional;
   extra keys are allowed.
 - Types: `key` non-empty string; `profile`, `harness` string; `epic`,
-  `pending_gate` string or null; `round` integer >= 1; `repo`, `branch`,
+  `pending_gate`, `improvement_for` string or null; `round` integer >= 1;
+  `gate_instruction_cursor`, `escalation_instruction_cursor` integer >= 0; `repo`, `branch`,
   `ticket`, `pr`, `nurse`, `review`, `sanity`, `sentinel`, `overrides`,
-  `budget`, `lock`, `costs` object; `children`, `gates`, `instructions`,
+  `steps`, `budget`, `lock`, `costs` object; `children`, `gates`, `instructions`,
   `gaps`, `history` array; inside `costs`: `spawns` integer >= 0,
-  `by_stage` object, `wall_minutes` number >= 0. Other nested objects are
+  `by_stage`, `by_isolation` object, `wall_minutes`, `cost_usd`, `tokens_in`,
+  `tokens_out` and `baseline_*` number >= 0. Other nested objects are
   checked only for being objects.
 - `stage` ∈ `intake | prepare | spec | verify | pr | nurse | gated | merge |
   sentinel | incident | learn | done | escalated | stopped`.
@@ -125,6 +129,11 @@ line per problem and exit 1, and never repairs the file):
   back; each change appends `light on` or `light off: <reason>` to
   `history[]`. `spec-task` and `adversarial-review` read it; see
   `config-schema.md` `light.*` for what a light run leaves out.
+- `rigor` ∈ `null | auto | lean | standard | strict` and `steps{}`: this run's
+  tier and step toggles (`spec-task/references/rigor.md`).
+- `gate_instruction_cursor` and `escalation_instruction_cursor`: how many
+  `instructions[]` there were when the run was gated or escalated, so only a
+  later one resumes it. Written by `clock.py`, gone when the run moves on.
 - `lane` ∈ `null | fix | spec | verify`: how the next round starts. Written by
   `adversarial-review` from `report.py finish` (`fix` when every finding
   that loops is an in-bound code bug on a claim, `verify` when the round
@@ -156,7 +165,8 @@ line per problem and exit 1, and never repairs the file):
   calls `pr.ready`. The merge gate only counts green lines after it.
 - `budget{}` is the per-run budget override: keys as in
   `config.json.budget` (`max_rounds`, `max_inner_passes`,
-  `max_agent_spawns`, `max_wall_minutes`), each a positive integer. The
+  `max_agent_spawns`, `max_wall_minutes`), each a positive integer, and
+  `max_cost_usd`, a number. The
   pipeline writes a key only when it applies an `answer:` instruction that
   a human typed as `<front door> KEY <text>` and that raises a budget for
   this run, never from a brief appended by dedupe or chat-intake, a
@@ -223,7 +233,7 @@ whole (temp file then rename) so a half-written artefact is never read.
 
 Stage evaluation and state updates run through `scripts/clock.py`:
 
-- `clock.py decide --run "$FACTORY_HOME/<KEY>"` computes `{stage, action,
+- `clock.py decide --run "<run dir>"` computes `{stage, action,
   next_stage, lane, reason, gate, blockers, valve_tripped, rebase_target,
   soak, rollout}` from the state files, git merge-base against `origin/<base>`
   (suppressing `rebase` in `nurse` and `merge` while CI is actively `pending`
@@ -239,20 +249,20 @@ Stage evaluation and state updates run through `scripts/clock.py`:
   slice <id> not yet merged`), `verification/soak.json`, and staged
   multi-environment rollout (`release`, `soak`, `check`, upstream `recheck`,
   `complete`).
-- `clock.py transition --run "$FACTORY_HOME/<KEY>" --to <stage>` writes
+- `clock.py transition --run "<run dir>" --to <stage>` writes
   `status.json` and `run.log` atomically with a UTC timestamp, skips
   duplicate consecutive `history[]` events, and stamps `settled: true` on
   `verification/soak.json` (and `soak_settled: true` on settled entries in
   `status.sentinel.stages`) when advancing from `sentinel` to `learn`.
-- `clock.py resync --run "$FACTORY_HOME/<KEY>" [--pr-json <file>]` adopts
+- `clock.py resync --run "<run dir>" [--pr-json <file>]` adopts
   externally opened or merged PRs, reconciles `branch.pushed_sha`, writes
   `pr.md` when missing, and heals `pr`, `gated`, `escalated` or `stopped` into
   `nurse` or `sentinel` without losing `history[]`.
-- `clock.py sentinel-update --run "$FACTORY_HOME/<KEY>" --env <ENV> [--live-at <ISO>] [--version <VER>] [--checked] [--settled]`
+- `clock.py sentinel-update --run "<run dir>" --env <ENV> [--live-at <ISO>] [--version <VER>] [--checked] [--settled]`
   atomically updates `status.sentinel.stages[<ENV>]` and appends to `run.log`.
-- `clock.py mark-merge-requested --run "$FACTORY_HOME/<KEY>" [--head <SHA>]`
+- `clock.py mark-merge-requested --run "<run dir>" [--head <SHA>]`
   stamps `pr.merge_requested_head` and `pr.merge_requested_at` on `status.json`.
-- `clock.py burst --run "$FACTORY_HOME/<KEY>" [--apply] [--force-burst]`
+- `clock.py burst --run "<run dir>" [--apply] [--force-burst]`
   respects `config.burst` (default `true`), chains immediate pure state
   transitions, and returns `{steps, final_stage, round, stopped_on, handler,
   next_command, waiting, burst_enabled, applied}` so callers can execute
@@ -294,7 +304,7 @@ Stage evaluation and state updates run through `scripts/clock.py`:
 
 ## Zero-token pain-point gate (`scripts/pain_points.py`)
 
-- `pain_points.py --run "$FACTORY_HOME/<KEY>" [--home "$FACTORY_HOME"] [--out "$FACTORY_HOME/<KEY>/pain_points.json"] [--min-recurrence 2] [--force]`
+- `pain_points.py --run "<run dir>" [--home "$FACTORY_HOME"] [--out "$FACTORY_HOME/<KEY>/pain_points.json"] [--min-recurrence 2] [--force]`
   normalises volatile tokens (UUIDs, timestamps, `#<n>` / `<KEY>` refs, SHAs,
   pass/round ratios, durations), extracts strong and soft pain-point signals
   across `<KEY>/` and non-improvement sibling runs, excludes any run with

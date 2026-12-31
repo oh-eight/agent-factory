@@ -155,7 +155,6 @@ same answer every run:
 | `costs.py` | records `costs.json` rows (`subagent`, `subsession`, `same-session`), USD spend, round checkpoints, and post-escalation budget rebasing |
 | `pain_points.py` | extracts normalised pain-point fingerprints across runs, excludes self-improvement runs (`improvement_for`), and gates `learner` `retrospector` spawns at zero model tokens |
 | `dashboard.py` | renders `_dashboard.md` and the zero-token Interactive State Lattice (`_dashboard.html`) with rollout and pain-point summaries from `$FACTORY_HOME` |
-| `valve.sh` | whether a round that did not come back CLEAN escalates: rounds, repeats, decisions, budgets |
 | `check-status.sh` | `status.json` fields, types and enums, after every stage write |
 | `light.py` | whether a run is on the light path, and the moment it turns full |
 | `version.py` | the factory version; stamps each run with it and stops a run whose version changed incompatibly |
@@ -164,7 +163,8 @@ same answer every run:
 
 `clock.py decide` evaluates state files, git merge-bases (holding off `rebase`
 while CI is `pending` or `retry` for the active head), build role artefacts,
-verification verdicts, valve budgets, post-`pr.ready_at` green CI logs,
+verification verdicts, the valve (rounds, repeats, decisions, budgets, with
+a per-run raise capped at twice the configured value), post-`pr.ready_at` green CI logs,
 owner-merge approval waivers (`config.pr_require_approvals: false` with
 `steps.request_reviewers: false`, or round instruction `waive approvals`),
 per-head merge-queue deduplication with stale retry (`clock.py
@@ -188,7 +188,8 @@ source text (ignoring `(inferred)` and `(drafted)` lines) so vague asks trigger
 `config.rigor` (`auto`, `lean`, `standard`, `strict`) scales verification depth
 and optional steps to the change: `auto` maps small tickets without security
 claims to `lean`, large or security-flagged work to `strict`, and the rest to
-`standard`. `costs.py` tracks active wall minutes, isolated spawns, tokens, and
+`standard`. A ticket on the light path is `lean` but keeps its mechanical
+mutation run, and turns `standard` when it outgrows its size. `costs.py` tracks active wall minutes, isolated spawns, tokens, and
 `cost_usd` (`budget.max_cost_usd` caps spend per window). Resuming an
 `escalated` run with `<front door> <KEY> go` runs `costs.py rebase`, which
 snapshots `baseline_*` counters on `status.json.costs` so the resumed run gets
@@ -392,7 +393,7 @@ name across all skills. Their fixtures live in
 `cases` file. Each case names its args, expected exit code and expected
 stdout, and may carry a unified diff that `tests/scripts.sh` applies to a
 fresh copy of the base files before running the script there. The header of
-`tests/fixtures/valve/cases` documents the format. Add a case, not a
+`tests/fixtures/check-status/cases` documents the format. Add a case, not a
 directory or a copy of the base files. A script without cases fails
 `tests/scripts.sh`, which `tests/lint.sh` runs too. A script must be
 executable: run `chmod +x` on it before `git add`.

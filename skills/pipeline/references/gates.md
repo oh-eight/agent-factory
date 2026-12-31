@@ -26,7 +26,7 @@ the same mechanics below and are always on.
   `chat.dm` with what to review and the exact resume command
   `<front door> KEY go`, and exit cleanly.
 - `<front door> KEY go` runs
-  `python3 scripts/clock.py go --run "$FACTORY_HOME/<KEY>"` (which records
+  `python3 scripts/clock.py go --run "<run dir>"` (which records
   `gate <name> go`, clears `pending_gate`, and restores the guarded stage;
   on an `escalated` run it calls `costs.py rebase` and advances to `prepare`
   round `N+1`; on a `stopped` run it reopens `prepare`), then enters
