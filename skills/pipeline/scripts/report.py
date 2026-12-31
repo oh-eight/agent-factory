@@ -1111,7 +1111,8 @@ def decide(fields, stakes, blocks_a_claim=False, defer_below="medium", tries_lef
     sev = SEV.get(fields.get("severity", "low").strip(), 0)
     category = fields.get("category", "").strip()
     spec_level = fields.get("claim", "spec").strip() == "spec"
-    if fields.get("impact", "").strip() in IMPACTS:
+    impact = fields.get("impact", "").strip()
+    if impact in IMPACTS or (not impact and category == "security" and sev >= SEV["high"]):
         return "loop", "high"
     if (category == "env" or spec_level) and not blocks_a_claim and sev < SEV["medium"]:
         return "note", stakes
@@ -1412,7 +1413,7 @@ def cmd_pr_notes(run, a):
         out += ["### Known limits", ""] + ["- %s" % (f["observed"] or f["title"]) for f in limits] + [""]
     rows, _ = decisionlib.read(run.dir)
     promised = [r["question"].rstrip("?") + ": " + r["choice"] for r in rows
-                if r.get("topic") == "resources" and r.get("kind") == "decision" and not r.get("superseded_by")]
+                if r.get("topic") == "resources" and r.get("by") == "agent" and r.get("kind") == "decision" and not r.get("superseded_by")]
     if promised:
         out += ["### Not promised", ""] + ["- " + p for p in promised] + [""]
     print("\n".join(out).rstrip("\n"))

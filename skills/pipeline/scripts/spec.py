@@ -240,10 +240,21 @@ def resource_problems(claim, asked):
     return out
 
 
+def started_on(status):
+    m = re.match(r"^(\d+)\.(\d+)", str(status.get("factory_version") or "")) if isinstance(status, dict) else None
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
 def before_stakes(status):
     """True for a run started on a factory whose specs had neither stakes nor origin."""
-    m = re.match(r"^(\d+)\.(\d+)", str(status.get("factory_version") or ""))
-    return bool(m) and (int(m.group(1)), int(m.group(2))) < (0, 5)
+    at = started_on(status)
+    return at is not None and at < (0, 5)
+
+
+def has_stakes(status):
+    """True for a run known to have started on a factory with stakes; an unknown version is neither."""
+    at = started_on(status)
+    return at is not None and at >= (0, 5)
 
 
 def lint_run(run_dir, text):

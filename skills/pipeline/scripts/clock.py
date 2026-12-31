@@ -7,6 +7,7 @@ references/config-schema.md, references/governor.md, references/heartbeat.md.
 import argparse
 import copy
 import datetime
+import glob
 import json
 import math
 import os
@@ -20,7 +21,8 @@ import decisions as decisionlib  # noqa: E402
 import light as lightlib  # noqa: E402
 import report as reportlib  # noqa: E402
 import spec as speclib  # noqa: E402
-import spec as speclib  # noqa: E402
+import suite as suitelib  # noqa: E402
+import waves as waveslib  # noqa: E402
 
 STAGES = (
     "intake", "prepare", "spec", "verify", "pr", "nurse", "gated",
@@ -1115,8 +1117,25 @@ def is_fix_lane_round(run_dir, round_n, lane, history=None):
     return False
 
 
+def unchecked_contracts(run_dir):
+    """Contracts two packages were built against at once, with no integration report naming them yet."""
+    contracts = waveslib.contracts_of(as_dict(load_json(os.path.join(run_dir, "waves.json"), {})))
+    seen = "\n".join(read_text(p) for p in glob.glob(os.path.join(run_dir, "build", "round-*", "integration.md")))
+    return [c for c in contracts if c not in seen]
+
+
 def missing_role_artifacts(run_dir, round_n, lane, history=None):
-    """Return list of missing build/round-N role artifacts for the active lane."""
+    """What the build still owes before verification: role artifacts, one suite result, a tested seam."""
+    missing = _missing_role_files(run_dir, round_n, lane, history=history)
+    if speclib.has_stakes(load_json(os.path.join(run_dir, "status.json"), {})):
+        missing += ["integration.md does not name contract " + c for c in unchecked_contracts(run_dir)]
+        owed = suitelib.missing(run_dir, round_n)
+        if owed:
+            missing.append(owed)
+    return missing
+
+
+def _missing_role_files(run_dir, round_n, lane, history=None):
     bdir = os.path.join(run_dir, "build", "round-%d" % round_n)
     missing = []
     if is_fix_lane_round(run_dir, round_n, lane, history=history):
