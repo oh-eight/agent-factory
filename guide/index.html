@@ -71,7 +71,7 @@
       <p>The factory is a folder of skills. The installer links them into every harness it finds on your machine, so the checked-out commit is the version you run.</p>
       <div class="term"><div class="bar">terminal</div><pre>git clone https://github.com/oh-eight/agent-factory ~/projects/agent-factory
 cd ~/projects/agent-factory
-git checkout v0.3.0      <span class="c"># optional: pin a release</span>
+git checkout v0.4.0      <span class="c"># optional: pin a release</span>
 ./install.sh             <span class="c"># links skills into ~/.claude, ~/.cursor and ~/.agents</span>
 ./install.sh --check     <span class="c"># shows the version and what is linked where</span></pre></div>
       <p>You need <code>git</code>, <code>rg</code>, <code>jq</code> and Python 3.8 or newer. To get pull requests and CI, log in to the GitHub or GitLab CLI. Without one, runs stop before the PR stage and say so.</p>

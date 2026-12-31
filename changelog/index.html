@@ -46,6 +46,41 @@
 
 <div class="wrap">
   <!-- release-film:entries (newest first; scaffold.py inserts here) -->
+  <article class="rel" id="v0.4.0">
+    <div class="side">
+      <span class="ver">v0.4.0</span>
+      <time datetime="2026-12-31">31 December 2026</time>
+      <a class="poster" href="../releases/v0.4.0.html" style="--pa:#3A1F0A;--pc:#FF9A4D"><span class="t">Watch: scripts decide, agents build</span><span class="ring"></span><span class="play" aria-hidden="true"></span></a>
+    </div>
+    <div>
+      <h2>Scripts decide, agents build</h2>
+      <p class="muted">Scripts now decide what happens next, big tickets build in parallel, and the checking fits the size of the change.</p>
+      <p class="muted">The steps a model used to decide by reading instructions are now decided by Python scripts: what stage comes next, when to escalate, how to split work and what the dashboard shows. A run started on 0.3 stops on 0.4 until you accept it (<code>/factory KEY accept the new factory version</code>), or check out v0.3.0 to finish it first. Rerun <code>./install.sh</code> after upgrading.</p>
+      <h3>Added</h3>
+      <ul>
+        <li><code>clock.py</code> decides every stage change, writes it atomically and runs straight through the stages that wait for nothing (<code>config.burst</code>).</li>
+        <li>In-run waves (<code>waves.py</code>) build independent packages of one ticket in parallel; <code>split_pr.py</code> splits a large diff into stacked pull requests by code owner (<code>steps.split_pr</code>, off by default).</li>
+        <li>Rigor tiers (<code>config.rigor</code>: <code>auto</code>, <code>lean</code>, <code>standard</code>, <code>strict</code>) and step toggles (<code>config.steps</code>). A light run is <code>lean</code> but keeps its mutation run; a run that turned full is <code>standard</code>.</li>
+        <li>A USD budget (<code>budget.max_cost_usd</code>, off by default), and a fresh budget window when an escalated run is resumed.</li>
+        <li>Staged rollouts across environments, merge-queue retries, and an owner-merge mode (<code>config.pr_require_approvals</code>).</li>
+        <li>An interactive dashboard, <code>_dashboard.html</code>, next to <code>_dashboard.md</code>.</li>
+        <li><code>thinness.py</code> scores a brief before the refiner runs, and <code>pain_points.py</code> skips the learner's agent after a run with nothing to learn.</li>
+        <li>Roles run in child sessions on harnesses that have sessions but no subagents.</li>
+      </ul>
+      <h3>Changed</h3>
+      <ul>
+        <li>A run goes from one stage to the next in the same session instead of waiting for the next heartbeat. <code>burst: false</code> goes one stage at a time.</li>
+        <li>With <code>rigor: auto</code>, size-S tickets and small size-M ones get one verifier with one or two attempts per claim, and a small size-M ticket skips the mutation run. Set <code>rigor: standard</code> for the 0.3 behaviour; that also turns the light path off.</li>
+        <li>The valve lives in <code>clock.py</code> and lists every condition that holds. A build whose summary says <code>outcome: blocked</code> now always escalates.</li>
+      </ul>
+      <h3>Removed</h3>
+      <ul>
+        <li><code>valve.sh</code>, replaced by <code>clock.py</code>.</li>
+      </ul>
+      <div class="links"><a class="btn" href="../releases/v0.4.0.html">Watch the film</a><a class="btn" href="https://github.com/oh-eight/agent-factory/releases/tag/v0.4.0">GitHub release</a></div>
+    </div>
+  </article>
+
   <article class="rel" id="v0.3.0">
     <div class="side">
       <span class="ver">v0.3.0</span>
