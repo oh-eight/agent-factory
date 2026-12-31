@@ -24,7 +24,7 @@ machine has. `/factory` writes that profile by discovery on first run.
 ```bash
 git clone <this repo> ~/projects/agent-factory
 cd ~/projects/agent-factory
-git checkout v0.4.2     # optional: pin a release (see Releases below)
+git checkout v0.5.0     # optional: pin a release (see Releases below)
 ./install.sh            # symlinks skills/* into every harness found
 ./install.sh --check    # version, and what is linked where
 ./install.sh --version
@@ -76,6 +76,8 @@ drops a tool family or MCP server and reruns it.
 | `/factory <KEY> go` | pass the pending gate |
 | `/factory <KEY> stop` | park the run |
 | `/factory <KEY> <instruction>` | leave an instruction the next stage reads, then resume |
+| `/factory <KEY> drop C7` | drop a claim, such as one an agent added |
+| `/factory <KEY> stakes C7 low` | change how much a claim matters |
 | `/factory tick` | one heartbeat pass |
 | `/factory config [<text>]` | show config, or edit one key from a sentence |
 | `/factory refine <input…>` | interview you about the brief or ticket before anything runs |
@@ -97,11 +99,11 @@ guesses listed as assumptions.
 
 A ticket goes through `prepare` (repository map, context, sizing and
 splitting), `spec-task` (a verifier-safe spec written, checked by an
-independent intent verifier and a critic, then built, tested, security- and
-UX-reviewed, mutation-audited and burned in), `adversarial-review` (up to three
-personas attack the running system from the spec alone: a fuzzer, an
-attacker and a stranger), back to the builder while they find code bugs
-or to `prepare` when the spec has to change, then `pr`, the nurses (`build-nurse` for CI, `review-nurse` for comments,
+independent intent verifier and a critic, then built, with the full test suite
+run once), `adversarial-review` (up to three personas attack the running
+system from the spec alone: a fuzzer, an attacker and a stranger, while QA,
+security, UX and mutation testing look at the same commit), back to the
+builder once with everything that has to be fixed or to `prepare` when the spec has to change, then `pr`, the nurses (`build-nurse` for CI, `review-nurse` for comments,
 `pr-sanity-check` once), `merge` behind a gate, `deploy-sentinel` for a
 watch window, and `learner`, which writes a lesson and tunes the config.
 Epics go through `epic-intake`, which plans or enriches children and hands
@@ -112,29 +114,46 @@ what each active run is waiting for.
 input ─► classify ─► ticket(s) ─► prepare ─► spec-task ─► adversarial-review ─┐
                                       ▲                                         │
                                       └──────── findings (round + 1) ◄──────────┤
-                                                                                │ CLEAN
+                                                                                │ CLEAN or OPEN
                      learner ◄─ deploy-sentinel ◄─ merge ◄─ nurses ◄─ PR ◄──────┘
 ```
 
-The loop stops on its own when no finding blocks: a bug a user would hit
-inside a claim's stated bounds, a security problem, or a claim nobody
-could check. Smaller findings and breaks outside the bounds become
-follow-up tickets or notes instead of another round
-(`skills/adversarial-review/references/triage.md`). After the first round
-only the claims that failed or changed are attacked again and every
-finding that was sent back is rerun; the rest are carried on the scripted
-`check:` each claim carries. A valve escalates
-instead after five rounds, a repeated finding, a decision the builder needs
-or a blown budget; the dashboard shows the one question that unblocks it.
+How long the loop goes on depends on what is at stake. After the first round
+only the claims that failed or changed are attacked again and every finding
+that was sent back is rerun; the rest are carried on the scripted `check:`
+each claim carries. The run stops for you when something with high stakes
+still fails at a limit, or the builder needs a decision; the dashboard shows
+the one question that unblocks it.
+
+### What is at stake
+
+Each claim in the spec says what breaks if it fails and where it comes from:
+
+| Stakes | For | A finding |
+|---|---|---|
+| high | access, money, lost or leaked data, anything that can't be undone | is fixed until nothing is left; at a limit the run stops for you |
+| medium | wrong results someone would act on | gets at most two fix rounds, then the PR opens with the problem at the top |
+| low | annoying, easy to redo | becomes a known limit in the PR, never another round |
+
+A finding that shows data loss, a leak or an access hole counts as high
+whatever its claim says. `stakes.always_high` in the config lists areas of
+your repositories that are always high, such as `["auth", "billing"]`.
+
+A claim comes from the ticket, from an acceptance criterion the factory
+assumed, or was added by an agent; the dashboard lists the added ones with the
+command that drops them. The factory asks you before it promises a limit on
+memory, time, size or load that the ticket doesn't state. With nobody to ask it
+promises nothing and says so in the PR. Details:
+`skills/pipeline/references/spec-format.md`.
 
 Small tickets take a light path. When `prepare` sizes a code ticket S,
 the security review runs at light depth (the diff and one call around it,
 on a faster model), and the run leaves out the spec critic, the ux
 reviewer without a ux claim, the mutation auditor's judging and most
 burn-in runs; one verifier takes every claim. It turns full for good the
-first time it looks bigger than it was sized: a security claim or a
+first time it looks bigger than it was sized: a high-stakes claim or a
 confirmed security finding, a diff over 150 lines, two rounds that were
-not clean, or more than 25 spawns or 90 minutes. Turning full never escalates
+not clean, or more than 25 spawns. Turning full never escalates
 a run. `light.mode: off` in `config.json` makes every run full.
 
 ## What the scripts decide
@@ -152,6 +171,7 @@ every run:
 | `spec.py` | lints the spec, checks that nobody changed it mid-build, and stamps each claim's status |
 | `waves.py` | plans which packages of a ticket build in parallel, and joins their branches |
 | `baseline.py` | runs every claim's `check:` command at `HEAD` or at the base commit |
+| `suite.py` | runs the full test suite once per commit and keeps the result for every role |
 | `mutate.py` | breaks the added lines on purpose to see whether the tests notice |
 | `report.py` | plans each verification round, merges the verifiers' reports and writes the verdict |
 | `split_pr.py` | splits a large diff into stacked pull requests |
@@ -179,25 +199,29 @@ watch goes through them in order. Details:
 
 ### How much gets checked
 
-`rigor` sets how hard each change is tested. On `auto`, the default, the size
-of the ticket and its claims decide:
+A claim's stakes decide how hard it is attacked. `rigor` decides how many
+verifiers share the claims. On `auto`, the default, the ticket picks the first
+or second:
 
-| Tier | `auto` picks it for | Verification |
+| Tier | For | Verification |
 |---|---|---|
-| `lean` | size S, or size M with at most four claims and no parallel packages; never with a security claim | one verifier, one or two attempts per claim, no mutation run (the light path keeps it) |
-| `standard` | everything else | each claim goes to the verifiers that fit its type |
-| `strict` | size L or XL with a security claim | every verifier attacks the security and negative claims; the mutation auditor always runs |
+| `lean` | size S, or size M with at most four claims and no parallel packages; never with a high-stakes claim | one verifier, no mutation run (the light path keeps it) |
+| `standard` | everything else | each claim goes to the verifiers that fit its type and stakes |
+| `strict` | only when you set it | every verifier attacks the high-stakes claims; the mutation auditor always runs |
 
-`strict_security: true` makes any security claim `strict`. Setting `rigor` to
-`standard` or `strict` yourself also turns the light path off. `steps` switches
+Setting `rigor` to `standard` or `strict` yourself also turns the light path
+off. `steps` switches
 single steps on or off: `mutation`, `ux`, `sentinel`, `split_pr` and
 `request_reviewers`. Details: `skills/spec-task/references/rigor.md`.
 
 ### Limits and spend
 
-A run escalates when it passes 5 rounds, 60 agents, 240 active minutes or 3 fix
-passes in one round. Time spent waiting for you doesn't count. All four are
-under `budget`. `budget.max_cost_usd` adds a spend limit in dollars; it is off
+A run has 5 rounds, 60 agents, 3 fix passes in one round, and active minutes by
+size: 40 for S, 60 for M, 90 for L, 120 for XL. Time spent waiting for you
+doesn't count. When the rounds, agents or minutes are used up, the PR opens with
+what is still wrong at the top; it stops for you instead while something with
+high stakes fails or nothing was verified yet. All limits are under `budget`,
+and a value you set wins for every size. `budget.max_cost_usd` adds a spend limit in dollars; it is off
 by default, and counts only the cost your harness reports for its agents.
 
 `/factory <KEY> go` on an escalated run gives it a fresh budget and keeps the
@@ -206,8 +230,10 @@ lifetime totals. Details: `skills/pipeline/references/governor.md`.
 ### Large tickets
 
 When a ticket covers separate parts, its spec splits the work into packages.
-Packages that share no files build at the same time on their own branches, and
-packages that depend on them wait. `waves.py` then joins the branches, and
+Packages that share no files build at the same time on their own branches. When
+one needs only the other's interface (an API, types, a schema), the spec stage
+writes that contract first and both build against it, with one check where they
+meet; a package waits only for finished behaviour it builds on. `waves.py` then joins the branches, and
 hands any conflict to the builder. This needs no setting. Details:
 `skills/spec-task/references/waves.md`.
 
@@ -311,7 +337,7 @@ Releases are git tags (`v0.2.0`) with a GitHub release, its notes taken from
 your clone, so the checked-out commit is the installed version:
 
 ```bash
-git fetch --tags && git checkout v0.4.2 && ./install.sh   # pin or upgrade
+git fetch --tags && git checkout v0.5.0 && ./install.sh   # pin or upgrade
 git checkout main && ./install.sh                          # follow main
 ```
 

@@ -2,11 +2,60 @@
 
 Versions follow [semantic versioning](https://semver.org). Before 1.0, a
 minor release may change the layout of `config.json`, `status.json` or a run
-directory, so a run started on 0.3 stops on 0.4 until you accept the new
+directory, so a run started on 0.4 stops on 0.5 until you accept the new
 version (see "Releases" in the README); a patch release never does.
 
 The top section is the next release's notes: `.github/workflows/release.yml`
 publishes the section whose heading matches the pushed tag.
+
+## [0.5.0] - 2027-01-01
+
+The factory now spends its time by what is at stake. Something that would lose
+data or open an access hole is fixed until nothing is left; something merely
+annoying is listed in the pull request instead of costing another round. It
+also stops promising things nobody asked for.
+
+A run started on 0.4 stops until you accept the new version. Its claims have no
+stakes yet, so they all count as high until you or the next spec says
+otherwise.
+
+### Added
+
+- Each claim has stakes (high, medium or low) with a reason. Medium claims get
+  at most two fix rounds, low ones none. `/factory <KEY> stakes C7 low` changes
+  them, and `stakes.always_high` lists areas that are always high.
+- Each claim says whether it comes from the ticket, from an assumed criterion or
+  from an agent. The dashboard lists the added ones with the command that drops
+  them: `/factory <KEY> drop C7`.
+- The factory asks before it promises a limit on memory, time, size or load
+  that the ticket doesn't state. With nobody to ask it promises nothing, and
+  the pull request says so.
+- Packages that need only each other's interface build at the same time
+  against a contract written first, with one check where they meet.
+- `suite.py` runs the full test suite once per commit and keeps the result for
+  every role.
+- `benchmark/timing.py` shows where the time of finished runs went, side by
+  side.
+
+### Changed
+
+- A run has 40, 60, 90 or 120 active minutes by size (S, M, L, XL) instead of
+  240. When they are used up the pull request opens with the open problems at
+  the top. It stops for you only while something with high stakes fails or
+  nothing was verified yet. A `budget.max_wall_minutes` you set still wins.
+- QA, security, UX and mutation testing now look at the same commit as the
+  independent verifiers, at the same time, and everything found is fixed in one
+  batch. Later rounds repeat only what the fixes touched.
+- Roles run only the tests their work affects, never wait in `sleep` loops, and
+  keep scratch files out of shared paths in `/tmp`, where runs overwrote each
+  other's.
+- `rigor: auto` picks `lean` or `standard`; `strict` is yours to set.
+
+### Removed
+
+- `strict_security`, `verify.min_attempts`, `verify.max_attempts` and
+  `light.max_wall_minutes` do nothing any more: stakes, `verify.attempts` and
+  the budget by size replace them.
 
 ## [0.4.2] - 2026-12-31
 
@@ -173,6 +222,8 @@ First public version: the factory skills (intake-oss front door, pipeline,
 prepare, spec-task, adversarial-review, nurses, sentinel, learner), the
 installer, the toy repo, the lints, and the explainer site.
 
+[0.5.0]: https://github.com/oh-eight/agent-factory/compare/v0.4.2...v0.5.0
+[0.4.2]: https://github.com/oh-eight/agent-factory/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/oh-eight/agent-factory/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/oh-eight/agent-factory/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/oh-eight/agent-factory/compare/v0.2.1...v0.3.0
