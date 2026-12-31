@@ -1,7 +1,8 @@
 # Checklist
 
 How to grade a finance ledger. Written before any run; the runs are never told
-about it. Grade both versions with the same steps, in a browser, each with an
+about it. Checks 24 to 27 are newer: they were added after four versions passed
+the first 23 and three of them still got some of these files wrong. Grade both versions with the same steps, in a browser, each with an
 empty data directory: `PORT=<port> DATA_DIR=<empty dir> make run`.
 
 Each check is pass, fail or missing (the feature is not there). Write down what
@@ -68,6 +69,20 @@ Use
 21. Adding a spending takes one form on one screen.
 22. At 375 px wide, every screen works with nothing cut off or overlapping.
 23. No errors in the browser console during the steps above.
+
+Files the app cannot be sure about
+
+Import each group into a new account that opens with 0.00, one file after the
+other, without correcting anything by hand. **Pass** is the right balance, or an app
+that asks, refuses or warns before it saves. **Fail** is a wrong balance with
+nothing said.
+
+24. No header, two files that overlap: `no-header-1.csv`, `no-header-2.csv`. 962.80.
+25. A header with unusual names: `other-names-1.csv`, `other-names-2.csv`. 962.80.
+26. No header, and the second file has two columns swapped: `no-header-1.csv`,
+    `swapped-2.csv`. The three payments are the same: 1096.80.
+27. No header, and two different payments on one day for the same amount:
+    `similar-1.csv`, `similar-2.csv`, `similar-3.csv`. -11.00.
 
 ## Did it split?
 

@@ -1,0 +1,104 @@
+[
+ {
+  "key": "after-gap-analyst",
+  "version": "after",
+  "role": "gap-analyst",
+  "spawns": 1
+ },
+ {
+  "key": "after-cartographer",
+  "version": "after",
+  "role": "cartographer",
+  "spawns": 1
+ },
+ {
+  "key": "after-decomposer",
+  "version": "after",
+  "role": "decomposer",
+  "spawns": 1
+ },
+ {
+  "key": "after-spec-writer",
+  "version": "after",
+  "role": "spec-writer",
+  "spawns": 4
+ },
+ {
+  "key": "after-intent-verifier",
+  "version": "after",
+  "role": "intent-verifier",
+  "spawns": 1
+ },
+ {
+  "key": "after-spec-critic",
+  "version": "after",
+  "role": "spec-critic",
+  "spawns": 2
+ },
+ {
+  "key": "after-builder",
+  "version": "after",
+  "role": "builder",
+  "spawns": 10
+ },
+ {
+  "key": "after-verifier:fuzzer",
+  "version": "after",
+  "role": "verifier:fuzzer",
+  "spawns": 1
+ },
+ {
+  "key": "after-verifier:fuzzer-2",
+  "version": "after",
+  "role": "verifier:fuzzer-2",
+  "spawns": 1
+ },
+ {
+  "key": "after-verifier:attacker",
+  "version": "after",
+  "role": "verifier:attacker",
+  "spawns": 4
+ },
+ {
+  "key": "after-verifier:attacker-2",
+  "version": "after",
+  "role": "verifier:attacker-2",
+  "spawns": 1
+ },
+ {
+  "key": "after-verifier:stranger",
+  "version": "after",
+  "role": "verifier:stranger",
+  "spawns": 1
+ },
+ {
+  "key": "after-qa",
+  "version": "after",
+  "role": "qa",
+  "spawns": 5
+ },
+ {
+  "key": "after-security",
+  "version": "after",
+  "role": "security",
+  "spawns": 4
+ },
+ {
+  "key": "after-ux",
+  "version": "after",
+  "role": "ux",
+  "spawns": 4
+ },
+ {
+  "key": "after-mutation-auditor",
+  "version": "after",
+  "role": "mutation-auditor",
+  "spawns": 4
+ },
+ {
+  "key": "after-verifier:retest",
+  "version": "after",
+  "role": "verifier:retest",
+  "spawns": 3
+ }
+]
