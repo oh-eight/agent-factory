@@ -246,7 +246,7 @@ def markdown(a, res):
         if m["result"] != "survived":
             continue
         k += 1
-        out += ["### F-%s-mut-%d  fingerprint: %s  blocking: yes" % (a.round, k, slug(m)),
+        out += ["### F-%s-mut-%d  fingerprint: %s" % (a.round, k, slug(m)),
                 "- claim: unjudged",
                 "- category: test-gap",
                 "- severity: medium",

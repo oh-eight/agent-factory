@@ -806,7 +806,9 @@ def collect_run(key, run_dir, config, front_door, now_str, now_dt):
             pnum = pr_obj.get("number")
             sverd = sanity_obj.get("verdict") or "pending"
             apps = _safe_int(review_obj.get("approvals"), 0)
-            question = "PR #%s green, sanity %s, %d approval(s). Merge?" % (pnum or "?", sverd, apps)
+            left = _safe_int(status.get("open_problems"), 0)
+            question = "PR #%s green, sanity %s, %d approval(s)%s. Merge?" % (
+                pnum or "?", sverd, apps, ", but %d open problem%s" % (left, "" if left == 1 else "s") if left else "")
         elif gname == "split" and isinstance(split_plan, dict):
             question = "Split into %d stacked PRs (%s)? (`go` or `single`)" % (
                 len(_as_list(split_plan.get("slices"))), split_plan.get("reason") or "owner/size split"

@@ -1319,7 +1319,7 @@ def update_ledger(run, rep, verdict, built=()):
         e["stakes"] = f["fields"].get("stakes", "high").strip()
         ticket = triage.split("→", 1)[1].strip() if triage.startswith("deferred") and "→" in triage else ""
         ticket = ticket if ticket and not ticket.startswith("(") else None
-        if e["status"] in ("deferred", "noted"):
+        if e["status"] in ("deferred", "noted") and triage != "loop":
             if e["status"] == "deferred" and not e.get("ticket"):
                 e["ticket"] = ticket
             continue
@@ -1569,7 +1569,7 @@ def main(argv=None):
         p.add_argument("--min-ux", type=int, default=1)
         if name == "selfcheck":
             p.add_argument("--persona", required=True)
-    p = cmd("triage", cmd_triage, "apply the blocking rule, write triage lines and deferred-findings.md")
+    p = cmd("triage", cmd_triage, "decide by stakes what loops, write triage lines and deferred-findings.md")
     p.add_argument("--defer-below", default="medium", choices=("low", "medium", "high"))
     p.add_argument("--offline", action="store_true")
     p = cmd("ticket", cmd_ticket, "write a follow-up key onto a deferred finding")
