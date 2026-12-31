@@ -1,0 +1,28 @@
+[
+ {
+  "key": "before-1",
+  "version": "before",
+  "round": 1,
+  "verdict": "CLEAN",
+  "scope": "full",
+  "claims": 3,
+  "fail": 0,
+  "attempts": 28,
+  "deferred": 0,
+  "findings": 0,
+  "personas": "fuzzer, attacker"
+ },
+ {
+  "key": "after-1",
+  "version": "after",
+  "round": 1,
+  "verdict": "CLEAN",
+  "scope": "full",
+  "claims": 3,
+  "fail": 0,
+  "attempts": 6,
+  "deferred": 0,
+  "findings": 0,
+  "personas": "fuzzer"
+ }
+]

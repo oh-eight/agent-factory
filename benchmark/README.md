@@ -61,5 +61,8 @@ Transcripts hold paths and names: commit the numbers, not the transcripts.
 The scripts on their own: `setup.sh <label> <ref>` builds one side,
 `run.sh <label> <budget> <prompt> <out>` runs one session in it.
 
+`turns` can be too low: the count restarts when a session wakes for a
+background agent. Wall time comes from `run.sh`'s own timer, which does not.
+
 One pair of runs is one sample. Agent runs vary, so treat a single result as
 a direction, and run a pair again before reading much into a small gap.

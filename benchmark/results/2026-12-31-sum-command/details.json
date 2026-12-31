@@ -1,0 +1,91 @@
+{
+ "ticket": "add a sum command that adds its integer arguments",
+ "versions": {
+  "before": {
+   "ref": "014e397",
+   "stage": "gated",
+   "history": [
+    "created from /factory",
+    "light off: size M",
+    "round 1 built, 3 claims",
+    "verify round 1 CLEAN scope=full fail=0 unverifiable=0 loop=0 deferred=0 notes=0 lane=null",
+    "gated pr: no remote to open a PR on"
+   ],
+   "claims_by_type": {
+    "compat": 1,
+    "negative": 1,
+    "security": 1
+   },
+   "spawns_by_stage": {
+    "prepare": 2,
+    "spec": 7,
+    "verify": 2
+   },
+   "models": {
+    "claude-opus-5-6": {
+     "cost": 6.532469,
+     "in": 128,
+     "out": 80812,
+     "cache_read": 4807960,
+     "cache_write": 680248
+    },
+    "claude-sonnet-5-6": {
+     "cost": 0.1470659,
+     "in": 10,
+     "out": 2979,
+     "cache_read": 179684,
+     "cache_write": 39715
+    }
+   },
+   "session_ok": true,
+   "bootstrap": {
+    "cost_usd": 0.72,
+    "wall_min": 0.8
+   }
+  },
+  "after": {
+   "ref": "654cc8c",
+   "stage": "pr",
+   "history": [
+    "created from /factory",
+    "size S (decomposer: M only if README.md is edited; README stays accurate and is out of scope)",
+    "transition in_progress",
+    "light on",
+    "prepare done size=S",
+    "spec done round=1 claims=3 built=3 inner=0/3 lane=spec",
+    "advance: verify -> pr",
+    "stopped before pr: no remote, offline"
+   ],
+   "claims_by_type": {
+    "compat": 2,
+    "negative": 1
+   },
+   "spawns_by_stage": {
+    "prepare": 3,
+    "spec": 6,
+    "verify": 1
+   },
+   "models": {
+    "claude-opus-5-6": {
+     "cost": 5.334909,
+     "in": 104,
+     "out": 52544,
+     "cache_read": 4629295,
+     "cache_write": 548897
+    },
+    "claude-sonnet-5-6": {
+     "cost": 0.4841455,
+     "in": 32,
+     "out": 8579,
+     "cache_read": 595640,
+     "cache_write": 135491
+    }
+   },
+   "session_ok": true,
+   "bootstrap": {
+    "cost_usd": 0.82,
+    "wall_min": 0.9
+   }
+  }
+ }
+}
