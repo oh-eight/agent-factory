@@ -902,6 +902,29 @@ class StakesTest(Base):
         self.assertEqual(code, 0, out + err)
         return json.loads(out)
 
+    def test_a_settled_finding_that_turns_out_worse_is_reopened(self):
+        self.stakes(C2="low")
+        self.play(1, [("C2", "c2-odd", {"impact": "none"})])
+        self.assertEqual(self.ledger()["c2-odd"]["status"], "limit")
+        self.play(2, [("C2", "c2-odd", {"impact": "data-loss", "severity": "high"})])
+        self.assertEqual(self.ledger()["c2-odd"]["status"], "open")
+
+    def test_going_over_the_budget_of_the_size_is_a_lesson(self):
+        for size, over in (("S", True), ("XL", False)):
+            self.status(stage="done", ticket={"size": size}, costs={"wall_minutes": 70, "spawns": 1})
+            code, out, err = run_script("pain_points.py", "--run", self.run_dir, "--home", os.path.join(self.tmp, "home"))
+            self.assertEqual(code, 0, err)
+            self.assertEqual("slow_or_over_budget_round" in out, over, size)
+
+    def test_the_merge_question_names_open_problems(self):
+        for left, said in ((0, None), (1, ", but 1 open problem. Merge?"), (2, ", but 2 open problems. Merge?")):
+            self.status(stage="gated", pending_gate="merge", gates=["merge"], open_problems=left,
+                        pr={"number": 7, "url": "u", "state": "open"})
+            code, out, err = run_script("dashboard.py", "--home", os.path.join(self.tmp, "home"))
+            self.assertEqual(code, 0, err)
+            self.assertIn("Merge?", out)
+            (self.assertIn(said, out) if said else self.assertNotIn("open problem", out))
+
     def test_a_low_finding_is_a_known_limit_and_never_a_fix_round(self):
         self.stakes(C3="low")
         done = self.play(1, [("C3", "c3-trailing-space", {"severity": "high"})])
@@ -1222,6 +1245,75 @@ class ContractPackagesTest(Base):
         self.assertNotIn("warnings", json.loads(self.normalise(b={"waits_for": "server/db.py"})[1]))
         out = json.loads(self.normalise(b={"waits_for": "server/db.py", "files": ["web/app.js"], "claims": ["C3"]})[1])
         self.assertIn("TINY_PACKAGE P2: 1 source file and 1 claim", out["warnings"][0])
+
+
+class TimingTest(unittest.TestCase):
+    """benchmark/timing.py on a small made-up session."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="factory-timing-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    @staticmethod
+    def session(*steps):
+        """Transcript lines. A step is (minute, "say" | "user", text) or (from, to, tool, input, output)."""
+        out = []
+        at = lambda m: "2026-01-31T%02d:%02d:00.000Z" % (10 + m // 60, m % 60)
+        for i, step in enumerate(steps):
+            if len(step) == 3:
+                kind = "user" if step[1] == "user" else "assistant"
+                out.append({"timestamp": at(step[0]), "type": kind, "message": {"content": step[2]}})
+                continue
+            a, b, tool, given, result = step
+            out.append({"timestamp": at(a), "type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": "t%d" % i, "name": tool, "input": given}]}})
+            out.append({"timestamp": at(b), "type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "t%d" % i, "content": result}]}})
+        return "".join(json.dumps(d) + "\n" for d in out)
+
+    def timing(self, *args):
+        p = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "benchmark", "timing.py")] + list(args),
+                           capture_output=True, text=True)
+        return p.returncode, p.stdout, p.stderr
+
+    def test_first_build_roles_suites_waits_and_idle_time(self):
+        sh = lambda cmd: {"command": cmd}
+        builder, qa = "Your role file is /x/agents/builder.md", "QA the change"
+        side = os.path.join(self.tmp, "after")
+        write(os.path.join(side, "main.jsonl"), "not json\n" + json.dumps({"type": "summary"}) + "\n" + self.session(
+            (0, "user", "the ticket"),
+            (1, 2, "Agent", {"prompt": builder, "description": "backend"}, "started"),
+            (2, 3, "Agent", {"prompt": qa, "description": "qa for KEY r1"}, "started"),
+            (40, 45, "Bash", sh("until [ -s qa.md ]; do sleep 5; done"), ""),
+            (60, "say", "done")))
+        write(os.path.join(side, "main", "subagents", "a.jsonl"), self.session(
+            (2, "user", builder),
+            (3, 5, "Bash", sh("python3 suite.py run --cmd 'make test'"), "suite pass at abc (120s, ran): make test"),
+            (6, 7, "Bash", sh("python3 suite.py run"), "suite pass at abc (120s, reused): make test"),
+            (20, "say", "built"),
+            (50, "user", "fix this"), (55, "say", "fixed")))
+        write(os.path.join(side, "main", "subagents", "b.jsonl"), self.session(
+            (22, "user", qa),
+            (23, 26, "Bash", sh("cd x && make test"), "ok"),
+            (26, 27, "Bash", sh("echo 'run make test' > notes; cat <<'E'\nmake test\nE"), ""),
+            (27, 28, "Bash", sh("node server.js & sleep 1; curl localhost"), ""),
+            (40, "say", "report")))
+        code, out, err = self.timing("after=" + side, "--json")
+        self.assertEqual(code, 0, err)
+        r = json.loads(out)["after"]
+        self.assertEqual((r["total_min"], r["first_build_min"], r["after_build_min"]), (60, 20, 40))
+        self.assertEqual((r["suite_runs"], r["suite_min"], r["sleep_min"]), (2, 5, 5))
+        self.assertEqual((r["roles"]["builder"]["agent_min"], r["roles"]["qa"]["agent_min"]), (23, 18))  # idle 20 to 50 left out
+        self.assertEqual(r["agents_at_once_min"], {"0": 19, "1": 41})
+
+        code, out, err = self.timing(side, "after=" + side, "--skip", "2026-01-31T10:10/2026-01-31T10:15")
+        self.assertEqual(code, 0, err)
+        self.assertIn("until the first full build", out)
+        self.assertRegex(out, r"minutes in all +55\.0 +55\.0")
+
+    def test_bad_input_is_named(self):
+        self.assertIn("no transcript", self.timing(self.tmp)[2])
+        self.assertIn("--skip needs", self.timing(self.tmp, "--skip", "noon")[2])
 
 
 class PartitionTest(Base):

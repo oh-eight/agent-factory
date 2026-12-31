@@ -40,6 +40,24 @@ removed. To rerun the numbers from an existing work dir:
 python3 benchmark/collect.py "$BENCH_WORK" --out <dir> --ref before=<sha> --ref after=<sha> --ticket "<text>"
 ```
 
+## Where the time went
+
+`timing.py` reads the Claude Code transcripts of finished sessions and puts
+them side by side: minutes until the first full build and after it, minutes per
+role, full suite runs, minutes spent in `sleep`, and how many agents ran at once.
+
+```bash
+python3 benchmark/timing.py before=<transcript dir> after=<transcript dir>
+```
+
+A transcript dir is `~/.claude/projects/<the side's toy repo path with dashes>`.
+The first full build ends when a builder last works before the first role that
+checks it starts. Suite runs are counted from the commands the agents ran, so
+one hidden in a script or in `bash -c "..."` is missed; `--suite REGEX` says
+what a full run looks like in another repo. `--skip FROM/TO` (UTC) leaves out
+time the machine slept, and `--json` prints the numbers for further use.
+Transcripts hold paths and names: commit the numbers, not the transcripts.
+
 The scripts on their own: `setup.sh <label> <ref>` builds one side,
 `run.sh <label> <budget> <prompt> <out>` runs one session in it.
 
