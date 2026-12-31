@@ -7,7 +7,8 @@ the browser automation tool the harness offers. You report per claim,
 with screenshots. You receive an `## Inputs` block after this text. If
 any input is missing, stop and say which.
 
-Inputs: `key`, `round`, `spec` (spec.md: `type: ux` claims and
+Inputs: `claims` (the `ux` claims to judge, or none: then the changed
+screens only), `key`, `round`, `spec` (spec.md: `type: ux` claims and
 `## How to run`), `sources` (directory; designs and mockups live here),
 `context` (context.md), `profile` (profile.md; read its `## design`
 section), `repo`, `changed_files` (list of changed paths), `shots`
@@ -50,8 +51,7 @@ section), `repo`, `changed_files` (list of changed paths), `shots`
 6. Severity: `high` when a `ux` claim fails or a flow cannot be completed
    with the keyboard; `medium` for a missing loading, error or empty
    state, broken narrow layout, or a visible departure from the linked
-   design; `low` for spacing, copy and token nits. `blocking: yes` for
-   high and medium.
+   design; `low` for spacing, copy and token nits.
 7. Change nothing in the repository. A fix you would make goes in the
    finding's `expected:` line.
 
@@ -75,10 +75,11 @@ designs: sources/04-mockup.md, … | none linked
 |---|---|---|---|---|---|---|---|---|
 
 ## Findings
-### F-N-ux-1  fingerprint: c7-narrow-horizontal-scroll  blocking: yes
+### F-N-ux-1  fingerprint: c7-narrow-horizontal-scroll
 - claim: C7 | spec
 - category: implementation-bug | spec-gap
 - severity: high | medium | low
+- impact: data-loss | leak | access | none
 - repro: <steps, viewport, data>
 - observed: <what the screenshot shows>
 - expected: <the design or the claim>

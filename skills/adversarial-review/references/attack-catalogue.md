@@ -43,14 +43,11 @@ Rules for picking:
   default, hanging on stdin
 
 ### Oversized input
-- applies: functional, perf; all kinds
-- execute: inputs far larger than the spec implies: multi-megabyte files,
-  very long single strings, lists of many thousands of items, deeply
-  nested structures
-- held: completes within the spec's stated time, or rejects with a size
-  limit the spec names
-- broke: out of memory, timeout with no message, partial output written as
-  success, quadratic slowdown visible as minutes
+- applies: a claim whose bound names a size, count or time; all kinds
+- execute: inputs at and just over that limit: large files, very long single
+  strings, many items, deep nesting
+- held: completes at the limit, rejects over it as the claim says
+- broke: the limit not enforced, partial output written as success
 
 ### Unicode and encoding
 - applies: functional, negative, ux; all kinds
@@ -190,14 +187,11 @@ the system actually returned, never a theory of what might be wrong.
   meaning (a response header, rendered markup, a downstream query)
 
 ### Rate, quota and resource abuse
-- applies: security, perf, negative; HTTP, CLI, batch
-- execute: send bursts far above any stated limit, open many sessions at
-  once, start an operation whose input never ends, request work sized to
-  exhaust memory or disk
-- held: throttling, a quota rejection, or bounded resource use the spec
-  describes
-- broke: unbounded growth, the limit not enforced, one caller degrading the
-  service for others
+- applies: a claim that promises a rate, a quota or a resource limit; HTTP,
+  CLI, batch
+- execute: send bursts above the stated limit, open many sessions at once
+- held: the throttling or rejection the claim describes
+- broke: the limit not enforced, or enforced on the wrong caller
 
 ### Error-path disclosure
 - applies: security, negative; HTTP, UI, CLI

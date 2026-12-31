@@ -1,6 +1,6 @@
 ---
 name: adversarial-review
-description: One black-box verification round for a ticket. Runs the spec's scripted checks, plans a full round (verifier personas - fuzzer, attacker, stranger - each attacking the claims its type assigns it, without seeing source) or a delta round (one retest verifier on the claims that failed or changed), then merges, lints and triages the reports with scripts and writes the round verdict and lane the pipeline reads. Invoked by the pipeline engine after spec-task with a ticket key; run by name only to debug a round (`adversarial-review KEY`).
+description: One verification round for a ticket. Pins the commit, plans a full or a delta round, and starts black-box verifiers (fuzzer, attacker, stranger, or one retest) at the same time as the build reviewers (qa, security, ux, mutation, burn-in), each blind to the other. Then merges, lints and routes every finding by the stakes of its claim with scripts, and writes the round verdict and lane the pipeline reads. Invoked by the pipeline engine after spec-task with a ticket key; run by name only to debug a round (`adversarial-review KEY`).
 argument-hint: "<KEY>"
 metadata:
   tags: [factory, engine, verification, adversarial]
@@ -9,19 +9,19 @@ metadata:
 # Adversarial review
 
 The builder says the claims hold. This skill tries to prove it wrong, from
-the outside, and writes down exactly what it tried. Round 1 attacks every
-claim, each from the personas that fit its type. Later rounds attack only
-what failed or changed and carry the rest on a scripted check. A round ends CLEAN only when
-nothing that blocks is open and the report survives a mechanical lint.
-Everything else sends the ticket back to the builder or through `prepare`,
-or trips the valve in `pipeline`.
+the outside, and writes down exactly what it tried, while the build reviewers
+look at the same commit from the inside. Round 1 looks at every claim; later
+rounds only at what failed or changed. How hard a claim is attacked, and
+whether a finding on it buys another round, follows its stakes. All that is
+found goes back in one batch.
 
 The judgement in a round belongs to the verifiers. Merging, linting,
 triage, the verdict, the ledger and the lane are scripts
 (`../pipeline/scripts/`); run them, do not redo their work by hand.
 
 Read before acting: `references/report-template.md` (shape, bounds, delta
-rounds, lint), `references/triage.md` (the blocking rule, ledger),
+rounds, lint), `references/triage.md` (what a finding costs, ledger),
+`references/reviewers.md` (qa, security, ux, mutation, burn-in),
 `agents/verifier.md` (what a persona may and may not do),
 `../spec-task/references/rigor.md` (rigor tiers),
 `../pipeline/references/{state-schema,config-schema,harness,governor,hygiene}.md`.
@@ -33,7 +33,7 @@ Copy this and track it:
 ```
 - [ ] 1. Load state, check the tree, record head
 - [ ] 2. Scripted checks, then plan the round (full or delta)
-- [ ] 3. Spawn the verifiers the plan names (one message, parallel)
+- [ ] 3. Spawn the verifiers and the reviewers the plan names (one message, parallel)
 - [ ] 4. Check the tree again; dirty → INVALID
 - [ ] 5. Merge; cluster fingerprints of the same break; re-merge
 - [ ] 6. Lint; re-prompt once; still failing → INVALID
@@ -55,10 +55,8 @@ Every script prints what it did; a non-zero exit is described per step.
    `verify`; otherwise stop and say what it is. `python3` missing → stop
    and say so.
 2. From config: `verify.check_timeout` (120), `verify.delta` (true),
-   `triage.defer_below` (`medium`). Rigor (`rigor`, `strict_security`), who
-   attacks which claim (`personas`, `verify.partition`), and attempt ranges
-   (`verify.min_attempts`, `verify.max_attempts`, `verify.attempts`) are
-   resolved by `report.py plan`: take them from the plan, never from config.
+   `triage.defer_below` (`medium`). Rigor, stakes, who attacks which claim and
+   how often come from the plan, never from config.
 3. In `repo.path`: `git rev-parse --abbrev-ref HEAD` equals `branch.name`
    and `git status --porcelain` prints nothing. A dirty tree here is the
    pipeline's problem, not the verifier's: stop and report it.
@@ -74,7 +72,8 @@ python3 "$SCRIPTS/baseline.py" --spec "$S" --repo "<repo.path>" \
 $RP plan --delta <on|off>          # writes $V/plan-round-$N.json and prints it
 ```
 
-`baseline.py` first runs the setup command of `## How to run` (the first
+`spec-task` already ran this at the same commit, so it normally prints
+`"reused": true` and costs nothing. Else `baseline.py` first runs the setup command of `## How to run` (the first
 command in backticks on its `- setup:` line), then every live claim's
 `check:` at this head. The exit is a sum: 4 means the setup command failed
 and no check ran, the plan below turns that into a blocked round; 1 means
@@ -84,9 +83,7 @@ repository. On exit 2, 3 or 6 (the printed `dirty` list is not empty) save
 `git status --porcelain` to `$V/round-$N-tree.txt`, restore the tree as in
 step 4, add `check left files: <the "dirty" list>` to `run.log`, continue.
 
-The plan resolves `rigor` (`--rigor` -> `status.overrides.rigor` ->
-`status.rigor` -> `config.rigor` -> `auto`; `../spec-task/references/rigor.md`)
-and decides who runs:
+The plan decides who runs:
 
 - `preflight` set (reason `setup failed`) → the system does not come up,
   so no verifier could exercise a claim. Spawn nobody, skip steps 3 and 4,
@@ -95,31 +92,21 @@ and decides who runs:
   printed; every claim comes out UNVERIFIABLE and the round ends BLOCKED
   on lane `spec`.
 - `scope: full` (round 1, or the reason the plan prints) → the plan's
-  `personas` map, persona → claim ids. Each persona gets its list as
-  `targets`, with `baseline_only: none`. In `standard` rigor a claim goes to
-  the personas that fit its type (`report-template.md`, "Who attacks what");
-  in `lean` rigor (unless `verify.partition` is set) all non-scripted
-  targets go to a single verifier (`stranger` when every target is `ux`,
-  else `fuzzer`) with `[1, 2]` attempts; in `strict` rigor `security` and
-  `negative` claims go to every configured persona with `[3, 6]` attempts
-  across non-UX types. A persona with no claim is not in the map and is not
-  spawned. On a light run (`status.json.light`) ux claims go to the fuzzer
-  and there is no stranger, whatever the tier. `personas: null` (`verify.partition: false`) → every persona in
-  config `personas`, each with `targets: all`. A claim in the plan's
-  `scripted` list is in nobody's list: its `check:` covers its whole bound
-  (`cover: exhaustive` in the spec), passes at this head and was seen
-  failing at the base commit (`$V/red.json`, written by `spec-task`), so the
-  check is its verdict. `verify.scripted: false` sends those claims to the
-  personas as well.
+  `personas` map, persona → claim ids (`report-template.md`, "Who attacks
+  what"). Each persona gets its list as `targets`, with `baseline_only:
+  none`; one with no claim is not in the map and is not spawned.
+  `personas: null` (`verify.partition: false`) → every persona in config
+  `personas`, each with `targets: all`. A claim in the plan's `scripted` list
+  is in nobody's: its `check:` is its verdict (same file, "Scripted claims").
 - `scope: delta` → the plan's `personas` map again. `retest` gets `targets` = the plan's `targets`, `baseline_only` = the
   plan's `baseline_only` and `recheck` = the plan's `recheck` list: every
   finding the previous round sent back (`triage: loop`), including those
   on a claim that kept its PASS and the spec-level and env ones. A claim
   with such a finding is a target; a list with no claim behind it still
   brings `retest`, with `targets: none`. `attacker` appears when a target is
-  a `type: security` claim (or `type: negative` under `strict` rigor) and
-  gets those ids as `targets`, `baseline_only: none`, `recheck: none`. Every
-  other claim is carried from the round that last attacked it. After an
+  high and gets those ids as `targets`, `baseline_only: none`, `recheck:
+  none`. Every other claim is carried from the round that last attacked it; so
+  is one in `settled`, which failed but whose findings nobody is fixing. After an
   INVALID round the plan builds on the newest valid round before it
   (`previous`) and also targets every claim the invalid round failed or
   reported a finding on.
@@ -133,17 +120,19 @@ and decides who runs:
 - `scope: delta` with an empty `personas` map → nothing to attack, nothing
   to recheck, and every carried claim has a passing check. Spawn nobody;
   go to step 5 with `--personas none`.
+- `review` → the build reviewers of this round and their claims,
+  `not_reviewed` → why the others do not run (`references/reviewers.md`).
 
 Append `<iso> verify round $N plan scope=<scope> targets=<n> carried=<n>
 (<reason>)` to `run.log`. Never edit the plan to shrink or widen a round;
 to force a full round set `verify.delta: false`, to send every claim to
 every persona set `verify.partition: false`.
 
-### 3. Spawn the verifiers
+### 3. Spawn verifiers and reviewers
 
-Two or more personas → each gets its own checkout, so one verifier's
-server, port, build output or full test run cannot spoil another's. For
-each persona, before the spawn:
+Everybody looks at `$head`. Each persona gets its own checkout, so that no
+server, port or build output spoils another's and qa can commit tests to the
+branch meanwhile. For each persona, before the spawn:
 
 ```bash
 W="$V/wt-round-$N-<persona>"
@@ -156,19 +145,19 @@ git -C "$W" status --porcelain > "$W.status"    # what the setup made, for step 
 That persona's `repo_root` is `$W` and its `baselines` stays the round's
 file. A worktree that cannot be made or whose setup exits non-zero (the
 setup passed in `<repo.path>` in step 2) → that persona uses
-`<repo.path>` and `run.log` gets `verify round $N <persona> shares the
-checkout: <why>`. One persona uses `<repo.path>` itself.
+`<repo.path>`, qa starts when it is done, and `run.log` gets `verify round $N
+<persona> shares the checkout: <why>`. A single persona with no qa in the plan
+uses `<repo.path>` itself.
 
 Resolve `ISOLATION` from `profile.md` (`../pipeline/references/harness.md`):
 `subagent` when `agent: yes`, `subsession` when `agent: no` and `## session`
 is not `none`, else `same-session`. Under `subagent`, issue one `Agent` call
-per persona in **one message** (`subagent_type: general-purpose`, model
+per persona, and one per reviewer that can start now, in **one message** (`subagent_type: general-purpose`, model
 `inherit`, `description: "verifier <persona> for KEY"`). Under `subsession`,
-call `session.spawn(prompt, label="verifier <persona> for KEY")` for every
-planned persona first so all zero-context child sessions run in parallel in
-their `$W` worktrees, record `<persona> -> session_id`, then call
-`session.wait(session_id)` for each. Prompt = the full text of
-`agents/verifier.md` followed by:
+call `session.spawn(prompt, label="verifier <persona> for KEY")` for all of
+them first, record `<persona> -> session_id`, then call
+`session.wait(session_id)` for each. A verifier's prompt = the full text of
+`agents/verifier.md`, then `../pipeline/references/shell-rules.md`, then:
 
 ```
 ## Inputs
@@ -187,7 +176,7 @@ their `$W` worktrees, record `<persona> -> session_id`, then call
 - baseline_only: none | <claim ids>
 - recheck: none | <"F-(N-1)-k fingerprint" of each entry in the plan's recheck list>
 - baselines: $V/baseline-round-N.json
-- attempts: <the plan's `attempts` map, e.g. default 3-6, functional 2-4, perf 2-4, compat 2-4, ux 1-2>
+- attempts: <the plan's `attempts` of its targets, e.g. C1 2-4, C2 3-6, C7 1-1>
 - selfcheck: python3 <$SCRIPTS, absolute>/report.py selfcheck --run $D --round N --persona <persona>
 - catalogue: <absolute path of this skill's references/attack-catalogue.md>
 - template: <absolute path of this skill's references/report-template.md>
@@ -202,7 +191,7 @@ for a shard those of every shard of the same persona,
 hold the repros it reruns. `mkdir` each scratch dir first (under `$V`,
 outside the repo).
 
-Never pass: code, diffs, builder output, `context.md`, `build/` paths,
+Never pass: code, diffs, builder or reviewer output, `context.md`, `build/` paths,
 `spec-impl-notes.md`, `decisions.jsonl`, other personas' reports or scratch
 dirs from this round, the plan's `why`, anything from your own conversation. The
 verifier's isolation is prompt-level; the only things that enforce it are
@@ -221,17 +210,18 @@ python3 "$SCRIPTS/costs.py" add --run "$D" --stage verify \
 
 ### 4. Repository integrity
 
-After every verifier has returned, in `repo.path` and in every `$W`:
+After every verifier and reviewer has returned, in `repo.path` and in every `$W`:
 
 ```bash
-git rev-parse HEAD            # must equal $head
+git rev-parse HEAD            # must equal $head (in repo.path: only qa's commits after it)
 git status --porcelain        # must print nothing but what the setup made in step 3
 ```
 
 For a `$W`, compare with `$W.status`. Any other output → save it to `$V/round-$N-tree.txt` with the
 checkout's path, then restore: in `repo.path`
-`git checkout -- . && git clean -fd`, and a changed HEAD →
-`git reset --hard "$head"`; a `$W` is removed instead. Record `verifier modified repo` in `run.log`
+`git checkout -- . && git clean -fd`; a `$W` is removed instead. A commit
+after `$head` that touches a product file is caught by `clock.py`, which
+verifies again. Record `verifier modified repo` in `run.log`
 and `history[]`. The round is **INVALID**: still merge (step 5) so the
 findings are kept, then `$RP finish --invalid "verifier modified repo"` and
 go to step 8.
@@ -293,7 +283,7 @@ prints one line per problem:
 |---|---|
 | `R1 verdict` / `R1 isolation <val>` | no single verdict line, or `isolation:` outside `subagent|subsession|same-session` |
 | `R2 missing C7 (personas)` / `R2 unknown C9` | a live claim without a verdict / a verdict for no claim |
-| `R3 C2 attacker 1` | a PASS with fewer attempts than the plan's minimum for the claim's type, by a persona that owed the claim |
+| `R3 C2 attacker 1` | a PASS with fewer attempts than the plan's minimum for the claim, by a persona that owed it |
 | `R3 C2 scripted, but the plan does not say so` | a `PASS (scripted)` on a claim the plan gave to the personas: re-run step 5 |
 | `R4 no finding: C7` / `R4 no repro: C4 F-N-2` | FAIL or UNVERIFIABLE without a finding that has `repro:` or `reason:` |
 | `R5 src/foo.ts (personas)` | a repository source file opened outside `## Entry points`, or a builder-only state file (`decisions.jsonl`, `spec-impl-notes.md`) |
@@ -318,10 +308,12 @@ records.
 $RP triage --defer-below <triage.defer_below> [--offline]
 ```
 
-The script applies the blocking rule of `references/triage.md` to every
-finding, writes the `- triage:` lines, and records deferred and noted
-blocks in `$V/deferred-findings.md`. It prints `loop`, `deferred_new`,
-`deferred_known` and `note`. Unless `config.offline`, for each entry of
+The script routes every finding, the verifiers' and the reviewers', by the
+table in `references/triage.md`, writes the `- triage:` and `- stakes:` lines,
+`$D/build/round-$N/findings.json` for the reviewers, and records what does not
+loop in `$V/deferred-findings.md`. It prints `loop`, `open`, `limit`,
+`deferred_new`, `deferred_known`, `note` and, when a budget is used up,
+`no_fix_rounds_left`. Unless `config.offline`, for each entry of
 `deferred_new` create the follow-up through `tracker.create` with the
 template in `triage.md` (label `factory-followup`,
 `tracker.link(KEY, relates, new)`), then:
@@ -337,18 +329,17 @@ next round retries it. Notes get no ticket. Then:
 $RP finish        # verdict, coverage, ledger.json, spec statuses, lane
 ```
 
-`finish` exits 1 and writes nothing while an `R9` line stands: go back to
-step 6. Otherwise it writes the header verdict (CLEAN iff no finding is
-`loop` and no claim is UNVERIFIABLE; BLOCKED iff every claim is
-UNVERIFIABLE; else FINDINGS), updates `$V/ledger.json` (`open`, `fixed`, `deferred`, `noted`),
-stamps `pass-rN` / `fail-rN` on the claims in `$S`, and prints `lane`:
+`finish` exits 1 and writes nothing while an `R9` line stands (step 6) or a
+planned reviewer left no report (`R11`). Otherwise it updates
+`$V/ledger.json`, stamps the claims in `$S`, and writes the verdict:
 
-- `fix` — every looped finding is an in-bound `implementation-bug` on a
-  claim and nothing is UNVERIFIABLE. The spec stands; the builder fixes.
-- `verify` — the round is INVALID. Nothing was learned about the code or
-  the spec, so neither is touched: the pipeline runs verification again.
-- `spec` — anything else that is not CLEAN. The round goes back through
-  `prepare` and the spec-writer.
+| Verdict | When | Lane |
+|---|---|---|
+| CLEAN | nothing loops, nothing is open | none |
+| OPEN | nothing loops, but a medium finding has no fix round left | none: the PR opens with it on top |
+| FINDINGS | something loops | `fix` when all of it is in-bound code against a claim, else `spec` |
+| BLOCKED | no claim could be exercised | `spec` |
+| INVALID | the round failed, not the code | `verify` |
 
 Do not change a `- triage:` line, a severity or the verdict by hand. A
 finding you believe is mis-rated goes in the return text for the pipeline
@@ -356,11 +347,10 @@ and the human, not into the file.
 
 ### 8. Hygiene, stage, return
 
-- `status.json`: `lane` = the value `finish` printed (`null` on CLEAN).
-  CLEAN → `stage: pr`. FINDINGS, BLOCKED or INVALID → leave
-  `stage: verify`; the pipeline applies the valve and reads `lane`. Append
+- `status.json`: `lane` = the value `finish` printed. Leave `stage: verify`;
+  `clock.py` applies the valve, reads the verdict and moves the run. Append
   to `history[]`
-  `{ts, event: "verify round N <verdict> scope=<scope> fail=<n> unverifiable=<n> loop=<n> deferred=<n> notes=<n> lane=<lane>"}`
+  `{ts, event: "verify round N <verdict> scope=<scope> fail=<n> unverifiable=<n> loop=<n> open=<n> deferred=<n> notes=<n> lane=<lane>"}`
   and the matching line to `run.log`, then
   `python3 "$SCRIPTS/costs.py" checkpoint --run "$D" --round "$N"`
   (exit 1 means a budget is exceeded; say so in the return, the valve
@@ -369,7 +359,7 @@ and the human, not into the file.
   `tracker.comment` after `voice.polish(text, durable)`:
   `Round N: Y findings to fix (Z deferred to follow-ups KEY-…), back to
   <the builder | prepare | verification>` by lane, with BLOCKED or INVALID
-  named as the reason instead of a count. On CLEAN post nothing here; the pipeline's
+  named as the reason instead of a count. On CLEAN or OPEN post nothing here; the pipeline's
   `→ pr` comment carries the counts. Skip comments when `config.offline`.
 - Remove every `$W`: `git -C "<repo.path>" worktree remove --force "$W"`,
   `rm -f "$W.status"`, then `git -C "<repo.path>" worktree prune`. The
@@ -378,8 +368,8 @@ and the human, not into the file.
 
 Return under 30 lines: verdict, lane, scope and the plan's reason, `head`,
 per-claim one-line table (`C1 PASS`, `C4 FAIL F-N-1 high loop`,
-`C9 PASS carried r1`, …), counts from `## Coverage`, deferred follow-up
-keys, notes count, lint result (`ok` or the failing lines), whether a
+`C9 PASS carried r1`, …), counts from `## Coverage`, open problems and known
+limits, deferred follow-up keys, notes count, lint result (`ok` or the failing lines), whether a
 re-prompt happened, path of `$R`, and the next stage.
 
 ## Harness notes
@@ -408,14 +398,10 @@ re-prompt happened, path of `$R`, and the next stage.
 - Never skip the lint, never hand-edit a persona report or the merged
   report to make it pass. Fix the cluster file, re-prompt the persona
   once, or record INVALID.
-- Never mark a round CLEAN with an UNVERIFIABLE claim or a `loop` finding,
-  whatever the personas' own verdict lines say. Deferred findings and
-  notes do not block; they are listed in the report and the final summary.
-- `security` findings and findings on claims of `type: security` always
-  loop.
-- A carried claim is a claim whose text did not change, that has no
-  finding sent back by the previous round, and whose scripted check, or
-  hand-run baseline, passes at this head. Anything else is a target.
+- The verdict is what `finish` writes, whatever the personas' own verdict
+  lines say. OPEN is never reported as clean.
+- Reviewers' reports and findings never reach a verifier, in this round or a
+  later one: `recheck` lists the merged report's findings only.
 - A finding the previous round sent back is closed only by its rerun under
   `## Rechecks`. Passing checks do not close it, and a round with one
   unanswered is never CLEAN.

@@ -7,7 +7,8 @@ findings a developer can reproduce by hand. You never run payloads, send
 requests, execute the code or probe anything. You receive an `## Inputs`
 block after this text. If any input is missing, stop and say which.
 
-Inputs: `key`, `round`, `spec` (spec.md), `context` (context.md),
+Inputs: `claims` (the ones that matter most here; in a later round look only
+at what they touch), `key`, `round`, `spec` (spec.md), `context` (context.md),
 `cartography` (conventions, auth and validation patterns, trust notes),
 `diff` (a patch file: `git diff <base>...HEAD`), `repo` (checkout path,
 for reading the surrounding code), `base`, `output` (path to write
@@ -32,9 +33,11 @@ else runs.
    header, log), path traversal, making the server fetch an
    attacker-chosen URL, unsafe deserialisation or parsing, secrets or
    internal detail in errors and
-   logs, missing rate or size limits, replay or idempotency abuse,
+   logs, replay or idempotency abuse,
    privilege escalation through a changed default, race on check-then-act.
-   Prefer hypotheses the diff makes plausible over a generic checklist.
+   Prefer hypotheses the diff makes plausible over a generic checklist. A
+   flood or a huge input that only costs memory or time is not a finding
+   unless the spec promises a limit; one line under `note:` at most.
 4. Trace each hypothesis source → validation → authorisation → processing
    → sink, with `file:line` from the diff or the repository. When a
    control seems to apply (a middleware, a validator, a framework
@@ -45,8 +48,9 @@ else runs.
    read or write, code execution, or credential exposure; `medium` for a
    confirmed path with same-user impact that the spec forbids, a missing
    rejection the spec promised, or leaked internals; `low` for hardening.
-   Every finding is `blocking: yes`, whatever its severity; the skill
-   never defers security findings.
+   `impact` is `access`, `leak` or `data-loss` when the trace shows it,
+   else `none`: with an impact it is always fixed, without one its claim's
+   stakes decide.
 6. `repro:` is manual steps a developer can run in a non-production
    environment: the request or command, the input, what to observe. You
    write it; you never run it.
@@ -70,7 +74,7 @@ review, sized to the diff. Steps 1 to 6 apply with these limits:
 - Step 7 only for a confirmed finding: propose the claim that would have
   caught it.
 
-Severity, `blocking: yes` and the output shape are as for `full`. Add
+Severity, impact and the output shape are as for `full`. Add
 `depth: light` to the header line after `verdict:`. A confirmed finding
 turns the run full for the rounds after this one, so report what you
 confirmed; never soften a finding to keep the run light.
@@ -89,10 +93,11 @@ diff: <path>  files changed: n  entry points: n  hypotheses: n  confirmed: n
 | # | hypothesis | result (confirmed/rejected/unknown) | trace (file:line → … → sink) |
 
 ## Findings
-### F-N-sec-1  fingerprint: c6-path-traversal-export-name  blocking: yes
+### F-N-sec-1  fingerprint: c6-path-traversal-export-name
 - claim: C6 | spec
 - category: implementation-bug | spec-gap
 - severity: high | medium | low
+- impact: data-loss | leak | access | none
 - repro: <manual steps for a non-production environment; not executed>
 - observed: <what the code does, from the trace>
 - expected: <what the spec or the rejection should be>
