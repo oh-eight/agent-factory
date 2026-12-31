@@ -842,6 +842,388 @@ class RoundTest(Base):
         self.assertIn("R1 isolation bogus", l_out)
 
 
+FINDING = """### F-{n}-{i}  fingerprint: {fp}  repeat-of: none
+- claim: {claim}
+- category: {category}
+- severity: {severity}
+- scope: in-bound
+{more}- repro: python3 calc.py {n}
+- observed: {fp} seen
+- expected: not that
+"""
+
+
+class StakesTest(Base):
+    """Rounds played through report.py and clock.py: what a finding costs follows what it breaks."""
+
+    def setUp(self):
+        super().setUp()
+        self.configure({"verify": {"delta": False}})
+        self.status()
+
+    def status(self, **fields):
+        path = os.path.join(self.run_dir, "status.json")
+        st = json.loads(read(path)) if os.path.exists(path) else {
+            "key": "TOY-1", "mode": "code", "stage": "verify", "round": 1, "factory_version": "0.5.0",
+            "ticket": {"size": "M"}, "gates": [], "costs": {}, "history": []}
+        st.update(fields)
+        write(path, json.dumps(st))
+
+    def stakes(self, **levels):
+        """The spec with these claims at these stakes."""
+        path = os.path.join(self.run_dir, "spec.md")
+        text = read(path)
+        for cid, level in levels.items():
+            text = speclib.set_field(text, cid, "stakes", level + " (test)")
+        write(path, text)
+
+    def play(self, n, findings=(), reviews=None, **status):
+        """Round n with one fuzzer report over every claim. findings: (claim, fingerprint, fields)."""
+        self.status(round=n, stage="verify", **status)
+        bad, blocks = {}, ""
+        for i, (claim, fp, fields) in enumerate(findings, 1):
+            fields = dict({"category": "implementation-bug", "severity": "medium"}, **fields)
+            more = "".join("- %s: %s\n" % kv for kv in fields.items() if kv[0] not in ("category", "severity"))
+            blocks += FINDING.format(n=n, i=i, fp=fp, claim=claim, more=more, category=fields["category"],
+                                     severity=fields["severity"]) + "\n"
+            bad.setdefault(claim, "F-%d-%d" % (n, i))
+        body = "".join("### %s - FAIL → %s\n- baseline: ran it → wrong\n\n" % (c, bad[c]) if c in bad else passed(c, "fuzzer")
+                       for c in ("C1", "C2", "C3", "C5", "C6"))
+        write(os.path.join(self.v, "round-%d-fuzzer.md" % n), HEADER.format(n=n, p="fuzzer", scope="full") + body +
+              "## Findings\n" + blocks + "\n## Spec-level findings\n\n## Files opened\n\n## Coverage\nx\n")
+        for name, text in (reviews or {}).items():
+            write(os.path.join(self.run_dir, "build", "round-%d" % n, name), text)
+        self.json("merge", n, "--personas", "fuzzer")
+        self.last_triage = self.json("triage", n, "--offline")
+        return self.json("finish", n)
+
+    def clock(self, cmd="decide"):
+        code, out, err = run_script("clock.py", cmd, "--run", self.run_dir, "--no-fetch")
+        self.assertEqual(code, 0, out + err)
+        return json.loads(out)
+
+    def test_a_low_finding_is_a_known_limit_and_never_a_fix_round(self):
+        self.stakes(C3="low")
+        done = self.play(1, [("C3", "c3-trailing-space", {"severity": "high"})])
+        self.assertEqual((done["verdict"], done["loop"], done["limits"]), ("CLEAN", [], 1))
+        self.assertEqual(self.clock()["next_stage"], "pr")
+        notes = self.report("pr-notes", 1)[1]
+        self.assertIn("### Known limits\n\n- c3-trailing-space seen", notes)
+        self.assertNotIn("Open problems", notes)
+
+    def test_medium_gets_two_fix_rounds_then_the_pr_opens_with_it_on_top(self):
+        for n in (1, 2):
+            done = self.play(n, [("C1", "c1-wrong-%d" % n, {})])
+            self.assertEqual((done["verdict"], done["lane"]), ("FINDINGS", "fix"), n)
+            self.assertEqual(self.clock()["action"], "next_round")
+        done = self.play(3, [("C1", "c1-wrong-3", {})])
+        self.assertEqual((done["verdict"], done["loop"], done["open"]), ("OPEN", [], ["F-3-1"]))
+        self.assertEqual(self.clock()["next_stage"], "pr")
+        run_script("clock.py", "burst", "--run", self.run_dir, "--apply", "--no-fetch")
+        st = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        self.assertEqual((st["stage"], st["open_problems"]), ("pr", 1))
+        self.assertIn("### Open problems\n\nVerification stopped with one problem still open.", self.report("pr-notes", 3)[1])
+
+        # The PR is up without saying so: it is sent back to be told, and nothing merges it without a person.
+        self.status(pr={"number": 7, "url": "https://example.test/7", "draft": True})
+        write(os.path.join(self.run_dir, "pr.md"), "## What changed\nSums.\n")
+        self.assertEqual(self.clock()["action"], "update_pr")
+        write(os.path.join(self.run_dir, "pr.md"), "### Open problems\n- C1\n")
+        self.assertNotEqual(self.clock()["action"], "update_pr")
+        import clock as clocklib
+        self.assertIn("merge", clocklib.effective_gates(json.loads(read(os.path.join(self.run_dir, "status.json"))), {}))
+
+    def test_another_claim_has_fix_rounds_of_its_own_and_the_number_can_be_set(self):
+        self.play(1, [("C1", "c1-a", {})])
+        self.play(2, [("C1", "c1-b", {})])
+        done = self.play(3, [("C1", "c1-c", {}), ("C5", "c5-a", {})])
+        self.assertEqual((done["verdict"], done["loop"], done["open"]), ("FINDINGS", ["F-3-2"], ["F-3-1"]))
+        self.configure({"verify": {"delta": False}, "stakes": {"medium_fix_rounds": 0}})
+        self.assertEqual(self.play(1, [("C1", "c1-a", {})])["verdict"], "OPEN")
+
+    def test_high_loops_past_two_rounds_and_at_the_budget_stops_for_a_person(self):
+        for n in (1, 2, 3):
+            self.assertEqual(self.play(n, [("C2", "c2-hole-%d" % n, {})])["verdict"], "FINDINGS")
+        self.status(costs={"wall_minutes": 61})
+        dec = self.clock()
+        self.assertEqual((dec["action"], dec["next_stage"]), ("escalate", "escalated"))
+        self.assertIn("wall_minutes 61 > 60", dec["reason"])
+
+    def test_at_the_budget_a_medium_finding_opens_the_pr(self):
+        done = self.play(1, [("C1", "c1-wrong", {})], costs={"wall_minutes": 61})
+        self.assertEqual(done["verdict"], "OPEN")
+        self.assertEqual(self.last_triage["no_fix_rounds_left"], ["minutes 61/60"])
+        self.assertEqual(self.clock()["next_stage"], "pr")
+        # The limit was passed between the triage and the clock: still not a reason to stop for a medium one.
+        self.play(1, [("C1", "c1-wrong", {})], costs={})
+        self.status(costs={"wall_minutes": 61})
+        self.assertNotEqual(self.clock()["action"], "escalate")
+
+    def test_what_was_built_is_verified_once_whatever_the_time(self):
+        self.status(costs={"wall_minutes": 100})
+        self.assertEqual(self.clock()["action"], "run_verify")
+        self.status(costs={"wall_minutes": 121})
+        self.assertEqual(self.clock()["action"], "escalate", "twice the budget is past any use")
+
+    def test_the_time_budget_follows_the_size_and_a_configured_one_wins(self):
+        import costs as costslib
+        for size, minutes in (("S", 40), ("M", 60), ("L", 90), ("XL", 120)):
+            self.assertEqual(costslib.effective_budget({"ticket": {"size": size}}, {})["max_wall_minutes"], minutes)
+        self.assertEqual(costslib.effective_budget({"ticket": {"size": "S"}}, {"budget": {"max_wall_minutes": 200}})
+                         ["max_wall_minutes"], 200)
+
+    def test_lost_data_a_leak_or_a_hole_is_high_whatever_the_claim_says(self):
+        self.stakes(C3="low")
+        for impact in ("data-loss", "leak", "access"):
+            done = self.play(1, [("C3", "c3-" + impact, {"impact": impact, "severity": "low"})])
+            self.assertEqual((done["verdict"], done["loop"]), ("FINDINGS", ["F-1-1"]), impact)
+            self.assertIn("- stakes: high", read(os.path.join(self.v, "round-1.md")))
+        self.assertEqual(report.decide({"claim": "C3", "category": "security", "severity": "high"}, "low"), ("loop", "high"),
+                         "a serious security finding that does not say what it exposes")
+
+    def test_reviewers_findings_go_through_the_same_table(self):
+        block = "# QA\n## Findings\n### F-1-qa-1  fingerprint: %s  blocking: yes\n- claim: %s  category: implementation-bug  severity: %s\n- repro: x  observed: y\n"
+        done = self.play(1, reviews={"qa.md": block % ("c1-qa", "C1", "medium")})
+        self.assertEqual((done["verdict"], done["lane"], done["loop"]), ("FINDINGS", "fix", ["F-1-qa-1"]))
+        self.assertIn("F-1-qa-1", self.report("loop-findings", 1)[1])
+        self.stakes(C1="low")
+        done = self.play(1, reviews={"qa.md": block % ("c1-qa", "C1", "medium")})
+        self.assertEqual((done["verdict"], done["limits"]), ("CLEAN", 1))
+        done = self.play(1, reviews={"qa.md": block % ("c1-qa", "C1", "low") + "- impact: leak\n"})
+        self.assertEqual(done["loop"], ["F-1-qa-1"])
+
+    def test_a_planned_reviewer_without_a_report_holds_the_verdict(self):
+        write(os.path.join(self.run_dir, "build", "round-1", "builder.md"), "# Builder\n")
+        plan = self.json("plan", 1)
+        self.assertEqual(sorted(plan["review"]), ["burn_in", "mutation", "qa", "security", "ux"])
+        with self.assertRaises(AssertionError) as e:
+            self.play(1)
+        self.assertIn("R11 no report: qa (qa.md)", str(e.exception))
+
+    def test_later_rounds_review_only_what_changed(self):
+        self.configure({"verify": {"partition": False}})
+        self.passing_round_one()
+        self.configure({})
+        b = os.path.join(self.run_dir, "build", "round-2")
+        write(os.path.join(b, "builder-fix-1.md"), "# Fix\n\n## Claims\n| claim | state | note |\n|---|---|---|\n| C5 | done | x |\n")
+        plan = self.json("plan", 2)
+        self.assertEqual((plan["targets"], plan["review"]["qa"]), (["C5"], {"mode": "retest", "claims": ["C5"]}))
+        self.assertEqual(sorted(plan["not_reviewed"]), ["mutation", "security", "ux"])
+        write(os.path.join(b, "builder-fix-1.md"), "# Fix\n\n## Claims\n| claim | state | note |\n|---|---|---|\n| C2 | done | x |\n")
+        plan = self.json("plan", 2)
+        self.assertEqual((plan["review"]["security"]["claims"], plan["personas"]),
+                         (["C2"], {"retest": ["C2"], "attacker": ["C2"]}))
+        os.remove(os.path.join(b, "builder-fix-1.md"))
+        self.assertEqual(self.json("plan", 2)["review"], {}, "nothing was built")
+
+    def test_a_failure_nobody_fixes_is_carried_and_not_attacked_again(self):
+        self.stakes(C3="low")
+        self.play(1, [("C3", "c3-space", {}), ("C1", "c1-wrong", {})])
+        self.configure({})
+        spec_path = os.path.join(self.run_dir, "spec.md")
+        write(os.path.join(self.run_dir, "history", "spec-round-1.md"), read(spec_path))
+        write(os.path.join(self.v, "baseline-round-2.json"), json.dumps(
+            {"head": HEAD_2, "results": {c: {"exit": 0} for c in ("C1", "C2", "C5", "C6")}}))
+        write(os.path.join(self.run_dir, "build", "round-2", "builder-fix-1.md"),
+              "# Fix\n\n## Claims\n| claim | state | note |\n|---|---|---|\n| C1 | done | x |\n")
+        plan = self.json("plan", 2)
+        self.assertEqual((plan["scope"], plan["targets"], list(plan["settled"])), ("delta", ["C1"], ["C3"]))
+
+    def test_a_person_drops_a_claim_or_sets_its_stakes(self):
+        self.status(stage="spec", instructions=["drop C6", "stakes C1 high: money depends on it", "make it fast"])
+        code, out, err = run_script("clock.py", "burst", "--run", self.run_dir, "--apply", "--no-fetch")
+        self.assertEqual(code, 0, err)
+        text = read(os.path.join(self.run_dir, "spec.md"))
+        self.assertNotIn("C6", speclib.live_ids(text))
+        self.assertEqual(speclib.run_stakes(self.run_dir, speclib.parse_claims(text))["C1"], "high")
+        rows, _ = decisions.read(self.run_dir)
+        self.assertEqual([(r["topic"], r["ref"], r["by"]) for r in rows if r.get("ref")],
+                         [("added", "C6", "human"), ("stakes", "C1", "human")])
+
+    def test_a_configured_area_is_always_high(self):
+        self.configure({"stakes": {"always_high": ["integers"]}})
+        text = read(os.path.join(self.run_dir, "spec.md"))
+        got = speclib.run_stakes(self.run_dir, speclib.parse_claims(text))
+        self.assertEqual((got["C1"], got["C3"]), ("high", "medium"))
+
+    def test_a_spec_without_stakes_is_treated_as_high(self):
+        path = os.path.join(self.run_dir, "spec.md")
+        write(path, "\n".join(l for l in read(path).split("\n") if not l.startswith(("- stakes", "- origin"))))
+        self.status(factory_version="0.4.2")
+        self.assertEqual(run_script("spec.py", "lint", path, "--run", self.run_dir)[:2], (0, ""))
+        for n in (1, 2, 3):
+            self.assertEqual(self.play(n, [("C1", "c1-%d" % n, {})])["verdict"], "FINDINGS")
+        self.status(factory_version="0.5.0")
+        self.assertIn("STAKES C1 missing", run_script("spec.py", "lint", path, "--run", self.run_dir)[1])
+
+
+class ClaimLintTest(Base):
+    """What a claim may say about where it comes from and what it may promise."""
+
+    INTAKE = ("# TOY-1\n\n## Acceptance criteria\n- AC-1: adds integers\n- AC-2: words are rejected\n"
+              "- AC-3: readable output (assumed)\n- AC-4: answers within 2 seconds\n")
+
+    def lint(self, claim="C1", version="0.5.0", **fields):
+        text = SPEC.replace("origin: ticket (AC-3)", "origin: assumed (AC-3)")
+        for k, v in fields.items():
+            text = speclib.set_field(text, claim, k, v)
+        path = os.path.join(self.run_dir, "spec.md")
+        write(path, text)
+        write(os.path.join(self.run_dir, "intake.md"), self.INTAKE)
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({"round": 1, "factory_version": version}))
+        return run_script("spec.py", "lint", path, "--run", self.run_dir)[1]
+
+    def test_origin(self):
+        self.assertEqual(self.lint(), "")
+        self.assertIn("ORIGIN C1 cites AC-9, which the ticket does not have", self.lint(origin="ticket (AC-9)"))
+        self.assertIn("ORIGIN C1 says ticket, but AC-3 is a guess", self.lint(origin="ticket (AC-3)"))
+        self.assertIn("ORIGIN C1 is added and does not say why", self.lint(origin="added"))
+        self.assertIn("ORIGIN C1 unreadable", self.lint(origin="obviously"))
+        self.assertEqual(self.lint(origin="added (nothing else covers it)"), "")
+
+    def test_stakes(self):
+        self.assertIn('STAKES C1 unreadable "huge"', self.lint(stakes="huge"))
+        self.assertIn("STAKES C1 gives no reason", self.lint(stakes="low"))
+        self.assertIn("STAKES C1 says a person set it", self.lint(stakes="low (person: fine)"))
+
+    def test_a_resource_limit_needs_someone_who_asked_for_it(self):
+        self.assertIn('RESOURCE C1 "256 MiB"', self.lint(expect="prints 6 and stays under 256 MiB"))
+        self.assertIn('RESOURCE C1 "5 seconds"', self.lint(expect="prints 6 within 5 seconds"))
+        self.assertEqual(self.lint(expect="prints 6 within 2 seconds"), "", "AC-4 asks for it")
+        self.assertIn("a security claim carries no resource limit",
+                      self.lint("C2", type="security", bounds="any argument, in bounded memory; out: none"))
+        self.assertEqual(self.lint(expect="rejects more than 10 arguments with exit 2"), "", "an input check")
+
+    def test_the_answer_of_a_person_makes_a_promise_theirs(self):
+        self.lint()
+        decisions.log(self.run_dir, "prepare", "human", topic="resources", question="A memory limit?", choice="256 MiB")
+        self.assertEqual(self.lint(expect="prints 6 and stays under 256 MiB of memory"), "")
+        decisions.log(self.run_dir, "prepare", "agent", role="prepare", topic="resources", question="A time limit?", choice="not promised")
+        self.assertIn("### Not promised\n\n- A time limit: not promised", self.report("pr-notes", 1)[1])
+
+
+class SuiteTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.repo = os.path.join(self.tmp, "repo")
+        write(os.path.join(self.repo, "a.txt"), "a\n")
+        git(self.repo, "init", "-q")
+        git(self.repo, "add", ".")
+        git(self.repo, "commit", "-qm", "one")
+        self.log = os.path.join(self.tmp, "ran")
+        self.cmd = "echo ran >> %s; grep -q a a.txt" % self.log
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({"round": 1, "factory_version": "0.5.0"}))
+
+    def suite(self, sub="run", *args):
+        return run_script("suite.py", sub, "--run", self.run_dir, "--repo", self.repo, *args)
+
+    def runs(self):
+        return read(self.log).count("ran")
+
+    def test_one_run_per_commit(self):
+        self.assertEqual(self.suite("show")[0], 3)
+        self.assertEqual(self.suite()[0], 2, "no command yet")
+        self.assertIn(", ran)", self.suite("run", "--cmd", self.cmd)[1])
+        self.assertIn(", reused)", self.suite()[1])
+        self.assertIn("suite pass", self.suite("show")[1])
+        self.assertEqual(self.runs(), 1)
+        write(os.path.join(self.repo, "a.txt"), "b\n")
+        self.assertEqual(self.suite()[0], 0, "a known commit answers whatever the checkout holds")
+        git(self.repo, "commit", "-qam", "two")
+        write(os.path.join(self.repo, "a.txt"), "c\n")
+        self.assertIn("uncommitted changes", self.suite()[2])
+        git(self.repo, "checkout", "-q", "a.txt")
+        self.assertEqual((self.suite()[0], self.runs()), (1, 2))
+        self.suite("run", "--force")
+        self.assertEqual(self.runs(), 3)
+
+    def test_verification_waits_for_one_suite_result_of_the_round(self):
+        import suite as suitelib
+        self.assertIn("suite.py run", suitelib.missing(self.run_dir, 1))
+        self.suite("run", "--cmd", "false")
+        self.assertIn("passing full suite", suitelib.missing(self.run_dir, 1))
+        self.assertEqual(self.suite("known", "--why", "fails on the base too")[0], 0)
+        self.assertIsNone(suitelib.missing(self.run_dir, 1))
+        self.assertIn("suite.py run", suitelib.missing(self.run_dir, 2))
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({"round": 2}))
+        self.suite()
+        self.assertIsNone(suitelib.missing(self.run_dir, 2), "the same commit counts for the new round")
+        self.suite("run", "--none", "docs only")
+        self.assertIsNone(suitelib.missing(self.run_dir, 2))
+
+    def test_clock_names_the_missing_suite_and_the_untested_seam(self):
+        import clock as clocklib
+        write(os.path.join(self.run_dir, "waves.json"), json.dumps({"packages": [
+            {"id": "P1", "status": "done", "contracts": ["contracts/api.md"]},
+            {"id": "P2", "status": "done", "contracts": ["contracts/api.md"]}]}))
+        got = clocklib.missing_role_artifacts(self.run_dir, 1, "spec")
+        self.assertIn("integration.md does not name contract contracts/api.md", got)
+        self.assertIn("full suite result (suite.py run)", got)
+        write(os.path.join(self.run_dir, "build", "round-1", "integration.md"), "contract: contracts/api.md\nheld\n")
+        self.suite("run", "--cmd", "true")
+        got = clocklib.missing_role_artifacts(self.run_dir, 1, "spec")
+        self.assertFalse([g for g in got if "suite" in g or "contract" in g], got)
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({"round": 1, "factory_version": "0.4.2"}))
+        self.assertFalse([g for g in clocklib.missing_role_artifacts(self.run_dir, 2, "spec") if "suite" in g],
+                         "a run started before 0.5 has no such file")
+
+    def test_checks_already_run_at_this_commit_are_not_run_again(self):
+        out = os.path.join(self.v, "baseline-round-1.json")
+        spec_path = os.path.join(self.run_dir, "spec.md")
+        write(spec_path, re.sub(r"(?m)^- check: .*$", "- check: echo ran >> %s" % self.log, SPEC))
+        args = ("--spec", spec_path, "--repo", self.repo, "--out", out)
+        run_script("baseline.py", *args)
+        first = self.runs()
+        self.assertGreater(first, 0)
+        self.assertIn('"reused": true', run_script("baseline.py", *args)[1])
+        self.assertEqual(self.runs(), first)
+        write(os.path.join(self.repo, "a.txt"), "b\n")
+        git(self.repo, "commit", "-qam", "two")
+        run_script("baseline.py", *args)
+        self.assertEqual(self.runs(), 2 * first)
+
+
+class ContractPackagesTest(Base):
+    A = {"id": "P1", "parallel_group": 0, "files": ["server/app.py", "server/db.py", "docs/api.md", "tests/test_app.py"],
+         "claims": ["C1", "C2"]}
+    B = {"id": "P2", "parallel_group": 1, "files": ["web/app.js", "web/view.js", "tests/app.test.js"], "claims": ["C3", "C5"]}
+
+    def normalise(self, a=None, b=None, version="0.5.0", **top):
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({"round": 1, "factory_version": version}))
+        raw = os.path.join(self.run_dir, "waves.raw.json")
+        write(raw, json.dumps(dict(top, packages=[dict(self.A, **(a or {})), dict(self.B, **(b or {}))])))
+        return run_script("waves.py", "normalise", "--in", raw, "--out", os.path.join(self.run_dir, "waves.json"))
+
+    def test_waiting_for_an_interface_is_refused(self):
+        for reason in ("docs/api.md: the documented HTTP API", "interface: the endpoints of server/app.py"):
+            code, out, _ = self.normalise(b={"waits_for": reason})
+            self.assertEqual((code, out.split()[0]), (1, "INTERFACE_ONLY"), reason)
+        self.assertIn("WAIT_REASON P2 waits for P1", self.normalise()[1])
+        self.assertIn("WAIT_REASON P2 waits for P1", self.normalise(b={"waits_for": "it is cleaner"})[1])
+
+    def test_waiting_for_code_is_fine_and_its_reason_is_logged(self):
+        self.assertEqual(self.normalise(b={"waits_for": "server/db.py: calls its migrate()"})[0], 0)
+        rows, _ = decisions.read(self.run_dir)
+        self.assertIn("P2 waits for P1: server/db.py: calls its migrate()", rows[-1]["why"])
+        self.assertEqual(self.normalise(version="0.4.2")[0], 0, "a run started before 0.5 gives no reasons")
+
+    def test_a_shared_contract_makes_them_parallel(self):
+        c = {"contracts": ["contracts/api.md"], "parallel_group": 0}
+        self.assertIn("MISSING_CONTRACT contracts/api.md", self.normalise(a=c, b=c)[1])
+        write(os.path.join(self.run_dir, "contracts", "api.md"), "GET /sum -> {total}\n")
+        code, out, _ = self.normalise(a=c, b=c)
+        self.assertEqual((code, json.loads(out)["groups"], json.loads(out)["contracts"]), (0, [0], ["contracts/api.md"]))
+        doc = json.loads(read(os.path.join(self.run_dir, "waves.json")))
+        self.assertEqual(waves.compute_next(doc)["ready_ids"], ["P1", "P2"])
+        self.assertIn("P1 and P2 share a contract", decisions.read(self.run_dir)[0][-1]["why"])
+        self.assertIn("LONE_CONTRACT contracts/api.md", self.normalise(a=c)[1])
+
+    def test_a_tiny_package_is_pointed_out(self):
+        self.assertNotIn("warnings", json.loads(self.normalise(b={"waits_for": "server/db.py"})[1]))
+        out = json.loads(self.normalise(b={"waits_for": "server/db.py", "files": ["web/app.js"], "claims": ["C3"]})[1])
+        self.assertIn("TINY_PACKAGE P2: 1 source file and 1 claim", out["warnings"][0])
+
+
 class PartitionTest(Base):
     def test_a_full_round_gives_each_claim_to_the_personas_for_its_type(self):
         self.configure({})
