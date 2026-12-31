@@ -307,8 +307,8 @@ Output: `$B/qa.md`, `$B/security.md`, `$B/ux.md`.
 
 Re-resolve `rigor` if `spec.md` gained a `type: security` claim (`references/rigor.md`).
 Skip when `config.mutation` or `steps.mutation` is `false` (`$B/mutation.md`:
-`skipped: steps.mutation=false`), or when `rigor` is `lean` and
-`steps.mutation` was not explicitly enabled (`skipped: rigor=lean`).
+`skipped: steps.mutation=false`), or when `rigor` is `lean`, `steps.mutation`
+was not explicitly enabled and `LIGHT` is not `true` (`skipped: rigor=lean`).
 Otherwise record `git -C "$REPO" status --porcelain > /tmp/before.txt` and,
 unless cartography or the profile names a mutation tool, run:
 

@@ -128,7 +128,8 @@ def resolve_rigor(raw_rigor, cfg, status, live_types, run_dir=None, claim_count=
     return "standard"
 
 
-def effective_steps_and_settings(rigor, cfg, status):
+def effective_steps_and_settings(rigor, cfg, status, light=False):
+    """`light` is a light run whose lean tier came from auto: it keeps its mechanical mutation run."""
     steps = OrderedDict(DEFAULT_STEPS)
     cfg_steps = cfg.get("steps") if isinstance(cfg.get("steps"), dict) else {}
     st_steps = status.get("steps") if isinstance(status.get("steps"), dict) else {}
@@ -151,7 +152,7 @@ def effective_steps_and_settings(rigor, cfg, status):
     )
     if explicit_mut_false:
         steps["mutation"] = False
-    elif rigor == "lean" and not explicit_mut_true:
+    elif rigor == "lean" and not explicit_mut_true and not light:
         steps["mutation"] = False
 
     raw_burn = int(cfg.get("burn_in_runs", 5))
@@ -162,6 +163,8 @@ def effective_steps_and_settings(rigor, cfg, status):
             "mandatory_auditor": False,
             "mandatory_red_at": False,
         }
+        if light:
+            settings["burn_in_runs"] = int((cfg.get("light") or {}).get("burn_in_runs", 2))
     elif rigor == "strict":
         settings = {
             "burn_in_runs": max(raw_burn, 5),
@@ -492,7 +495,8 @@ def cmd_plan(run, a):
     )
     live_types = {run.types.get(c, "") for c in run.live}
     rigor = resolve_rigor(raw_rigor, cfg, status_doc, live_types, run.dir, len(run.live))
-    steps, rigor_settings = effective_steps_and_settings(rigor, cfg, status_doc)
+    steps, rigor_settings = effective_steps_and_settings(
+        rigor, cfg, status_doc, light=run.light() and str(raw_rigor).strip().lower() == "auto")
     plan["rigor"] = rigor
     plan["steps"] = steps
     plan["rigor_settings"] = rigor_settings

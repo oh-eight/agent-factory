@@ -15,6 +15,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import light as lightlib  # noqa: E402
 import spec as speclib  # noqa: E402
 
 STAGES = (
@@ -576,6 +577,25 @@ def is_git_checkout(repo_path):
     return hcode == 0
 
 
+def run_dir_of(fhome, key):
+    """The run directory of `key`: `<key>/`, else the one whose status.json says so (`owner/repo#3` runs elsewhere)."""
+    direct = os.path.join(fhome, str(key))
+    if os.path.exists(os.path.join(direct, "status.json")) or not re.search(r"[/#]", str(key)):
+        return direct
+    try:
+        names = sorted(os.listdir(fhome))
+    except OSError:
+        return direct
+    for name in names:
+        try:
+            st = load_json(os.path.join(fhome, name, "status.json"), None)
+        except (OSError, ValueError):
+            continue
+        if isinstance(st, dict) and st.get("key") == key:
+            return os.path.join(fhome, name)
+    return direct
+
+
 def item_is_merged(item, fhome):
     if not isinstance(item, dict):
         return False
@@ -585,7 +605,7 @@ def item_is_merged(item, fhome):
         return True
     key = item.get("key")
     if key and fhome:
-        cstatus = load_json(os.path.join(fhome, str(key), "status.json"), None)
+        cstatus = load_json(os.path.join(run_dir_of(fhome, key), "status.json"), None)
         if isinstance(cstatus, dict) and (cstatus.get("pr") or {}).get("merged_sha"):
             return True
     return False
@@ -599,7 +619,7 @@ def item_branch(item, fhome):
         return b
     key = item.get("key")
     if key and fhome:
-        cstatus = load_json(os.path.join(fhome, str(key), "status.json"), None)
+        cstatus = load_json(os.path.join(run_dir_of(fhome, key), "status.json"), None)
         if isinstance(cstatus, dict):
             return (cstatus.get("branch") or {}).get("name")
     return None
@@ -1705,7 +1725,7 @@ def decide_state(run_dir, status, config, repo_override=None, approvals=None,
                     cstate = c.get("state")
                     cstage = None
                     if ckey:
-                        cs = load_json(os.path.join(fhome, str(ckey), "status.json"), None)
+                        cs = load_json(os.path.join(run_dir_of(fhome, ckey), "status.json"), None)
                         if isinstance(cs, dict):
                             cstage = cs.get("stage")
                     if cstate == "escalated" or cstage == "escalated":
@@ -2461,6 +2481,9 @@ def cmd_burst(a):
 
             if act == "next_round":
                 new_round += 1
+                if status.get("light") is True:
+                    # Two rounds that were not clean, or past the light limits: full from here on.
+                    lightlib.decide(run_dir, status)
                 if dec.get("lane") == "verify":
                     lane_arg = "none"
                     ev = "next_round %d (verify): %s -> %s" % (new_round, prev_stage, to_stage)

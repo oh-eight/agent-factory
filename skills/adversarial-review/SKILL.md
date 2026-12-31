@@ -104,7 +104,7 @@ and decides who runs:
   `negative` claims go to every configured persona with `[3, 6]` attempts
   across non-UX types. A persona with no claim is not in the map and is not
   spawned. On a light run (`status.json.light`) ux claims go to the fuzzer
-  and there is no stranger. `personas: null` (`verify.partition: false`) → every persona in
+  and there is no stranger, whatever the tier. `personas: null` (`verify.partition: false`) → every persona in
   config `personas`, each with `targets: all`. A claim in the plan's
   `scripted` list is in nobody's list: its `check:` covers its whole bound
   (`cover: exhaustive` in the spec), passes at this head and was seen

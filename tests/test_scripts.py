@@ -7011,6 +7011,49 @@ class LightTest(Base):
         self.assertEqual(light.get("attacker"), ["C2"], "negative claims get the attacker at standard rigor")
 
 
+    def test_an_explicit_rigor_wins_over_the_light_path(self):
+        for tier in ("standard", "strict"):
+            self.status(light=None, rigor=tier)
+            self.assertEqual(self.decide(), "full: rigor " + tier)
+        self.status(light=None, overrides={"rigor": "lean"})
+        self.assertEqual(self.decide(), "light")
+        self.assertFalse(self.json("plan", 1)["rigor_settings"]["mutation"], "an explicit lean skips mutation")
+
+    def test_a_light_run_is_lean_but_keeps_mutation_and_its_burn_in(self):
+        spec = os.path.join(self.run_dir, "spec.md")
+        self.configure({"light": {"burn_in_runs": 3}})
+        self.status(light=True)
+        plan = self.json("plan", 1)
+        self.assertEqual((plan["rigor"], plan["steps"]["mutation"]), ("lean", True))
+        self.assertEqual((plan["rigor_settings"]["mutation"], plan["rigor_settings"]["burn_in_runs"]), (True, 3))
+        self.configure({"mutation": False})
+        self.assertFalse(self.json("plan", 1)["steps"]["mutation"], "turned off by hand stays off")
+        self.configure({})
+        self.status(light=False)
+        self.assertEqual(self.json("plan", 1)["rigor"], "standard", "a run that turned full is not lean again")
+        write(spec, SPEC)
+
+    def test_a_new_round_turns_a_light_run_full_in_the_same_transition(self):
+        for n in (1, 2):
+            write(os.path.join(self.v, "round-%d.md" % n),
+                  "# Verification round %d\nstarted: x finished: y\nverdict: FINDINGS\n\n## Findings\n" % n)
+        self.status(light=True, stage="verify", round=2, lane="spec")
+        code, out, err = run_script("clock.py", "burst", "--run", self.run_dir, "--apply", "--no-fetch")
+        self.assertEqual(code, 0, out + err)
+        st = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        self.assertEqual((st["round"], st["stage"], st["light"]), (3, "prepare", False))
+        self.assertIn("light off: 2 rounds not clean", [h["event"] for h in st["history"]])
+
+    def test_a_train_child_is_found_when_its_key_is_not_its_directory(self):
+        write(os.path.join(self.run_dir, "train.json"), json.dumps({"children": [{"key": "own/repo#3"}]}))
+        write(os.path.join(os.path.dirname(self.run_dir), "repo-3", "status.json"),
+              json.dumps({"key": "own/repo#3", "mode": "code", "stage": "escalated", "round": 1}))
+        self.status()
+        code, out, err = run_script("clock.py", "decide", "--run", self.run_dir, "--no-fetch")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(json.loads(out)["blockers"], ["escalated child: own/repo#3"])
+
+
 class VersionTest(Base):
     def setUp(self):
         super().setUp()
