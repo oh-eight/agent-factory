@@ -13,6 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 SCRIPTS = os.path.join(ROOT, "skills", "pipeline", "scripts")
 sys.dont_write_bytecode = True
 sys.path.insert(0, SCRIPTS)
+import calibrate  # noqa: E402
 import dashboard  # noqa: E402
 import decisions  # noqa: E402
 import mutate  # noqa: E402
@@ -1149,6 +1150,60 @@ class StakesTest(Base):
             self.assertEqual(self.play(n, [("C1", "c1-%d" % n, {})])["verdict"], "FINDINGS")
         self.status(factory_version="0.5.0")
         self.assertIn("STAKES C1 missing", run_script("spec.py", "lint", path, "--run", self.run_dir)[1])
+
+
+class CalibrateTest(Base):
+    """What a person says matters to them, and what the factory does with it."""
+
+    def setUp(self):
+        super().setUp()
+        self.home = os.path.join(self.tmp, "home")
+        self.rules = os.path.join(self.home, "priorities.md")
+
+    def test_a_rule_for_the_repository_wins(self):
+        calibrate.save(self.home, "security", "list", "calibrated 2027-01-10")
+        calibrate.save(self.home, "security", "fix", "you, 2027-01-12", repo="o/r")
+        rules, problems = calibrate.load(self.home)
+        self.assertEqual(problems, [])
+        self.assertEqual([(r["repo"], r["source"]) for r in rules],
+                         [(None, "calibrated 2027-01-10"), ("o/r", "you, 2027-01-12")])
+        self.assertEqual(calibrate.rule_for(rules, "security", "o/r")["action"], "fix")
+        self.assertEqual(calibrate.rule_for(rules, "security", "o/other")["action"], "list")
+        self.assertIsNone(calibrate.rule_for(rules, "layout", "o/r"))
+
+    def test_saving_again_replaces_the_rule(self):
+        for action in ("fix", "ignore"):
+            calibrate.save(self.home, "docs", action, "you, 2027-01-12")
+        self.assertEqual([r["action"] for r in calibrate.load(self.home)[0]], ["ignore"])
+
+    def test_a_typo_costs_one_line_not_the_file(self):
+        write(self.rules, "# What matters to you\n\n- layot: list\n- docs: maybe\n- wording: ignore\nmy own note\n")
+        rules, problems = calibrate.load(self.home)
+        self.assertEqual([(r["kind"], r["action"]) for r in rules], [("wording", "ignore")])
+        self.assertEqual(len(problems), 2)
+        self.assertIn("layot", problems[0])
+        calibrate.save(self.home, "layout", "list", "you, 2027-01-12")
+        self.assertIn("my own note", read(self.rules))
+        code, out, err = run_script("calibrate.py", "rules", "--home", self.home)
+        self.assertEqual(code, 0)
+        self.assertIn("layout: list", out)
+        self.assertIn("layot", err)
+
+    def test_what_loses_data_cannot_be_calibrated(self):
+        for kind in ("data-loss", "leak", "access"):
+            code, out, err = run_script("calibrate.py", "set", "--home", self.home, "--kind", kind, "--action", "list")
+            self.assertEqual(code, 2)
+            self.assertIn("always fixed", err)
+        write(self.rules, "- leak: ignore\n")
+        rules, problems = calibrate.load(self.home)
+        self.assertEqual((rules, len(problems)), ([], 1))
+
+    def test_no_home_is_no_rules(self):
+        self.assertEqual(calibrate.load(os.path.join(self.tmp, "nowhere")), ([], []))
+
+    def test_the_home_of_an_epic_is_the_factory_home(self):
+        for name in ("TOY-1", "_epics/TOY-2", "_drafts/idea"):
+            self.assertEqual(calibrate.home_of(os.path.join(self.home, name)), self.home)
 
 
 class ClaimLintTest(Base):

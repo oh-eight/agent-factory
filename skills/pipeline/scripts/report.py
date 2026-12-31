@@ -109,10 +109,7 @@ class Run:
         return load_json(os.path.join(self.dir, "status.json"), {}).get("light") is True
 
     def config(self):
-        parent = os.path.dirname(self.dir)
-        if os.path.basename(parent) in ("_epics", "_drafts"):
-            parent = os.path.dirname(parent)
-        return load_json(os.path.join(parent, "config.json"), {})
+        return load_json(os.path.join(speclib.home_of(self.dir), "config.json"), {})
 
     def status(self):
         return load_json(os.path.join(self.dir, "status.json"), {})

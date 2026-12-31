@@ -159,11 +159,14 @@ def repo_name(status):
     return repo.get("remote") if isinstance(repo, dict) else None
 
 
-def run_config(run_dir):
+def home_of(run_dir):
+    """The factory home a run directory is in."""
     parent = os.path.dirname(os.path.abspath(run_dir))
-    if os.path.basename(parent) in ("_epics", "_drafts"):
-        parent = os.path.dirname(parent)
-    return load_json(os.path.join(parent, "config.json"), {})
+    return os.path.dirname(parent) if os.path.basename(parent) in ("_epics", "_drafts") else parent
+
+
+def run_config(run_dir):
+    return load_json(os.path.join(home_of(run_dir), "config.json"), {})
 
 
 def run_stakes(run_dir, claims, status=None, config=None):
