@@ -6872,12 +6872,16 @@ class WaveCRolloutMergeResilienceTest(Base):
             branch={"name": "feat-s1", "pushed_sha": "aaaa1111"},
             pr={"number": 201, "url": "https://example.test/pull/201", "draft": False,
                 "ready_at": "2026-01-01T01:05:00Z", "merged_sha": "bbbb2222"},
+            costs={"spawns": 42, "by_stage": {}, "wall_minutes": 90},
             instructions=["proceed with approach B"],
             gates=[],
         )
         b_esc_res = self.clock_json("burst", "--run", self.run_dir, "--apply", "--now", "2026-01-01T02:20:00Z")
-        self.assertEqual(b_esc_res["stopped_on"], "resume_from_escalation")
-        self.assertEqual(json.loads(read(os.path.join(self.run_dir, "status.json")))["slice"], "S2")
+        self.assertEqual((b_esc_res["final_stage"], b_esc_res["stopped_on"]), ("nurse", "wait_nurse"))
+        st_esc_after = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        self.assertEqual(st_esc_after["slice"], "S2")
+        self.assertEqual(st_esc_after["costs"]["baseline_spawns"], 42)
+        self.assertEqual(clock.unapplied_instructions(st_esc_after), ["proceed with approach B"])
         os.remove(os.path.join(self.run_dir, "slices.json"))
 
         # Final merge with no remaining slices advances even from a non-merge gate:

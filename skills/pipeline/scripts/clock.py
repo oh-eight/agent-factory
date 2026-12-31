@@ -1250,21 +1250,6 @@ def has_green_nurse_after_ready(run_dir, ready_dt, want_head):
     return False
 
 
-def has_review_pass_after_ready(run_dir, ready_dt):
-    log_path = os.path.join(run_dir, "nurse", "log.md")
-    if not os.path.exists(log_path):
-        return False
-    pat = re.compile(r"^(\S+)\s+review\s+pass=\d+\b", re.I)
-    for line in read_text(log_path).split("\n"):
-        m = pat.match(line.strip())
-        if not m:
-            continue
-        log_dt = parse_ts(m.group(1))
-        if log_dt is not None and ready_dt is not None and log_dt >= ready_dt:
-            return True
-    return False
-
-
 def is_ci_actively_pending(run_dir, status):
     """True when CI is actively running/retrying for the current head so rebase should hold."""
     nurse_obj = as_dict(status.get("nurse"))
@@ -1649,6 +1634,14 @@ def decide_state(run_dir, status, config, repo_override=None, approvals=None,
                     for h in history[last_esc + 1:]
                 )
         if has_esc_answer:
+            if as_dict(status.get("pr")).get("merged_sha"):
+                rem_esc = remaining_unmerged_slices_for_run(run_dir, status)
+                if rem_esc:
+                    esc_target = "nurse" if rem_esc[0].get("pr_number") is not None else "pr"
+                    return make_decision(
+                        stage, "resume", esc_target,
+                        "escalation answered; resuming remaining slices", lane=None,
+                    )
             return make_decision(stage, "resume_from_escalation", "prepare",
                                  "new instruction after escalation", lane="spec")
         return make_decision(stage, "wait_human", "escalated", "waiting on escalation answer",
@@ -1936,13 +1929,7 @@ def decide_state(run_dir, status, config, repo_override=None, approvals=None,
                 if "checked_at" in review_obj and review_obj.get("checked_at") is not None:
                     seen_after_ready = checked_dt is not None and ready_dt is not None and checked_dt >= ready_dt
                 else:
-                    seen_after_ready = (
-                        ready_dt is not None
-                        and (
-                            has_review_pass_after_ready(run_dir, ready_dt)
-                            or (last_seen_dt is not None and last_seen_dt >= ready_dt)
-                        )
-                    )
+                    seen_after_ready = last_seen_dt is not None and ready_dt is not None and last_seen_dt >= ready_dt
                 if rdec == "APPROVED" or review_obj.get("approved") is True:
                     pass
                 elif rdec == "REVIEW_REQUIRED":
@@ -2504,6 +2491,10 @@ def cmd_burst(a):
                     pending_inst = unapplied_instructions_since(status, status.get("gate_instruction_cursor"))
                 else:
                     pending_inst = unapplied_instructions(status)
+                if prev_stage == "escalated":
+                    lane_arg = "none"
+                    if a.apply:
+                        _rebase_costs_in_place(run_dir, status, new_round)
                 for inst_txt in pending_inst:
                     if is_gate_control_instruction(inst_txt, pgate):
                         hist = status.setdefault("history", [])
@@ -2612,6 +2603,22 @@ def cmd_burst(a):
     return 0
 
 
+def _rebase_costs_in_place(run_dir, status, cur_round):
+    import contextlib
+    import io
+    import costs as costslib  # noqa: E402
+    spath = os.path.join(run_dir, "status.json")
+    pre_len = len(load_json(spath, {}).get("history") or [])
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        costslib.main(["rebase", "--run", run_dir, "--round", str(cur_round)])
+    disk_st = load_json(spath, {})
+    if isinstance(disk_st.get("costs"), dict):
+        status["costs"] = disk_st["costs"]
+    for h_new in (disk_st.get("history") or [])[pre_len:]:
+        status.setdefault("history", []).append(h_new)
+
+
 def cmd_go(a):
     """Pass the active gate, rebase and resume an escalated run, or reopen a stopped run."""
     run_dir = os.path.abspath(a.run)
@@ -2652,25 +2659,29 @@ def cmd_go(a):
         )
         persist_transition(run_dir, status, prev_stage, target, ts, ev_out)
     elif stage == "escalated":
-        import contextlib
-        import io
-        import costs as costslib  # noqa: E402
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            costslib.main(["rebase", "--run", run_dir, "--round", str(cur_round)])
-        status = load_json(spath, status)
+        _rebase_costs_in_place(run_dir, status, cur_round)
         if (
             as_dict(status.get("pr")).get("merged_sha")
             and remaining_unmerged_slices_for_run(run_dir, status)
         ):
+            for inst_txt in unapplied_instructions(status):
+                if is_gate_control_instruction(inst_txt, None):
+                    status.setdefault("history", []).append({"ts": ts, "event": "applied: " + inst_txt})
             repo_p = expand_path(as_dict(status.get("repo")).get("path"), run_dir)
-            _retarget_to_next_unmerged_slice(run_dir, status, repo_path=repo_p, persist_slices=True, now_ts=ts)
-        new_round = cur_round + 1
-        ev = "escalated go -> prepare round %d" % new_round
-        prev_stage, ev_out = apply_transition_in_memory(
-            status, "prepare", ts, event=ev, lane_arg="spec", pending_gate=None, round_arg=new_round,
-        )
-        persist_transition(run_dir, status, prev_stage, "prepare", ts, ev_out)
+            nxt_e = _retarget_to_next_unmerged_slice(run_dir, status, repo_path=repo_p, persist_slices=True, now_ts=ts)
+            esc_to = "nurse" if (nxt_e and nxt_e.get("pr_number") is not None) else "pr"
+            ev = "escalated go -> %s (slice %s)" % (esc_to, nxt_e.get("id") or "?" if nxt_e else "?")
+            prev_stage, ev_out = apply_transition_in_memory(
+                status, esc_to, ts, event=ev, lane_arg="none", pending_gate=None, round_arg=cur_round,
+            )
+            persist_transition(run_dir, status, prev_stage, esc_to, ts, ev_out)
+        else:
+            new_round = cur_round + 1
+            ev = "escalated go -> prepare round %d" % new_round
+            prev_stage, ev_out = apply_transition_in_memory(
+                status, "prepare", ts, event=ev, lane_arg="spec", pending_gate=None, round_arg=new_round,
+            )
+            persist_transition(run_dir, status, prev_stage, "prepare", ts, ev_out)
     elif stage == "stopped":
         reopen_to = _stopped_reopen_target(run_dir, status)
         if as_dict(status.get("pr")).get("merged_sha") and remaining_unmerged_slices_for_run(run_dir, status):
