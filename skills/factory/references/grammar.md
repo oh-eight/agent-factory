@@ -63,5 +63,6 @@ they can. Conventions the stages understand without judgement:
 | `repo <path>` | repository to use for this run |
 | `base <branch>` | base branch |
 | `skip <role>` | do not run that role this round (verifiers cannot be skipped) |
+| `fix F-2-3` | the next stage fixes that listed problem; also counts as a sign of what matters to the person (`calibrate.py`) |
 | `answer: <text>` | the answer to an escalation question |
 | anything else | read by the next stage as guidance; recorded in `history[]` as `applied:` when honoured |

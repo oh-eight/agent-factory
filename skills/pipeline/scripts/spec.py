@@ -361,6 +361,8 @@ def person_change(run_dir, cid, stakes=None, why=None):
         round_n=status.get("round"),
         question="How much does %s matter?" % cid if stakes else
         "Keep %s, which the ticket does not ask for?" % cid, choice=stakes or "drop it", why=why)
+    import calibrate  # it imports this module
+    calibrate.noticed(run_dir, "stakes" if stakes else "drop", cid, {"high": "fix", "medium": "fix-once"}.get(stakes, "list"))
     return "%s stakes %s" % (cid, stakes) if stakes else "%s dropped" % cid
 
 
@@ -369,10 +371,21 @@ CLAIM_INSTRUCTION = re.compile(
     re.I | re.S)
 
 
+FIX_INSTRUCTION = re.compile(r"^fix\s+(F-\d+-(?:[\w-]+-)?\d+)\b", re.I)
+
+
 def apply_instructions(run_dir, texts):
-    """The instructions among `texts` that change one claim, applied to spec.md; the ones that took effect."""
+    """The instructions among `texts` that change one claim, applied to spec.md; the ones that took effect.
+
+    `fix F-2-3` is for the next stage, so it is not among them; what it says about the person is recorded."""
     done = []
     for text in texts:
+        m = FIX_INSTRUCTION.match(text.strip())
+        if m:
+            import calibrate  # it imports this module
+            ref = "F" + m.group(1)[1:]
+            calibrate.noticed(run_dir, "fix", ref, "fix-once", finding=ref)
+            continue
         m = CLAIM_INSTRUCTION.match(text.strip())
         if m and person_change(run_dir, (m.group("drop") or m.group("c")).upper(),
                                (m.group("s") or "").lower() or None, (m.group("why") or "").strip() or None):

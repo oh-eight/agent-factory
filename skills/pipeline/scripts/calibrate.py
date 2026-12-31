@@ -7,6 +7,8 @@
     calibrate.py understand --answers <file>
     calibrate.py save --home <factory home> --rules <file>
 
+    calibrate.py signal --run <run dir> --did review --finding F-2-3 --wants <action>
+
 `sample` prints up to eight problems to ask about, from past runs and then from
 the examples; `understand` turns the answers ([{kind, answer: fix|list|ignore,
 high}]) into rules without saving them; `save` writes rules the person agreed to.
@@ -122,14 +124,19 @@ def warn(problems):
         print("calibrate.py: ignored " + p, file=sys.stderr)
 
 
+def rounds_of(run_dir):
+    """The numbers of a run's merged reports, newest first."""
+    names = [re.match(r"round-(\d+)\.md$", os.path.basename(p))
+             for p in glob.glob(os.path.join(glob.escape(run_dir), "verification", "round-*.md"))]
+    return sorted((int(m.group(1)) for m in names if m), reverse=True)
+
+
 def found_in(run_dir):
     """(when, problems) of one run, its newest round first; what no rule can cover is left out."""
     import report  # it imports this module
     key, status = os.path.basename(run_dir), speclib.load_json(os.path.join(run_dir, "status.json"), {})
     out, seen, when = [], set(), 0
-    rounds = [int(m.group(1)) for m in (re.match(r"round-(\d+)\.md$", os.path.basename(p))
-                                        for p in glob.glob(os.path.join(glob.escape(run_dir), "verification", "round-*.md"))) if m]
-    for n in sorted(rounds, reverse=True):
+    for n in rounds_of(run_dir):
         run = report.at(run_dir, n)
         titles = {c["id"]: c["title"] for c in run.claims}
         when = max(when, os.path.getmtime(run.merged()))
@@ -200,6 +207,71 @@ def understood(answers):
             for k, v in votes.items()]
 
 
+def newest_findings(run_dir):
+    """[(id, claim, kind)] of the newest round, the build reviewers' included."""
+    import report
+    rounds = rounds_of(run_dir)
+    if not rounds:
+        return []
+    run = report.at(run_dir, rounds[0])
+    rows = [(f["id"], f["fields"]) for f in report.parse_report(speclib.read(run.merged()))["findings"]]
+    rows += [(f["id"], f) for f in report.build_findings(run, run.n)]
+    return [(i, f.get("claim", "").strip(), None if report.always_fixed(f) else report.kind_of(f)) for i, f in rows]
+
+
+SIGNAL = ("ts", "run", "did", "ref", "kind", "wants")
+
+
+def signals(home):
+    """What the person did, oldest first; of several about the same thing in one run, the last."""
+    out = collections.OrderedDict()
+    try:
+        lines = speclib.read(os.path.join(home, "signals.jsonl")).split("\n")
+    except (OSError, ValueError):
+        return []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and all(isinstance(row.get(k), str) for k in SIGNAL):
+            key = tuple(row[k] for k in ("run", "did", "ref", "kind"))
+            out.pop(key, None)
+            out[key] = row
+    return list(out.values())
+
+
+def signal(run_dir, did, ref, wants, finding=None):
+    """Record what an action says about the kinds of problem it is about: those of a finding, or of all on a claim."""
+    home, run_dir = home_of(run_dir), os.path.abspath(run_dir)
+    kinds = []
+    for fid, claim, kind in newest_findings(run_dir):
+        if kind and kind not in kinds and (fid == finding if finding else claim == ref):
+            kinds.append(kind)
+    key, repo = os.path.basename(run_dir), speclib.repo_name(speclib.load_json(os.path.join(run_dir, "status.json"), {}))
+    known = {(r["run"], r["did"], r["ref"], r["kind"], r["wants"]) for r in signals(home)}
+    rows = [{"ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "run": key, "repo": repo,
+             "did": did, "ref": ref, "kind": k, "wants": wants} for k in kinds if (key, did, ref, k, wants) not in known]
+    if rows:
+        with open(os.path.join(home, "signals.jsonl"), "a", encoding="utf-8") as fh:
+            fh.write("".join(json.dumps(r) + "\n" for r in rows))
+    return len(rows)
+
+
+def noticed(run_dir, *args, **kw):
+    """signal() for the scripts that carry out the action: it never gets in their way."""
+    try:
+        return signal(run_dir, *args, **kw)
+    except Exception as e:
+        print("calibrate.py: signal not recorded: %s" % e, file=sys.stderr)
+        return 0
+
+
+def cmd_signal(a):
+    print("%d recorded" % signal(a.run, a.did, a.finding, a.wants, finding=a.finding))
+    return 0
+
+
 def cmd_sample(a):
     got = sample(a.home)
     print(json.dumps({"questions": got, "examples": not any(q["from"] for q in got)}, indent=1))
@@ -254,6 +326,12 @@ def main(argv=None):
     p.add_argument("--repo")
     p.add_argument("--source")
     p.set_defaults(fn=cmd_set)
+    p = sub.add_parser("signal")
+    p.add_argument("--run", required=True)
+    p.add_argument("--did", required=True, choices=("review", "fix"))
+    p.add_argument("--finding", required=True)
+    p.add_argument("--wants", required=True, choices=ACTIONS)
+    p.set_defaults(fn=cmd_signal)
     p = sub.add_parser("sample")
     p.add_argument("--home", required=True)
     p.set_defaults(fn=cmd_sample)

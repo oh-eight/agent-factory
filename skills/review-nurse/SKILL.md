@@ -135,6 +135,17 @@ resume command. The pipeline's valve applies when the round starts.
 line that rules the request out. Leave the thread open. Count it in
 `review.open_items`. Do not implement it, do not file a finding.
 
+**A comment about a listed problem.** When a comment says that a problem from
+the PR's "Open problems" or "Known limits" does not matter, or has to be fixed,
+also record it, whatever its class. Take the id of that problem from the newest
+`verification/round-N.md` or `build/round-N/findings.json`; when the comment
+does not clearly mean one of them, record nothing:
+
+```bash
+python3 ../pipeline/scripts/calibrate.py signal --run "$FACTORY_HOME/<KEY>" --did review \
+  --finding <id> --wants <list when it does not matter, fix-once when it has to be fixed>
+```
+
 ### 5. Changes-requested sweep
 
 If any `pr.reviews` entry since `last_seen` has state `changes_requested`:

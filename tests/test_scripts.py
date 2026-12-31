@@ -1396,6 +1396,136 @@ class CalibrateTest(Rounds):
         self.assertEqual(run_script("calibrate.py", "save", "--home", self.home, "--rules", path)[0], 2)
         self.assertFalse(os.path.exists(self.rules))
 
+    def signals(self):
+        return [(x["kind"], x["wants"], x["did"], x["ref"]) for x in calibrate.signals(self.home)]
+
+    def test_changed_stakes_say_what_the_person_thinks_of_the_problem(self):
+        self.play(1, [("C1", "c1-off", {"kind": "layout"})])
+        for _ in range(2):
+            speclib.apply_instructions(self.run_dir, ["stakes C1 low"])
+        self.assertEqual(self.signals(), [("layout", "list", "stakes", "C1")])
+        self.assertEqual(read(os.path.join(self.home, "signals.jsonl")).count("\n"), 1)
+        speclib.apply_instructions(self.run_dir, ["stakes C1 high"])
+        self.assertEqual(self.signals(), [("layout", "fix", "stakes", "C1")], "the last word counts")
+        speclib.apply_instructions(self.run_dir, ["stakes C1 medium"])
+        self.assertEqual(self.signals(), [("layout", "fix-once", "stakes", "C1")])
+
+    def test_a_claim_without_problems_gives_no_signal(self):
+        self.play(1, [("C1", "c1-old", {}), ("C2", "c2-leak", {"kind": "leak"})])
+        self.assertEqual(speclib.apply_instructions(self.run_dir, ["drop C3", "drop C1", "stakes C2 low"]),
+                         ["drop C3", "drop C1", "stakes C2 low"])
+        self.assertEqual(self.signals(), [])
+
+    def test_dropping_a_claim_is_a_signal(self):
+        self.play(1, [("C3", "c3-word", {"kind": "wording"})])
+        speclib.apply_instructions(self.run_dir, ["drop C3"])
+        self.assertEqual(self.signals(), [("wording", "list", "drop", "C3")])
+
+    def test_asking_for_a_listed_problem_is_a_signal_and_still_an_instruction(self):
+        self.stakes(C1="low")
+        self.play(1, [("C1", "c1-off", {"kind": "layout"})])
+        for _ in range(3):
+            self.assertEqual(speclib.apply_instructions(self.run_dir, ["fix f-1-1"]), [])
+        self.assertEqual(self.signals(), [("layout", "fix-once", "fix", "F-1-1")])
+        self.assertEqual(read(os.path.join(self.home, "signals.jsonl")).count("\n"), 1)
+        speclib.apply_instructions(self.run_dir, ["fix F-9-9", "fix the header"])
+        self.assertEqual(len(self.signals()), 1)
+
+    def test_a_review_comment_is_a_signal(self):
+        block = "### F-1-ux-1  fingerprint: c1-off\n- claim: C1  category: implementation-bug  kind: layout  severity: low\n- repro: x\n"
+        self.play(1, reviews={"ux.md": block})
+        args = ("signal", "--run", self.run_dir, "--did", "review", "--finding", "F-1-ux-1", "--wants")
+        self.assertEqual(run_script("calibrate.py", *args, "ignore")[0], 0)
+        self.assertEqual(self.signals(), [("layout", "ignore", "review", "F-1-ux-1")])
+        self.assertEqual(run_script("calibrate.py", *args, "perhaps")[0], 2)
+
+    def test_a_signal_that_cannot_be_written_never_stops_a_run(self):
+        self.play(1, [("C1", "c1-off", {"kind": "layout"})])
+        os.mkdir(os.path.join(self.home, "signals.jsonl"))
+        self.assertEqual(speclib.apply_instructions(self.run_dir, ["stakes C1 low"]), ["stakes C1 low"])
+        self.assertEqual(calibrate.signals(self.home), [])
+
+    def test_a_broken_signal_line_is_left_out(self):
+        self.play(1, [("C1", "c1-off", {"kind": "layout"})])
+        write(os.path.join(self.home, "signals.jsonl"), '{"half\n3\n{"run": "A-1"}\n')
+        speclib.apply_instructions(self.run_dir, ["stakes C1 low"])
+        self.assertEqual(len(self.signals()), 1)
+
+    def given(self, *rows):
+        """rows: (run, kind, wants), each a signal one minute after the one before."""
+        write(os.path.join(self.home, "signals.jsonl"), "".join(
+            json.dumps({"ts": "2027-01-10T10:%02d:00Z" % i, "run": run, "repo": "o/r", "did": "stakes",
+                        "ref": "C%d" % i, "kind": kind, "wants": wants}) + "\n" for i, (run, kind, wants) in enumerate(rows)))
+
+    def run_ok(self, *args):
+        code, out, err = run_script("calibrate.py", *args)
+        self.assertEqual(code, 0, out + err)
+        return out
+
+    def propose(self, run="TOY-1"):
+        return calibrate.propose(self.home, os.path.join(self.home, run))
+
+    def test_two_runs_that_agree_make_a_proposal(self):
+        for rows, want in (([("A-1", "layout", "list")], None),
+                           ([("A-1", "layout", "list"), ("A-1", "layout", "list")], None),
+                           ([("A-1", "layout", "list"), ("A-2", "layout", "fix")], None),
+                           ([("A-1", "layout", "list"), ("A-2", "layout", "list")], ("layout", "list"))):
+            self.given(*rows)
+            got = self.propose()
+            self.assertEqual(got and (got["kind"], got["action"]), want, rows)
+        out = self.run_ok("propose", "--run", self.run_dir)
+        self.assertEqual(out, "Your rules may be out of date:\n  layout: no rule → list\n  because: A-1 stakes C0, A-2 stakes C1\n"
+                              "  /factory calibrate yes layout     /factory calibrate no layout\n")
+
+    def test_a_rule_that_already_says_so_is_not_proposed(self):
+        calibrate.save(self.home, "layout", "list", "calibrated 2027-01-01")
+        self.given(("A-1", "layout", "list"), ("A-2", "layout", "list"))
+        self.assertIsNone(self.propose())
+        self.assertEqual(self.run_ok("propose", "--run", self.run_dir), "")
+
+    def test_what_happened_before_the_rule_does_not_argue_with_it(self):
+        self.given(("A-1", "layout", "list"), ("A-2", "layout", "list"))
+        calibrate.save(self.home, "layout", "fix", "calibrated 2027-01-11")
+        self.assertIsNone(self.propose())
+        calibrate.save(self.home, "layout", "fix", "calibrated 2027-01-09")
+        self.assertEqual((self.propose()["now"], self.propose()["action"]), ("fix", "list"))
+
+    def test_a_refused_rule_needs_new_evidence(self):
+        rows = [("A-1", "layout", "list"), ("A-2", "layout", "list")]
+        self.given(*rows)
+        self.propose()
+        self.run_ok("answer", "--home", self.home, "--kind", "layout", "--say", "no")
+        self.assertEqual(calibrate.load(self.home)[0], [])
+        self.assertIsNone(self.propose("TOY-2"))
+        self.given(*rows + [("A-3", "layout", "list")])
+        self.assertIsNone(self.propose(), "this run had its proposal")
+        self.assertEqual(self.propose("TOY-3")["action"], "list")
+
+    def test_one_proposal_per_run_and_nothing_without_a_yes(self):
+        self.given(*[(r, k, "list") for k in ("layout", "docs") for r in ("A-1", "A-2")])
+        first = self.propose()
+        self.assertEqual(self.propose(), first)
+        self.assertEqual(self.propose("TOY-2")["kind"], first["kind"], "an open one is shown again, not a second one")
+        self.assertEqual(calibrate.load(self.home)[0], [])
+        self.run_ok("answer", "--home", self.home, "--kind", first["kind"], "--say", "yes")
+        self.assertEqual([(r["kind"], r["action"]) for r in calibrate.load(self.home)[0]], [(first["kind"], "list")])
+        self.assertEqual(self.propose("TOY-3")["kind"], "docs")
+
+    def test_a_proposal_that_no_longer_holds_is_not_shown_again(self):
+        self.given(("A-1", "layout", "list"), ("A-2", "layout", "list"))
+        self.propose()
+        calibrate.save(self.home, "layout", "list", "you, 2027-01-11")
+        self.assertIsNone(self.propose("TOY-2"))
+        self.assertEqual(run_script("calibrate.py", "answer", "--home", self.home, "--kind", "layout", "--say", "no")[0], 2)
+
+    def test_a_repository_with_its_own_rule_gets_its_own_proposal(self):
+        calibrate.save(self.home, "layout", "list", "calibrated 2027-01-01")
+        calibrate.save(self.home, "layout", "fix", "you, 2027-01-02", repo="o/r")
+        self.given(("A-1", "layout", "ignore"), ("A-2", "layout", "ignore"))
+        self.assertEqual((self.propose()["repo"], self.propose()["now"]), ("o/r", "fix"))
+        self.run_ok("answer", "--home", self.home, "--kind", "layout", "--say", "yes")
+        self.assertEqual([(r["repo"], r["action"]) for r in calibrate.load(self.home)[0]], [(None, "list"), ("o/r", "ignore")])
+
 
 class ClaimLintTest(Base):
     """What a claim may say about where it comes from and what it may promise."""
