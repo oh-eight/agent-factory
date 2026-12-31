@@ -43,8 +43,8 @@ python3 .claude/skills/release-film/scripts/scaffold.py new X.Y.Z \
 
 This writes the film's title and credits scenes around one example scene,
 adds the changelog entry with the notes from `CHANGELOG.md`, updates the
-explainer's latest-release poster, film list and install command, and links
-the previous film to the new one. `--theme` picks the colours; by default
+explainer's latest-release button, poster, film list and install command and
+the guide's install command, and links the previous film to the new one. `--theme` picks the colours; by default
 the film takes the next theme after the previous one. `--force` rewrites a
 film that exists.
 
@@ -59,6 +59,11 @@ personal names. Then:
 ```bash
 python3 .claude/skills/release-film/scripts/scaffold.py check X.Y.Z
 ```
+
+`check` also fails while the explainer or the guide still names another
+version as the latest. If a release changes what the explainer or the guide
+says (a stage, a setting, a default, the dashboard), update that text too, and
+the homepage animation (`assets/loop3d.js`) when the loop itself changed.
 
 ## 5. Look at it
 

@@ -10,14 +10,15 @@
   - writes releases/vX.Y.Z.html from the template: a title scene, one example
     scene marked release-film:todo, and the closing credits;
   - adds the version's entry to changelog/index.html, notes and all;
-  - points the explainer's latest-release poster, film list and install
-    command at the new version;
+  - points the explainer's latest-release button, poster, film list and
+    install command, and the guide's install command, at the new version;
   - adds a "Next:" link to the previous film's credits.
 
 It writes the facts and the frame. The scenes in between are yours to write.
 
 `check` fails while the film still has a todo marker, a placeholder, a
-scene without a timeline entry, or a home path.
+scene without a timeline entry, or a home path. For the newest film it also
+fails while the explainer or the guide points at another version.
 
 Standard library only; python3 3.8 or newer.
 """
@@ -44,6 +45,14 @@ THEMES = [
 ]
 
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
+
+# Where the site names the latest version, besides the marked blocks: page,
+# what it is, and a pattern whose second group is the version.
+PINS = [
+    ("index.html", "the 'Watch the latest release' button", r'(href="releases/v)(\d+\.\d+\.\d+)(\.html">Watch the latest release)'),
+    ("index.html", "the install command", r"(git checkout v)(\d+\.\d+\.\d+)()"),
+    ("guide/index.html", "the install command", r"(git checkout v)(\d+\.\d+\.\d+)()"),
+]
 
 
 def die(msg):
@@ -221,8 +230,13 @@ def cmd_new(a):
         if f'href="releases/{v}.html">{v}</a>:' not in text:
             item = f'        <li><a href="releases/{v}.html">{v}</a>: {html.escape(a.title[:1].lower() + a.title[1:])}</li>\n'
             text = sub_once(text, r"(        <!-- release-film:list -->\n)", lambda m: m.group(1) + item, "the release-film:list marker")
-        text = re.sub(r"git checkout v\d+\.\d+\.\d+", f"git checkout {v}", text)
         ix.write_text(text, encoding="utf-8")
+        for page, what, pattern in PINS:
+            p = site / page
+            text, n = re.subn(pattern, lambda m: m.group(1) + version + m.group(3), p.read_text(encoding="utf-8"))
+            if not n:
+                die(f"could not find {what} in {p}")
+            p.write_text(text, encoding="utf-8")
 
         # 4. The previous film's credits.
         if prev_path:
@@ -234,7 +248,7 @@ def cmd_new(a):
                 prev_path.write_text(t, encoding="utf-8")
 
     print(f"wrote {out} (theme {name})")
-    print(f"updated {cl}" + (", index.html" if newest else "") + (f", {prev_path.name} credits" if newest and prev_path else ""))
+    print(f"updated {cl}" + (", index.html, guide/index.html" if newest else "") + (f", {prev_path.name} credits" if newest and prev_path else ""))
     print(f"next: write the scenes in {out}, then run: scaffold.py check {version}")
 
 
@@ -260,6 +274,12 @@ def cmd_check(a):
             problems.append(f"a scene without data-title: {m.group(0)}")
     if re.search(r"/Use" r"rs/|/home/", text):
         problems.append("a home path")
+    if not any(vkey(x) > vkey(version) for x in films(site)):
+        for page, what, pattern in PINS:
+            found = [m.group(2) for m in re.finditer(pattern, (site / page).read_text(encoding="utf-8"))]
+            if not found:
+                problems.append(f"{page}: could not find {what}")
+            problems += [f"{page}: {what} points at v{x}" for x in found if x != version]
     if problems:
         print("\n".join(f"check: {p}" for p in problems), file=sys.stderr)
         sys.exit(1)
