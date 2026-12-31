@@ -1,0 +1,103 @@
+{
+ "ticket": "Create an ACID toy database in Odin that supports transactions and four primitives: put, get, delete and scan.\n\nIt is one program in one repository and ships as one pull request. `make` builds `./toydb` and `make test` runs the tests; both already work on the empty program in the repository. Use only Odin's own core library.\n\n`./toydb <path>` opens the database stored in the single file at `<path>`, creating it when it is missing, then reads commands from standard input, one per line, and answers each on standard output before it reads the next. At the end of input it drops the transactions still open and exits 0. Several transactions can be open at the same time, each under a name the user picks:\n\n- `begin <tx>` answers `ok`\n- `put <tx> <key> <value>` answers `ok`\n- `get <tx> <key>` answers `value <value>`, or `none` when the key does not exist\n- `delete <tx> <key>` answers `ok`, also when the key does not exist\n- `scan <tx> <from> <to>` answers one `row <key> <value>` line per key, from `<from>` up to but not including `<to>`, in byte order, then `end`\n- `commit <tx>` answers `ok`, or `conflict` when the transaction cannot be committed\n- `abort <tx>` answers `ok`\n\nA transaction name or key is 1 to 256 bytes with no spaces. A value is the rest of the line after one space: 1 to 65536 bytes, and it may contain spaces. After commit, conflict or abort the name is free to use again.\n\nAcceptance criteria:\n\n1. The four primitives work inside a transaction as described above. A transaction sees its own writes.\n2. Atomic: a commit applies all of a transaction's writes or none of them. An abort, a conflict, the end of input or a crash before the commit leaves no trace of it.\n3. Isolated: every read in a transaction sees the database as it was at its begin, plus its own writes. The transactions that commit leave the database, and saw the data, as if they had run one at a time in some order; one that cannot fit such an order gets `conflict` at commit. Transactions that touch different data, and transactions that only read, never get `conflict`.\n4. Durable: once commit answers `ok`, the data survives killing the process at any moment, and a power cut.\n5. Damaged files: when the end of the file was cut off in the middle of a write, opening it keeps every complete commit, drops the incomplete one, and new commits work. When earlier data is damaged, opening prints an error on standard error and exits 1 without changing the file; it never returns wrong data or silently loses commits.\n6. Misuse is safe: an unknown command, wrong arguments, an unknown transaction, or a begin for a name already open answers one line starting with `error ` and changes nothing, and the program carries on. Opening a file that another running toydb has open prints an error on standard error and exits 1, and the first one is not affected. A wrong command line prints the usage on standard error and exits 2.\n\nOut of scope: a network server, SQL, access from several processes at once, shrinking the file, and Windows.",
+ "versions": {
+  "before": {
+   "ref": "014e397",
+   "stage": "gated",
+   "history": [
+    "created from /factory",
+    "transition in_progress",
+    "transition in_progress",
+    "light off: size M",
+    "verify round 1 FINDINGS scope=full fail=2 unverifiable=0 loop=1 deferred=1 notes=0 lane=fix",
+    "fix lane disputed F-1-1, rerouted to spec",
+    "verify round 2 CLEAN scope=delta fail=0 unverifiable=0 loop=0 deferred=1 notes=0 lane=null",
+    "gated: pr, needs a git remote"
+   ],
+   "claims_by_type": {
+    "functional": 8,
+    "negative": 7,
+    "security": 2,
+    "compat": 1
+   },
+   "spawns_by_stage": {
+    "prepare": 2,
+    "spec": 13,
+    "verify": 4
+   },
+   "models": {
+    "claude-opus-5-6": {
+     "cost": 24.110312999999994,
+     "in": 362,
+     "out": 395464,
+     "cache_read": 20185490,
+     "cache_write": 2265194
+    },
+    "claude-sonnet-5-6": {
+     "cost": 0.2396168,
+     "in": 12,
+     "out": 5660,
+     "cache_read": 249903,
+     "cache_write": 63201
+    }
+   },
+   "session_ok": true,
+   "bootstrap": {
+    "cost_usd": 0.77,
+    "wall_min": 0.9
+   }
+  },
+  "after": {
+   "ref": "654cc8c",
+   "stage": "gated",
+   "history": [
+    "created from /factory",
+    "transition in_progress skipped (offline)",
+    "light off: size M",
+    "spec round 1 done claims=19 built=19 inner=1/3",
+    "verify round 1 FINDINGS scope=full fail=3 unverifiable=0 loop=5 deferred=0 notes=2 lane=spec",
+    "round 2 lane=spec",
+    "spec round 2 done",
+    "verify round 2 FINDINGS scope=delta fail=2 unverifiable=0 loop=3 deferred=0 notes=0 lane=fix",
+    "round 3 lane=spec: F-2-3 needs the C14 bound changed",
+    "spec round 3 done",
+    "verify round 3 FINDINGS scope=delta fail=1 unverifiable=0 loop=1 deferred=0 notes=0 lane=fix",
+    "lane spec for round 4: F-3-1 is settled by the C14 bound, not by code",
+    "next_round 4 (spec): verify -> prepare",
+    "spec round 4 done",
+    "verify round 4 FINDINGS scope=delta fail=1 unverifiable=0 loop=1 deferred=0 notes=0 lane=fix",
+    "lane spec for round 5: F-4-1 is settled by the C14 bound, not by code",
+    "next_round 5 (spec): verify -> prepare",
+    "spec round 5 done",
+    "verify round 5 CLEAN scope=delta fail=0 unverifiable=0 loop=0 deferred=0 notes=0 lane=null",
+    "advance: verify -> pr",
+    "pr not opened: the repository has no remote URL; pr.md is ready; resume with /factory LOCAL-1 go"
+   ],
+   "claims_by_type": {
+    "functional": 10,
+    "negative": 5,
+    "security": 3,
+    "compat": 1
+   },
+   "spawns_by_stage": {
+    "prepare": 2,
+    "spec": 18,
+    "verify": 11
+   },
+   "models": {
+    "claude-opus-5-6": {
+     "cost": 40.330655199999995,
+     "in": 4622,
+     "out": 707602,
+     "cache_read": 34781786,
+     "cache_write": 3546730
+    }
+   },
+   "session_ok": true,
+   "bootstrap": {
+    "cost_usd": 0.83,
+    "wall_min": 0.9
+   }
+  }
+ }
+}

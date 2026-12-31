@@ -1,0 +1,93 @@
+[
+ {
+  "key": "before-1",
+  "version": "before",
+  "round": 1,
+  "verdict": "FINDINGS",
+  "scope": "full",
+  "claims": 18,
+  "fail": 2,
+  "attempts": 123,
+  "deferred": 1,
+  "findings": 2,
+  "personas": "fuzzer, fuzzer-2, attacker"
+ },
+ {
+  "key": "before-2",
+  "version": "before",
+  "round": 2,
+  "verdict": "CLEAN",
+  "scope": "delta",
+  "claims": 18,
+  "fail": 0,
+  "attempts": 12,
+  "deferred": 1,
+  "findings": 1,
+  "personas": "retest"
+ },
+ {
+  "key": "after-1",
+  "version": "after",
+  "round": 1,
+  "verdict": "FINDINGS",
+  "scope": "full",
+  "claims": 19,
+  "fail": 3,
+  "attempts": 120,
+  "deferred": 0,
+  "findings": 7,
+  "personas": "fuzzer, fuzzer-2, attacker"
+ },
+ {
+  "key": "after-2",
+  "version": "after",
+  "round": 2,
+  "verdict": "FINDINGS",
+  "scope": "delta",
+  "claims": 19,
+  "fail": 2,
+  "attempts": 46,
+  "deferred": 0,
+  "findings": 3,
+  "personas": "retest, attacker"
+ },
+ {
+  "key": "after-3",
+  "version": "after",
+  "round": 3,
+  "verdict": "FINDINGS",
+  "scope": "delta",
+  "claims": 19,
+  "fail": 1,
+  "attempts": 21,
+  "deferred": 0,
+  "findings": 1,
+  "personas": "retest, attacker"
+ },
+ {
+  "key": "after-4",
+  "version": "after",
+  "round": 4,
+  "verdict": "FINDINGS",
+  "scope": "delta",
+  "claims": 19,
+  "fail": 1,
+  "attempts": 12,
+  "deferred": 0,
+  "findings": 1,
+  "personas": "retest, attacker"
+ },
+ {
+  "key": "after-5",
+  "version": "after",
+  "round": 5,
+  "verdict": "CLEAN",
+  "scope": "delta",
+  "claims": 19,
+  "fail": 0,
+  "attempts": 12,
+  "deferred": 0,
+  "findings": 0,
+  "personas": "retest, attacker"
+ }
+]

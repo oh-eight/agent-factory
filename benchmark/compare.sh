@@ -36,8 +36,8 @@ side() {
 side before & side after & wait
 
 python3 -I "$HERE/collect.py" "$WORK" --out "$out" \
-  --ref "before=$(git -C "$REPO" rev-parse --short "$before")" \
-  --ref "after=$(git -C "$REPO" rev-parse --short "$after")" \
+  --ref "before=$(git -C "$REPO" rev-parse --short "$before^{commit}")" \
+  --ref "after=$(git -C "$REPO" rev-parse --short "$after^{commit}")" \
   --ticket "$ticket"
 for l in before after; do git -C "$REPO" worktree remove --force "$WORK/$l/factory"; done
 echo "results in $out; run dirs kept in $WORK"
