@@ -24,7 +24,7 @@ machine has. `/factory` writes that profile by discovery on first run.
 ```bash
 git clone <this repo> ~/projects/agent-factory
 cd ~/projects/agent-factory
-git checkout v0.6.0     # optional: pin a release (see Releases below)
+git checkout v0.6.1     # optional: pin a release (see Releases below)
 ./install.sh            # symlinks skills/* into every harness found
 ./install.sh --check    # version, and what is linked where
 ./install.sh --version
@@ -146,7 +146,16 @@ A claim comes from the ticket, from an acceptance criterion the factory
 assumed, or was added by an agent; the dashboard lists the added ones with the
 command that drops them. The factory asks you before it promises a limit on
 memory, time, size or load that the ticket doesn't state. With nobody to ask it
-promises nothing and says so in the PR. Details:
+promises nothing and says so in the PR.
+
+It promises only what the software can know. A bank file without a header
+doesn't say which column is the description, so a claim can't cover it: the
+app has to ask, refuse or warn there, never guess. When a claim breaks again
+after its fix, or a builder finds that it can't hold, the factory decides
+before it repairs anything: it makes the promise smaller, or keeps it and says
+why. It asks you only when your ticket wants that case and nobody can make it
+hold. Every such decision is in the PR under "Promises to check", in the
+final report and on the dashboard, with the command that changes it. Details:
 `skills/pipeline/references/spec-format.md`.
 
 ### What matters to you
@@ -165,8 +174,9 @@ edit:
 ```
 
 From then on a problem of that kind follows your rule instead of the table
-above. Reviewers never see your rules, so they still look for everything and
-report what they find. No rule reaches data loss, leaks, open access or a
+above. Your rules apply after everyone has looked and before anything is
+fixed. Reviewers never see them, or what they changed in an earlier round, so
+they still look for everything and report what they find. No rule reaches data loss, leaks, open access or a
 security problem of high severity: those are always fixed. A problem with
 a high-stakes claim is never hidden either: if you don't want it fixed, the PR
 lists it, and says it first unless it is minor. Only a missing test can be
@@ -374,7 +384,7 @@ Releases are git tags (`v0.2.0`) with a GitHub release, its notes taken from
 your clone, so the checked-out commit is the installed version:
 
 ```bash
-git fetch --tags && git checkout v0.6.0 && ./install.sh   # pin or upgrade
+git fetch --tags && git checkout v0.6.1 && ./install.sh   # pin or upgrade
 git checkout main && ./install.sh                          # follow main
 ```
 
