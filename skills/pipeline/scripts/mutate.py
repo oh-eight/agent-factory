@@ -272,6 +272,8 @@ def main(argv=None):
     ap.add_argument("--scratch", required=True, help="directory for the scratch worktrees")
     ap.add_argument("--out", required=True, help="JSON results")
     ap.add_argument("--md", help="also write the mutation.md shape here")
+    ap.add_argument("--commits", help="comma-separated: only mutate files these commits changed (the claims that are "
+                                      "worth it, from the verification plan)")
     ap.add_argument("--max", type=int, default=20, help="most mutants to run")
     ap.add_argument("--jobs", type=int, help="scratch worktrees used in parallel, each a full checkout "
                     "(default %d, or 1 when the repository has more than %d tracked files)" % (
@@ -298,6 +300,11 @@ def main(argv=None):
         print("cannot diff %s...HEAD" % a.since, file=sys.stderr)
         return 3
     cands = candidates(diff)
+    if a.commits:
+        listed = [git(repo, "show", "--name-only", "--format=", c.strip()) for c in a.commits.split(",") if c.strip()]
+        files = {f for code, names in listed if code == 0 for f in names.split("\n") if f}
+        if files:  # a commit nobody can find (squashed, rebased) must not hide the change from the mutants
+            cands = [c for c in cands if c["file"] in files]
     chosen = choose(cands, a.max)
     res = {"head": head, "since": a.since, "test_cmd": a.test_cmd, "mutants": [], "killed": 0, "survived": 0,
            "invalid": 0, "score": "n/a", "jobs": 0, "lines_total": len(cands),
