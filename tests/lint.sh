@@ -103,6 +103,15 @@ report_lines "argument placeholder in SKILL.md (write awk fields as \$(N))" \
 report_lines "dollar-digit in skill markdown (write awk fields as \$(N))" \
   "$(grep -nE '\$[0-9]' skills/*/references/*.md skills/*/agents/*.md 2>/dev/null)"
 
+# 10. Runs share one machine: skill text names no fixed scratch file in /tmp,
+#     and each place that builds a role's prompt puts the shell rules in it.
+report_lines "fixed file in /tmp (use the run directory or mktemp -d)" \
+  "$(grep -rnE '(^|[^A-Za-z0-9_$}/])/tmp/[A-Za-z0-9_.-]+' skills/ --include='*.md' 2>/dev/null)"
+for f in skills/pipeline/references/harness.md skills/spec-task/SKILL.md skills/adversarial-review/SKILL.md \
+  skills/prepare/SKILL.md skills/pr-sanity-check/SKILL.md; do
+  grep -q 'shell-rules\.md' "$f" || bad "$f: spawns a role without shell-rules.md"
+done
+
 if [ "$fail" -eq 0 ]; then
   echo "lint ok"
   exit 0
