@@ -103,7 +103,10 @@ script; the script adds zoom, the drawer, filters and live reload.
   each, `Open problems` and `Known limits`. "Verifier
   findings" are the defects of the latest report and `ledger.json`; they are
   not decisions.
-- Under all runs: `Factory defaults`, epics, gaps, lessons.
+- `Changed by your rules`: each problem whose triage one of the person's rules
+  changed, from `verification/rules-round-N.json`.
+- Under all runs: `What matters to you` (`priorities.md`, typos in it, and an open
+  proposal with the commands that answer it), `Factory defaults`, epics, gaps, lessons.
 
 Zoom, position, run, open node, open lists, filters and scroll position
 survive a reload (`sessionStorage`), the theme survives longer

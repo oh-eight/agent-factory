@@ -317,25 +317,33 @@ def propose(home, run_dir):
     return got
 
 
+def open_proposal(home):
+    """The proposal waiting for an answer, unless what the person did or said since took its reason away."""
+    now = {(d["kind"], d["repo"], d["action"]) for d in due(home)}
+    return next((p for p in proposals(home) if p["state"] == "open" and (p["kind"], p.get("repo"), p.get("action")) in now), None)
+
+
+def change(p):
+    return "%s: %s → %s%s" % (p["kind"], p.get("now") or "no rule", p["action"], " (%s only)" % p["repo"] if p.get("repo") else "")
+
+
 def cmd_propose(a):
     p = propose(home_of(a.run), a.run)
     if p:
-        print("\n".join(["Your rules may be out of date:", "  %s: %s → %s%s" % (
-            p["kind"], p["now"] or "no rule", p["action"], " (%s only)" % p["repo"] if p["repo"] else ""),
-            "  because: " + ", ".join(p["evidence"]),
+        print("\n".join(["Your rules may be out of date:", "  " + change(p), "  because: " + ", ".join(p["evidence"]),
             "  /factory calibrate yes %s     /factory calibrate no %s" % (p["kind"], p["kind"])]))
     return 0
 
 
 def cmd_answer(a):
-    all_ = proposals(a.home)
-    p = next((p for p in all_ if p.get("state") == "open" and p["kind"] == a.kind), None)
-    if not p or not any((d["kind"], d["repo"], d["action"]) == (p["kind"], p.get("repo"), p["action"]) for d in due(a.home)):
+    p = open_proposal(a.home)
+    if not p or p["kind"] != a.kind:
         raise ValueError("there is no open proposal for `%s`" % a.kind)
+    all_ = proposals(a.home)
     if a.say == "yes":
         save(a.home, p["kind"], p["action"], "from what you did, " + today(), p.get("repo"))
-    p["state"] = a.say
-    speclib.write_whole(proposals_path(a.home), json.dumps(all_, indent=1) + "\n")
+    speclib.write_whole(proposals_path(a.home), json.dumps(
+        [dict(o, state=a.say) if o == p else o for o in all_], indent=1) + "\n")
     print("%s: %s" % (p["kind"], p["action"] if a.say == "yes" else (p["now"] or "no rule") + ", as before"))
     return 0
 

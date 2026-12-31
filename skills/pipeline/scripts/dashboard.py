@@ -23,6 +23,7 @@ import webbrowser
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import calibrate  # noqa: E402
 import clock  # noqa: E402
 import costs  # noqa: E402
 import decisions as decisionlib  # noqa: E402
@@ -919,12 +920,32 @@ def collect_run(key, run_dir, config, front_door, now_str, now_dt):
         "findings": round_findings,
         "open_problems": problems,
         "known_limits": limits,
+        "by_rule": changed_by_rules(run_dir),
         "ledger": ledger_items,
         "gaps": [str(g) for g in _as_list(status.get("gaps"))],
         "last_event": str(last_hist.get("event") or ""),
         "last_ts": str(last_hist.get("ts") or ""),
         "artifacts": artifacts,
     }
+
+
+def changed_by_rules(run_dir):
+    """What the person's rules changed in this run, by round: [{id, claim, rule}]."""
+    out = []
+    for n in reversed(calibrate.rounds_of(run_dir)):
+        rows = load_json_safe(os.path.join(run_dir, "verification", "rules-round-%d.json" % n), [])
+        out += [{k: str(r.get(k) or "") for k in ("id", "claim", "rule")} for r in _as_list(rows) if isinstance(r, dict)]
+    return out
+
+
+def collect_priorities(home_dir, front_door):
+    rules, problems = calibrate.load(home_dir)
+    p = calibrate.open_proposal(home_dir)
+    return {"rules": [dict(r, text=calibrate.said(r)) for r in rules], "problems": problems,
+            "command": front_door + " calibrate",
+            "proposal": p and {"text": calibrate.change(p), "because": ", ".join(map(str, p["evidence"])),
+                               "yes": "%s calibrate yes %s" % (front_door, p["kind"]),
+                               "no": "%s calibrate no %s" % (front_door, p["kind"])}}
 
 
 def collect_state(home_dir, md_path, html_path, now_str=None):
@@ -1047,6 +1068,7 @@ def collect_state(home_dir, md_path, html_path, now_str=None):
             "fleet_spawns": fleet_spawns,
         },
         "needs_you": needs_you,
+        "priorities": collect_priorities(home_dir, front_door),
         "home_decisions": collect_home_decisions(home_dir, pending, front_door),
         "running": running,
         "waiting_on_others": waiting_others,
@@ -1134,6 +1156,19 @@ def _markdown_decisions(state):
     return out
 
 
+def _markdown_priorities(state):
+    p = state["priorities"]
+    changed = ["- %s %s: %s" % (r["key"], c["claim"], "%s %s" % (c["id"], c["rule"])) for r in state["runs"]
+               if r["stage"] not in ("done", "learn", "stopped") for c in r["by_rule"]]
+    if not (p["rules"] or p["problems"] or p["proposal"]):
+        return ["", "No rules yet for what matters to you: `%s` asks, in about two minutes." % p["command"]]
+    out = ["", "## What matters to you"] + ["- " + r["text"] for r in p["rules"]] + ["- not a rule: " + t for t in p["problems"]]
+    if p["proposal"]:
+        out += ["", "This may be out of date: %s, because of %s. `%s` or `%s`" % (
+            p["proposal"]["text"], p["proposal"]["because"], p["proposal"]["yes"], p["proposal"]["no"])]
+    return out + (["", "Changed by your rules:"] + changed if changed else [])
+
+
 def render_markdown(state):
     hb = state["heartbeat"]
     lines = [
@@ -1205,6 +1240,7 @@ def render_markdown(state):
             ))
 
     lines.extend(_markdown_decisions(state))
+    lines.extend(_markdown_priorities(state))
 
     if state["gaps"]:
         lines.extend(["", "## Gaps"])

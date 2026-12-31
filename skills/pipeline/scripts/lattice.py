@@ -443,6 +443,9 @@ def _sections(r):
         rows = r.get(key) or []
         out.append(_section(key.split("_")[0], title, _items([
             ("", "%s %s: %s" % (f["claim"], f["id"], f["observed"] or f["title"])) for f in rows]), "stage:verify stage:pr", len(rows)))
+    rows = r.get("by_rule") or []
+    out.append(_section("rules", "Changed by your rules", _items([
+        ("", "%s %s" % (c["claim"], "%s %s" % (c["id"], c["rule"]))) for c in rows]), "stage:verify", len(rows)))
     out.append(_section("waves", "Work packages", _items([
         ("wave:" + p["id"], "%s %s, wave %d, %s%s%s" % (
             p["id"], p["title"], p["parallel_group"], p["status"],
@@ -562,8 +565,22 @@ def _needs(state):
             esc(n["waiting_on"]), esc(n["question"]), command(n["resume_cmd"])) for n in state["needs_you"])
 
 
+def _priorities(p):
+    """What a kind of problem costs for this person, and the one change waiting for their answer."""
+    if not (p["rules"] or p["problems"] or p["proposal"]):
+        body = '<p class="soft">No rules yet. Two minutes of questions about real problems from your runs set them.</p>' + command(p["command"])
+    else:
+        body = _items([("", r["text"]) for r in p["rules"]])
+        body += "".join('<p class="soft">Not a rule: %s</p>' % esc(t) for t in p["problems"])
+        if p["proposal"]:
+            body += '<p class="ask">This may be out of date: %s</p><p class="soft">Because of %s.</p>%s%s' % (
+                esc(p["proposal"]["text"]), esc(p["proposal"]["because"]),
+                command(p["proposal"]["yes"], "Copy yes"), command(p["proposal"]["no"], "Copy no"))
+    return '<section class="block"><h3>What matters to you</h3>%s</section>' % body
+
+
 def _home(state):
-    out = []
+    out = [_priorities(state["priorities"])]
     if state["home_decisions"]:
         out.append('<section class="block"><h3>Factory defaults</h3><p class="soft">What setup and <code>config</code> decided for '
                    'every run.</p>%s</section>' % decision_list(state["home_decisions"]))

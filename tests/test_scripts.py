@@ -1528,6 +1528,48 @@ class CalibrateTest(Rounds):
         self.run_ok("answer", "--home", self.home, "--kind", "layout", "--say", "yes")
         self.assertEqual([(r["repo"], r["action"]) for r in calibrate.load(self.home)[0]], [(None, "list"), ("o/r", "ignore")])
 
+    def dashboard(self):
+        code, out, err = run_script("dashboard.py", "--home", self.home, "--now", "2027-01-12T10:00:00Z")
+        self.assertEqual(code, 0, out + err)
+        page = read(os.path.join(self.home, "_dashboard.html"))
+        return out, page[:page.index('<script id="factory-lattice-data"')]
+
+    def test_the_dashboard_shows_the_rules_and_what_they_changed(self):
+        self.rule("layout", "list")
+        self.play(1, [("C1", "c1-off", {"kind": "layout"})])
+        self.play(2, [])
+        for text in self.dashboard():
+            self.assertIn("What matters to you", text)
+            self.assertIn("layout: list", text)
+            self.assertIn("F-1-1 layout: list (without it: loop)", text)
+            self.assertNotIn("may be out of date", text)
+
+    def test_the_dashboard_without_rules_names_the_command_once(self):
+        self.play(1, [])
+        for text in self.dashboard():
+            self.assertEqual(len(re.findall("/factory calibrate", re.sub(r'data-copy="[^"]*"', "", text))), 1)
+            self.assertNotIn("Changed by your rules", text)
+
+    def test_the_dashboard_shows_typos_and_escapes_what_people_write(self):
+        self.play(1, [])
+        write(self.rules, "- layot: list\n- docs: list (<b>me</b>)\n")
+        md, page = self.dashboard()
+        self.assertIn("layot", md)
+        self.assertIn("layot", page)
+        self.assertNotIn("<b>me</b>", page)
+        self.assertIn("&lt;b&gt;me", page)
+
+    def test_the_dashboard_shows_an_open_proposal(self):
+        self.play(1, [])
+        self.given(("A-1", "layout", "list"), ("A-2", "layout", "list"))
+        self.propose()
+        for text in self.dashboard():
+            self.assertIn("layout: no rule → list", text)
+            self.assertIn("/factory calibrate yes layout", text)
+            self.assertIn("/factory calibrate no layout", text)
+        self.run_ok("answer", "--home", self.home, "--kind", "layout", "--say", "no")
+        self.assertNotIn("calibrate yes", self.dashboard()[1])
+
 
 class ClaimLintTest(Base):
     """What a claim may say about where it comes from and what it may promise."""
