@@ -24,13 +24,24 @@ wins when set.
 | `max_rounds` | 5 | verifier rounds per budget window |
 | `max_inner_passes` | 3 | builder fix passes inside one `spec-task` round |
 | `max_agent_spawns` | 60 | isolated role spawns (`Agent` and `session.spawn` calls) per budget window |
-| `max_wall_minutes` | 240 | active minutes from the first `prepare` to CLEAN, waits for a person left out |
+| `max_wall_minutes` | by size: S 40, M 60, L 90, XL 120; 240 with no size | active minutes from the first `prepare`, waits for a person left out |
 | `max_round_minutes` | 60 | target for one round's active minutes; reported, never trips the valve |
 | `max_cost_usd` | 0 | USD spend cap per budget window (`0` disables the cap; `> 0` trips the valve when exceeded) |
 
-Exceeding any budget except `max_round_minutes` (a target, not a valve)
-trips the valve (below, and `pipeline/SKILL.md`
-"Valve"): the run escalates with the checkpoint attached.
+## At a limit
+
+When the rounds, the time or the agents of a run are used up, what happens
+depends on what is still failing:
+
+- A high-stakes claim, or something nobody could judge → the valve stops the
+  run for a person.
+- Only medium ones → no more fix rounds. Triage leaves them `open`, the
+  verdict is OPEN, and the PR opens with them on top, waiting at the `merge`
+  gate. Such a PR is never called clean.
+- Nothing yet verified → what was built is still verified once, up to twice
+  the time budget.
+
+`max_inner_passes` and `max_cost_usd` always stop the run.
 
 ## Valve
 
@@ -46,14 +57,14 @@ JSON-encoded in ASCII.
 
 | # | Trips when | Reason |
 |---|---|---|
-| 1 | rounds in this window `>= max_rounds` | `max_rounds reached (N/M)` |
-| 2 | the same fingerprint in rounds N-1 and N after a fix attempt: an entry of `verification/ledger.json` with `status: open` whose `rounds` holds both | `repeat open fingerprint "<fp>" in rounds N-1 and N` |
+| 1 | rounds in this window `>= max_rounds`, and more than medium findings loop | `max_rounds reached (N/M)` |
+| 2 | the same high-stakes fingerprint in rounds N-1 and N after a fix attempt: an entry of `verification/ledger.json` with `status: open` whose `rounds` holds both | `repeat open fingerprint "<fp>" in rounds N-1 and N` |
 | 3 | a `### F-` line of `nurse/ci-findings.md` in a `# CI findings round R` section with R = N-1 or N whose `repeat-of:` is set and not `none` (a line before any such heading belongs to no round and is ignored) | `repeat CI finding "<fp>" in round R` |
 | 4 | rounds N-1 and N are both `BLOCKED`, or both `INVALID` | `two consecutive BLOCKED rounds (N-1, N)` |
 | 5 | a builder report of round N has a line under `## Decisions needed` that is not blank or `none` | `builder reported decisions needed` |
-| 6 | a budget is exceeded | `spawns U > L`, `wall_minutes U > L`, `inner_passes U > L`, `cost_usd U > L` |
+| 6 | a budget is exceeded, as "At a limit" says | `spawns U > L`, `wall_minutes U > L`, `inner_passes U > L`, `cost_usd U > L` |
 
-1 to 4 apply only to a round that did not come back CLEAN. 5 and 6 are
+1 to 4 apply only to a round that came back FINDINGS, BLOCKED or INVALID. 5 and 6 are
 checked before a verification round is spawned as well. A `summary.md` that
 says `outcome: blocked` escalates on its own, before the valve.
 
@@ -63,7 +74,8 @@ raise; the pipeline writes it only from an `answer:` instruction a human
 typed as `<front door> KEY <text>`, never from a dedupe or chat-intake
 brief, a `sanity:` line or a stage agent). A per-run value above twice the
 `config.json` value (or the default when config has none) counts as twice
-that value; going further needs a `config.json` edit. `costs.py checkpoint`
+that value (for time without a config value: twice 240); going further needs a
+`config.json` edit. `costs.py checkpoint`
 and the dashboard use the same limits. Used amounts, each less its
 `baseline_*` in `status.json.costs` after a resume:
 

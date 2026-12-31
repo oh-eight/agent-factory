@@ -12,6 +12,9 @@ arguments in sum`. No trailing period, no conventional-commit prefix.
 ## Body
 
 ```markdown
+<What `report.py pr-notes` prints under "Open problems", first and unedited.
+Nothing when it prints none.>
+
 ### Problem
 
 <Who is affected, what goes wrong or is missing, why now. Two to four
@@ -21,13 +24,15 @@ sentences from intake.md. Link the evidence.>
 
 <What the change does about it and why this shape, from
 build/round-N/summary.md. Bullets only for independent parts. Name anything
-risky, flag-gated, or deliberately left out.>
+risky, flag-gated, or deliberately left out. Then the "Known limits" and "Not
+promised" parts of `report.py pr-notes`, when there are any.>
 
 ### Testing
 
 <Tests added (from qa.md), mutation survivors killed (mutation.md), burn-in
 result, and one line: "Adversarial verification round N: X claims, Y
-attempts across fuzzer, attacker and stranger, all passed." No file lists.>
+attempts, all passed." With open problems it says how many claims passed and how
+many did not, and never "all passed" or "clean". No file lists.>
 
 ### Context
 

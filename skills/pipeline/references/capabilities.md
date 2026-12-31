@@ -76,9 +76,8 @@ Rules for skill authors:
   `$FACTORY_HOME` expanded) and returns `session_id`. Pass `model` from
   `governor.md` when the profile's `session` tool accepts a model override;
   omit it otherwise. `session.wait(session_id, timeout?)` blocks until the
-  child session reaches an idle or terminal state (or `timeout` expires;
-  poll `session.wait` or `session.status(session_id)` until terminal or idle
-  before reading the output file). `session.send(session_id, prompt)` sends a
+  child session reaches an idle or terminal state, or `timeout` expires (then
+  call it again; `harness.md`, "Waiting"). `session.send(session_id, prompt)` sends a
   follow-up prompt into an existing child session (used for `relint`
   re-prompts and missing-output retries), followed by `session.wait`.
 - `voice.polish` never changes headings or template structure; it rewrites
