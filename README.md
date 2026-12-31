@@ -211,7 +211,7 @@ every run:
 | `split_pr.py` | splits a large diff into stacked pull requests |
 | `costs.py` | records agents, minutes and spend, and compares them with the budget |
 | `pain_points.py` | decides whether a finished run has anything to learn from |
-| `dashboard.py` | writes `_dashboard.md` and `_dashboard.html` (drawn by `lattice.py`), and keeps them current with `--watch` |
+| `dashboard.py` | writes `_dashboard.md` and `_dashboard.html` (drawn by `lattice.py`), and keeps them current with `--serve` or `--watch` |
 | `decisions.py` | keeps the ledger of what was decided in a run, by whom and why |
 | `check-status.sh` | checks `status.json` after every stage change |
 | `version.py` | stamps each run with the factory version, and stops one whose version changed incompatibly |
@@ -292,7 +292,8 @@ To follow runs live, keep this running in a second terminal; it stops by
 itself after an hour without changes:
 
 ```bash
-python3 skills/pipeline/scripts/dashboard.py --watch --open
+python3 skills/pipeline/scripts/dashboard.py --serve --open   # live, on 127.0.0.1:8765
+python3 skills/pipeline/scripts/dashboard.py --watch --open   # the same without a server
 ```
 
 Details: `skills/pipeline/references/dashboard.md`.

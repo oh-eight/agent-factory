@@ -29,6 +29,11 @@ problems are sorted as before.
   the final report proposes one rule. `/factory calibrate yes layout` accepts it.
 - The dashboard shows your rules, a line it could not read, the open proposal
   and which problems a rule changed.
+- `dashboard.py --serve --open` serves the dashboard on this machine and updates
+  the open page as soon as a run changes, without a reload. `--demo` shows it
+  with built-in example runs.
+- Each run on the dashboard has charts of its spend, active time, agents and
+  rounds. The page has seven colour themes and keyboard shortcuts.
 - `benchmark/replay_rules.py` shows what a finished run would have sent back
   under other rules, and how many of your corrections disagree with them.
 
