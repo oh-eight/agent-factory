@@ -53,9 +53,9 @@ def now():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def watch_command(run):
+def watch_command(home):
     """The command a person runs in another terminal to follow the runs of this home in a browser."""
-    home = os.path.dirname(os.path.abspath(run))
+    home = os.path.abspath(home)
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard.py")
     user = os.path.abspath(os.path.expanduser("~"))
     home, script = ("$HOME" + p[len(user):] if p.startswith(user + os.sep) else p for p in (home, script))
@@ -73,7 +73,7 @@ def cmd_check(a):
     if was is None:
         status["factory_version"] = cur
         write = True
-        lines.append("note: watch this run live: " + watch_command(a.run))
+        lines.append("note: watch this run live: " + watch_command(os.path.dirname(os.path.abspath(a.run))))
     elif was != cur:
         if a.accept:
             status["factory_version"] = cur

@@ -1,31 +1,49 @@
 #!/usr/bin/env python3
-"""Zero-token factory dashboard & interactive state lattice generator.
+"""Zero-token factory dashboard: reads $FACTORY_HOME, writes _dashboard.md and _dashboard.html.
 
-Reads $FACTORY_HOME and atomically writes _dashboard.md and _dashboard.html.
+    dashboard.py [--home DIR] [--json] [--tick]
+    dashboard.py [--home DIR] --watch [SECONDS] [--open] [--idle MINUTES]
+
+--watch renders again whenever the state changed, until Ctrl-C or --idle
+minutes without a change. It writes only its own files: _dashboard.md,
+_dashboard.html and _dashboard.rev.js, a one-line script an open page loads
+every few seconds to learn that a newer page exists.
+lattice.py turns the collected state into the HTML page.
 """
 import argparse
 import datetime
-import html
 import json
 import math
 import os
 import re
+import signal
 import sys
+import time
+import webbrowser
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import clock  # noqa: E402
 import costs  # noqa: E402
+import decisions as decisionlib  # noqa: E402
+import lattice  # noqa: E402
 import report  # noqa: E402
 import spec as speclib  # noqa: E402
+import version  # noqa: E402
 import waves  # noqa: E402
+
+try:
+    import fcntl
+except ImportError:  # not a POSIX system: two watchers of one home are then not noticed
+    fcntl = None
 
 LOCK_EXPIRE_SECONDS = 2 * 3600
 
 
 def write_whole(path, text):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8", errors="replace") as fh:
         fh.write(text)
     os.replace(tmp, path)
 
@@ -90,17 +108,6 @@ def portable_path(path):
         if ap.startswith(hnorm + os.sep):
             return "$HOME" + ap[len(hnorm):]
     return ap
-
-
-def safe_json_for_script(data):
-    raw = json.dumps(data, separators=(",", ":"))
-    return (
-        raw.replace("&", "\\u0026")
-        .replace("<", "\\u003c")
-        .replace(">", "\\u003e")
-        .replace("\u2028", "\\u2028")
-        .replace("\u2029", "\\u2029")
-    )
 
 
 def md_cell(text):
@@ -187,6 +194,168 @@ def parse_lessons(home_dir, config, last_view, seen_lessons=None):
     return learned[:10]
 
 
+def _squash(text):
+    """`auto_merge`, `auto merge` and `auto-merge` name the same config key."""
+    return re.sub(r"[^a-z0-9]+", "", str(text).lower())
+
+
+def _said_no_default(val):
+    return val is None or val is False or str(val).strip().lower() in ("", "none", "null", "no default", "n/a")
+
+
+def read_pending_question(raw, front_door, run_keys=()):
+    """One `pending_questions[]` entry in the shape of config-schema.md, whichever version wrote it; None when empty.
+
+    `command` always works: it is the entry's own command with a `<a|b>`
+    placeholder filled in when only one other answer is left, or one built from
+    the key and the options.
+    """
+    if not isinstance(raw, dict):
+        text = md_line(raw)
+        return {"key": "config", "ts": "", "question": text, "options": [], "default_taken": None, "note": "",
+                "command": "%s config <answer>" % front_door} if text else None
+    key = md_line(raw.get("key") or raw.get("id") or "config")
+    question = md_line(raw.get("question") or raw.get("text"))
+    if not question:
+        return None
+    default = next((raw[k] for k in ("default_taken", "guess", "default") if k in raw), None)
+    note = ""
+    m = re.search(r"\s*\(?\bDefault(?: taken)?:\s*(.+?)\)?\s*$", question, re.I)
+    if m:
+        said = m.group(1).strip()
+        value = re.split(r"[,;(]|\.(?:\s|$)|\s-\s", said, maxsplit=1)[0].strip()
+        question = question[:m.start()].strip() or question
+        if _said_no_default(default):
+            default, note = value, said[len(value):].strip(" ,;.()-")
+    default = None if _said_no_default(default) else ("yes" if default is True else md_line(default))
+    options = [md_line("yes" if o is True else "no" if o is False else o) for o in _as_list(raw.get("options"))]
+    command = md_line(raw.get("change") or raw.get("resume"))
+    slot = re.search(r"<([^<>|]+(?:\|[^<>|]+)+)>", command)
+    if slot and not options:
+        options = [o.strip() for o in slot.group(1).split("|")]
+    others = [o for o in options if o.lower() != (default or "").lower()]
+    answer = others[0] if default and len(others) == 1 else "<%s>" % "|".join(others or ["value"])
+    if key in run_keys:
+        command = command or '%s %s "<answer>"' % (front_door, key)
+    elif slot:
+        command = command[:slot.start()] + answer + command[slot.end():]
+    elif not command:
+        command = "%s config %s %s" % (front_door, key, answer)
+    return {"key": key, "ts": md_line(raw.get("ts")), "question": question, "options": options,
+            "default_taken": default, "note": note, "command": command}
+
+
+def md_line(val):
+    """One line of text safe to write as UTF-8; "" for None and for anything that is not a scalar."""
+    return "" if val is None or isinstance(val, (dict, list)) else decisionlib.clean(val)
+
+
+STAGE_NODE = {"config": "intake", "gated": "spur", "escalated": "spur", "stopped": "spur", "incident": "sentinel"}
+
+
+def _decision_nodes(row, packages, slices):
+    """The graph nodes a decision belongs to."""
+    nodes = ["stage:" + STAGE_NODE.get(row["stage"], row["stage"])] if row["stage"] else []
+    if row["topic"] in ("gate", "escalation"):
+        nodes.append("stage:spur")
+    if row["ref"] in packages:
+        nodes.append("wave:" + row["ref"])
+    if row["ref"] in slices:
+        nodes.append("slice:" + row["ref"])
+    elif row["stage"] == "nurse":
+        nodes += ["slice:" + s for s in slices]
+    return sorted(set(nodes), key=nodes.index)
+
+
+def _finish_decision(row, change=None):
+    """Add what the dashboard shows about a decision: a mark and the command that changes it."""
+    row.setdefault("derived", False)
+    row["mark"] = ("gap" if row["kind"] == "gap" else "none" if row["kind"] == "none"
+                   else "assumption" if row["assumed"] else "default" if row["by"] == "default" else "")
+    if row["kind"] != "decision" or row["superseded_by"]:
+        row["change"] = None
+    elif not row["change"] and row["mark"]:
+        row["change"] = change
+    return row
+
+
+def _derived(question, choice, stage, by, **kw):
+    row = {k: None for k in ("id", "round", "role", "why", "change", "ref", "topic", "supersedes", "superseded_by")}
+    row.update({"ts": "", "alternatives": [], "assumed": False, "kind": "decision", "question": question,
+                "choice": choice, "stage": stage, "by": by, "derived": True})
+    row.update(kw)
+    return row
+
+
+def older_decisions(run_dir, status, logged):
+    """What status.json and intake.md say about a run whose ledger is missing or has no line on a topic."""
+    topics = {r["topic"] for r in logged if r["kind"] in ("decision", "none")}
+    history = [h for h in _as_list(status.get("history")) if isinstance(h, dict)]
+    out = []
+    if "assumptions" not in topics and not any(r["assumed"] for r in logged):
+        for line in speclib.sections(read_text_safe(os.path.join(run_dir, "intake.md"))).get("Assumptions", []):
+            m = re.match(r"^\s*[-*]\s+(.+)$", line)
+            text = md_line(m.group(1)) if m else ""
+            if text and not re.match(r"^\(?none\b", text, re.I):
+                out.append(_derived("Assumed at intake", text, "intake", "agent", topic="assumptions", assumed=True))
+    size = md_line(_as_dict(status.get("ticket")).get("size"))
+    if size and "size" not in topics:
+        out.append(_derived("Ticket size?", size, "prepare", "agent", topic="size"))
+    if "light" not in topics:
+        for h in history:
+            m = re.match(r"^light (on|off)(?:: (.+))?$", md_line(h.get("event")))
+            if m:
+                out.append(_derived("Light or full run?", "light" if m.group(1) == "on" else "full", "prepare", "script",
+                                    role="light.py", topic="light", ts=md_line(h.get("ts")), why=m.group(2)))
+    if not any(r["by"] == "human" for r in logged):
+        applied = {md_line(h.get("event")).partition("applied: ")[2]: md_line(h.get("ts")) for h in history}
+        for text in map(md_line, _as_list(status.get("instructions"))):
+            if text:
+                out.append(_derived("Instruction from a person", text, "", "human", ts=applied.get(text, "")))
+    return out
+
+
+def collect_decisions(run_dir, status, front_door, key, packages, slices):
+    """Every decision of a run in the order it was taken; reminders (kind `asked`) are left out."""
+    logged, problems = decisionlib.read(run_dir)
+    open_run = status.get("stage") not in ("done", "learn")
+    rows = [r for r in logged if r["kind"] != "asked"]
+    for r in rows + older_decisions(run_dir, status, logged):
+        r["nodes"] = _decision_nodes(r, packages, slices)
+        about = r["id"] if r["id"] else re.sub(r'["`]', "'", r["choice"][:60]).rstrip(" .")
+        _finish_decision(r, '%s %s "%s: <what you want instead>"' % (front_door, key, about) if open_run else None)
+        if r["derived"]:
+            # Older facts carry no order of their own: put them before the first later line, or first when undated.
+            at = next((i for i, o in enumerate(rows) if not r["ts"] or (o["ts"] and o["ts"] > r["ts"])), len(rows))
+            while not r["ts"] and at < len(rows) and rows[at]["derived"] and not rows[at]["ts"]:
+                at += 1
+            rows.insert(at, r)
+    return rows, len(problems)
+
+
+def collect_home_decisions(home_dir, pending, front_door):
+    """What bootstrap and `config` decided, plus defaults only `pending_questions[]` knows about."""
+    rows = [r for r in decisionlib.read(home_dir)[0] if r["kind"] == "decision"]
+    known = {_squash(r["ref"]) for r in rows if r["ref"]}
+    by_key = {_squash(p["key"]): p for p in pending}
+    for r in rows:
+        p = by_key.get(_squash(r["ref"] or ""))
+        _finish_decision(r, p["command"] if p else
+                         "%s config %s <value>" % (front_door, r["ref"]) if r["ref"] else None)
+    for p in pending:
+        if p["default_taken"] is not None and _squash(p["key"]) not in known:
+            rows.append(_finish_decision(_derived(
+                p["question"], p["default_taken"], "config", "default", ref=p["key"], ts=p["ts"],
+                alternatives=[o for o in p["options"] if o.lower() != p["default_taken"].lower()],
+                why=p["note"] or None, change=p["command"])))
+    return rows
+
+
+def to_review(rows):
+    """Standing defaults, assumptions and gaps: what a person may want to look at."""
+    return [r for r in rows if r["mark"] in ("default", "assumption", "gap") and not r["superseded_by"]]
+
+
 def collect_epics(home_dir, runs_by_key, front_door):
     epics_dir = os.path.join(home_dir, "_epics")
     if not os.path.isdir(epics_dir):
@@ -232,6 +401,7 @@ def collect_epics(home_dir, runs_by_key, front_door):
             "running": running,
             "blocked": blocked,
             "gated": gated,
+            "decisions": collect_decisions(edir, estatus, front_door, ekey, (), ())[0],
         })
         if estatus.get("stage") == "gated" or estatus.get("pending_gate"):
             pg = estatus.get("pending_gate") or "ticket"
@@ -376,7 +546,7 @@ def collect_run(key, run_dir, config, front_door, now_str, now_dt):
                     "ticket": entry.get("ticket"),
                 })
 
-    latest_verdict = None
+    latest_verdict = verdict_round = None
     latest_coverage = ""
     latest_isolation = None
     round_findings = []
@@ -387,7 +557,7 @@ def collect_run(key, run_dir, config, front_door, now_str, now_dt):
             if m:
                 rnums.append(int(m.group(1)))
         if rnums:
-            ln = max(rnums)
+            ln = verdict_round = max(rnums)
             rtext = read_text_safe(os.path.join(vdir, "round-%d.md" % ln))
             if rtext:
                 parsed_rep = report.parse_report(rtext)
@@ -645,10 +815,13 @@ def collect_run(key, run_dir, config, front_door, now_str, now_dt):
         question = "Deploy anomaly detected during sentinel watch. Inspect or revert?"
         resume_cmd = "%s %s go" % (front_door, rkey)
 
+    decisions, damaged = collect_decisions(
+        run_dir, status, front_door, rkey, [p["id"] for p in wave_pkgs], [s["id"] for s in slices_list])
+
     artifacts = []
     for rel in ("status.json", "intake.md", "refine.md", "refine/thinness.json", "thinness.json",
                 "context.md", "spec.md", "waves.json", "split-plan.json", "slices.json",
-                "escalation.md", "pain_points.json", "pr.md", "sanity.md",
+                "decisions.jsonl", "escalation.md", "pain_points.json", "pr.md", "sanity.md",
                 "verification/ledger.json", "verification/soak.json"):
         fp_full = os.path.join(run_dir, *rel.split("/"))
         if os.path.exists(fp_full):
@@ -729,8 +902,11 @@ def collect_run(key, run_dir, config, front_door, now_str, now_dt):
             "rollout": rollout_summary,
         },
         "pain_points": pain_points_summary,
+        "decisions": decisions,
+        "decisions_damaged": damaged,
         "claims": claims,
         "verdict": latest_verdict,
+        "verdict_round": verdict_round,
         "isolation": latest_isolation,
         "coverage": latest_coverage,
         "findings": round_findings,
@@ -803,17 +979,12 @@ def collect_state(home_dir, md_path, html_path, now_str=None):
             running.append(r)
 
     needs_you.extend(epic_needs)
-    for pq in config.get("pending_questions") or []:
-        if isinstance(pq, dict):
-            qkey = str(pq.get("key") or "config")
-            qtxt = str(pq.get("question") or pq.get("text") or "")
-            qcmd = str(pq.get("resume") or ("%s config %s" % (front_door, qkey)))
-        else:
-            qkey = "config"
-            qtxt = str(pq)
-            qcmd = "%s config <answer>" % front_door
-        if qtxt:
-            needs_you.append({"key": qkey, "waiting_on": "pending question", "question": qtxt, "resume_cmd": qcmd})
+    pending = [p for p in (read_pending_question(raw, front_door, runs_by_key)
+                           for raw in _as_list(config.get("pending_questions"))) if p]
+    for p in pending:
+        if p["default_taken"] is None:  # with a default the factory goes on, so nobody has to answer
+            needs_you.append({"key": p["key"], "waiting_on": "pending question", "question": p["question"],
+                              "resume_cmd": p["command"]})
 
     # Aggregate gaps
     gaps = list(prof_info["gaps"])
@@ -843,6 +1014,7 @@ def collect_state(home_dir, md_path, html_path, now_str=None):
         "home": portable_path(home_dir),
         "md_path": portable_path(md_path),
         "html_path": portable_path(html_path),
+        "watch_command": version.watch_command(home_dir),
         "profile": profile_name,
         "harness": prof_info["harness"] or "",
         "front_door": front_door,
@@ -866,6 +1038,7 @@ def collect_state(home_dir, md_path, html_path, now_str=None):
             "fleet_spawns": fleet_spawns,
         },
         "needs_you": needs_you,
+        "home_decisions": collect_home_decisions(home_dir, pending, front_door),
         "running": running,
         "waiting_on_others": waiting_others,
         "epics": epics,
@@ -927,6 +1100,31 @@ def _format_pr_cell(r):
     return "–"
 
 
+MAX_MD_DECISIONS = 12
+
+
+def _markdown_decisions(state):
+    """Standing defaults, assumptions and gaps of the open runs and the home; the page has the whole ledger."""
+    rows = [("factory", d) for d in to_review(state["home_decisions"])]
+    for r in state["runs"]:
+        if r["stage"] not in ("done", "learn", "stopped"):
+            rows += [(r["key"], d) for d in to_review(r["decisions"])]
+    if not rows:
+        return []
+    out = ["", "## Defaults and assumptions", "| Key | Kind | Decision | Change |", "|---|---|---|---|"]
+    for key, d in rows[:MAX_MD_DECISIONS]:
+        text = ("nothing logged on %s in %s round %s" % (d["topic"], d["stage"], d["round"]) if d["mark"] == "gap"
+                else "%s %s" % (d["question"], d["choice"]) if d["question"].endswith("?")
+                else "%s: %s" % (d["question"], d["choice"]))
+        out.append("| %s | %s | %s | %s |" % (
+            md_cell(key), "not logged" if d["mark"] == "gap" else d["mark"], md_cell(text),
+            "`%s`" % md_cell(d["change"]) if d["change"] else "–"))
+    if len(rows) > MAX_MD_DECISIONS:
+        out.append("")
+        out.append("%d more in the HTML page." % (len(rows) - MAX_MD_DECISIONS))
+    return out
+
+
 def render_markdown(state):
     hb = state["heartbeat"]
     lines = [
@@ -934,6 +1132,7 @@ def render_markdown(state):
             state["generated_at"], state["profile"], hb["last_tick"], hb["loop"]
         ),
         "lattice: `%s`" % state["html_path"],
+        "live: `%s`" % state["watch_command"],
     ]
 
     if state["needs_you"]:
@@ -996,6 +1195,8 @@ def render_markdown(state):
                 md_cell(ep["key"]), ep["done"], ep["ready"], ep["running"], ep["blocked"], ep["gated"],
             ))
 
+    lines.extend(_markdown_decisions(state))
+
     if state["gaps"]:
         lines.extend(["", "## Gaps"])
         for g in state["gaps"]:
@@ -1028,866 +1229,159 @@ def render_markdown(state):
     return "\n".join(lines) + "\n"
 
 
-STAGE_ORDER = (
-    "intake", "refine", "prepare", "spec", "verify",
-    "pr", "nurse", "merge", "sentinel", "learn", "done",
-)
-
-
-def _esc(val):
-    return html.escape(str(val if val is not None else ""), quote=True)
-
-
-def _stage_rank(stage, guarded=None):
-    if stage in ("gated", "escalated", "stopped"):
-        ref = guarded or "verify"
-        return STAGE_ORDER.index(ref) if ref in STAGE_ORDER else 4
-    if stage == "incident":
-        return STAGE_ORDER.index("sentinel")
-    return STAGE_ORDER.index(stage) if stage in STAGE_ORDER else 2
-
-
-def _node_visual_state(node_stage, run):
-    cur = run["stage"]
-    if cur == "done":
-        if node_stage == "refine" and not run.get("refined"):
-            return "skipped"
-        return "done"
-    if node_stage == "refine" and not run.get("refined") and _stage_rank(cur) > 1:
-        return "skipped"
-    guarded = run["decision"].get("next_stage") if cur == "gated" else None
-    cur_idx = _stage_rank(cur, guarded=guarded)
-    n_idx = STAGE_ORDER.index(node_stage) if node_stage in STAGE_ORDER else 0
-    if cur in ("escalated", "incident") and n_idx == cur_idx:
-        return "alert"
-    if cur == "gated" and n_idx == cur_idx:
-        return "gated"
-    if n_idx < cur_idx:
-        return "done"
-    if n_idx == cur_idx:
-        return "active"
-    return "pending"
-
-
-def _svg_ring(cx, cy, radius, pct, label, cls=""):
-    circ = 2.0 * 3.14159265 * radius
-    clamped = max(0.0, min(100.0, float(pct)))
-    dash = round(circ * clamped / 100.0, 2)
-    gap = round(circ - dash, 2)
-    return (
-        '<g class="ring-grp %s">'
-        '<circle class="ring-bg" cx="%.1f" cy="%.1f" r="%.1f"/>'
-        '<circle class="ring-fg" cx="%.1f" cy="%.1f" r="%.1f" '
-        'stroke-dasharray="%.2f %.2f" transform="rotate(-90 %.1f %.1f)"/>'
-        '<text class="ring-lbl" x="%.1f" y="%.1f" text-anchor="middle">%s</text>'
-        '</g>'
-    ) % (cls, cx, cy, radius, cx, cy, radius, dash, gap, cx, cy, cx, cy + 3.0, _esc(label))
-
-
-def _svg_box_node(rkey, node_id, x, y, w, h, title, sub, vstate, aria):
-    cx = x + w / 2.0
-    parts = [
-        '<g class="lattice-node st-%s" tabindex="0" role="button" '
-        'data-run="%s" data-node="%s" aria-label="%s">' % (
-            _esc(vstate), _esc(rkey), _esc(node_id), _esc(aria)
-        ),
-        '<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="7"/>' % (x, y, w, h),
-        '<text class="nd-title" x="%.1f" y="%.1f" text-anchor="middle">%s</text>' % (
-            cx, y + (17 if sub else h / 2.0 + 4), _esc(title)
-        ),
-    ]
-    if sub:
-        parts.append(
-            '<text class="nd-sub" x="%.1f" y="%.1f" text-anchor="middle">%s</text>' % (
-                cx, y + 31, _esc(sub)
-            )
-        )
-    parts.append("</g>")
-    return "".join(parts)
-
-
-def _svg_edge(x1, y1, x2, y2, marker_id="arrow", cls="edge"):
-    mx = (x1 + x2) / 2.0
-    return '<path class="%s" d="M%.1f,%.1f C%.1f,%.1f %.1f,%.1f %.1f,%.1f" marker-end="url(#%s)"/>' % (
-        cls, x1, y1, mx, y1, mx, y2, x2, y2, marker_id
-    )
-
-
-def _render_empty_lattice_svg():
-    return (
-        '<svg class="lattice-svg" viewBox="0 0 1160 240" role="img" aria-label="Empty factory state lattice">'
-        '<polygon class="plate plate-plan" points="38,24 276,24 260,216 22,216"/>'
-        '<text class="plate-title" x="48" y="48">PLAN</text>'
-        '<polygon class="plate plate-build" points="304,24 692,24 676,216 288,216"/>'
-        '<text class="plate-title" x="316" y="48">BUILD &amp; VERIFY</text>'
-        '<polygon class="plate plate-ship" points="720,24 1144,24 1128,216 704,216"/>'
-        '<text class="plate-title" x="732" y="48">SHIP</text>'
-        '<text class="empty-svg-msg" x="580" y="130" text-anchor="middle">'
-        'No runs recorded in $FACTORY_HOME yet — start with your front door command.'
-        '</text>'
-        '</svg>'
-    )
-
-
-def _render_run_lattice_svg(r):
-    rkey = r["key"]
-    mid = "arr-" + re.sub(r"[^A-Za-z0-9_-]", "-", rkey)
-    out = [
-        '<svg class="lattice-svg" viewBox="0 0 1160 310" role="group" '
-        'aria-label="State lattice for %s">' % _esc(rkey),
-        '<defs><marker id="%s" viewBox="0 0 10 10" refX="8" refY="5" '
-        'markerWidth="6" markerHeight="6" orient="auto-start-reverse">'
-        '<path d="M 0 1 L 10 5 L 0 9 z" class="arrow-head"/></marker></defs>' % _esc(mid),
-        # Three sheared isometric / parallelogram stage plates
-        '<polygon class="plate plate-plan" points="42,28 278,28 260,290 24,290"/>',
-        '<text class="plate-title" x="52" y="50">PLAN</text>',
-        '<polygon class="plate plate-build" points="306,28 694,28 676,290 288,290"/>',
-        '<text class="plate-title" x="318" y="50">BUILD &amp; VERIFY</text>',
-        '<polygon class="plate plate-ship" points="722,28 1146,28 1128,290 704,290"/>',
-        '<text class="plate-title" x="734" y="50">SHIP</text>',
-    ]
-
-    # PLAN plate: intake -> refine -> prepare (+ rigor & size badge)
-    out.append(_svg_edge(106, 146, 122, 146, mid))
-    out.append(_svg_edge(180, 146, 196, 146, mid))
-    out.append(_svg_edge(262, 146, 310, 146, mid))
-    out.append(_svg_box_node(
-        rkey, "stage:intake", 48, 126, 58, 40, "intake", r["mode"],
-        _node_visual_state("intake", r), "%s stage intake" % rkey
-    ))
-    out.append(_svg_box_node(
-        rkey, "stage:refine", 122, 126, 58, 40, "refine",
-        "ran" if r.get("refined") else "auto",
-        _node_visual_state("refine", r), "%s stage refine" % rkey
-    ))
-    out.append(_svg_box_node(
-        rkey, "stage:prepare", 196, 126, 66, 40, "prepare",
-        "%s · %s" % (r["rigor"], r["size"]),
-        _node_visual_state("prepare", r), "%s stage prepare rigor %s size %s" % (rkey, r["rigor"], r["size"])
-    ))
-
-    # BUILD & VERIFY plate: spec -> wave DAG (or direct) -> verify + feedback loop + gated/escalated spur
-    spec_vst = _node_visual_state("spec", r)
-    ver_vst = _node_visual_state("verify", r)
-    out.append(_svg_box_node(
-        rkey, "stage:spec", 310, 126, 62, 40, "spec",
-        "%d claims" % sum(1 for c in r["claims"] if c.get("live")),
-        spec_vst, "%s stage spec" % rkey
-    ))
-
-    wpkgs = r.get("waves") or []
-    if wpkgs:
-        groups = {}
-        for p in wpkgs:
-            groups.setdefault(int(p.get("parallel_group", 0)), []).append(p)
-        gkeys = sorted(groups.keys())
-        ready_set = set((r.get("wave_summary") or {}).get("ready") or [])
-        col_span = 186.0 / max(1, len(gkeys))
-        pkg_coords = {}
-        for ci, gk in enumerate(gkeys):
-            col_pkgs = groups[gk]
-            wx = 388.0 + ci * col_span
-            ww = min(56.0, max(42.0, col_span - 12.0))
-            out.append('<text class="wave-hdr" x="%.1f" y="76" text-anchor="middle">W%d</text>' % (wx + ww / 2.0, gk))
-            step_y = min(52.0, 150.0 / max(1, len(col_pkgs)))
-            start_y = 146.0 - ((len(col_pkgs) - 1) * step_y) / 2.0 - 18.0
-            for pi, p in enumerate(col_pkgs):
-                wy = start_y + pi * step_y
-                pkg_coords[p["id"]] = (wx, wy, ww, 36.0)
-
-        all_dep_targets = {dep for p in wpkgs for dep in (p.get("depends_on") or [])}
-        for p in wpkgs:
-            px, py, pw, ph = pkg_coords[p["id"]]
-            deps = [d for d in (p.get("depends_on") or []) if d in pkg_coords]
-            if not deps:
-                out.append(_svg_edge(372, 146, px, py + ph / 2.0, mid))
-            else:
-                for d in deps:
-                    dx, dy, dw, dh = pkg_coords[d]
-                    out.append(_svg_edge(dx + dw, dy + dh / 2.0, px, py + ph / 2.0, mid))
-            if p["id"] not in all_dep_targets:
-                out.append(_svg_edge(px + pw, py + ph / 2.0, 588, 146, mid))
-
-        for p in wpkgs:
-            px, py, pw, ph = pkg_coords[p["id"]]
-            pst = p.get("status") or "pending"
-            if pst == "done":
-                pvst = "done"
-            elif pst == "failed":
-                pvst = "alert"
-            elif pst == "running" or p["id"] in ready_set:
-                pvst = "active"
-            elif pst == "skipped":
-                pvst = "skipped"
-            else:
-                pvst = "pending"
-            sub_lbl = "ready" if (pst == "pending" and p["id"] in ready_set) else pst
-            out.append(_svg_box_node(
-                rkey, "wave:" + p["id"], px, py, pw, ph, p["id"], sub_lbl, pvst,
-                "%s wave package %s (%s)" % (rkey, p["id"], sub_lbl)
-            ))
-    else:
-        out.append(_svg_edge(372, 146, 588, 146, mid))
-
-    out.append(_svg_box_node(
-        rkey, "stage:verify", 588, 126, 76, 40, "verify",
-        "r%d %s" % (r["round"], r.get("verdict") or ""),
-        ver_vst, "%s stage verify round %d" % (rkey, r["round"])
-    ))
-
-    # Feedback loop arc for round > 1 or active lane
-    if r["round"] > 1 or r.get("lane"):
-        lane_name = r.get("lane") or "spec"
-        back_x = 341 if lane_name == "fix" else (626 if lane_name == "verify" else 229)
-        out.append(
-            '<path class="edge edge-loop" d="M626,126 C626,64 %.1f,64 %.1f,126" marker-end="url(#%s)"/>' % (
-                back_x, back_x, _esc(mid)
-            )
-        )
-        out.append(
-            '<text class="loop-lbl" x="%.1f" y="72" text-anchor="middle">r%d lane: %s</text>' % (
-                (626 + back_x) / 2.0, r["round"], _esc(lane_name)
-            )
-        )
-
-    # Gated / escalated spur node
-    spur_vst = "alert" if r["stage"] == "escalated" else ("gated" if r["stage"] == "gated" else "pending")
-    spur_title = "escalated" if r["stage"] == "escalated" else (
-        ("gate: " + str(r["waiting_on"]).replace("gate ", "")) if r["stage"] == "gated" else "gate / valve"
-    )
-    spur_sub = "action needed" if r["needs_human"] else "clear"
-    out.append('<path class="edge edge-spur" d="M626,166 L626,222" marker-end="url(#%s)"/>' % _esc(mid))
-    out.append(_svg_box_node(
-        rkey, "stage:spur", 574, 222, 102, 40, spur_title, spur_sub, spur_vst,
-        "%s %s (%s)" % (rkey, spur_title, spur_sub)
-    ))
-
-    # SHIP plate: pr -> stacked PR lanes (or single nurse lane with rings) -> merge -> sentinel (soak ring) -> learn -> done
-    out.append(_svg_edge(664, 146, 724, 146, mid))
-    out.append(_svg_box_node(
-        rkey, "stage:pr", 724, 126, 52, 40, "pr",
-        ("#%s" % r["pr"]["number"]) if r["pr"].get("number") else ("draft" if r["pr"].get("draft") else "open"),
-        _node_visual_state("pr", r), "%s stage pr" % rkey
-    ))
-
-    ci_pct = 100 if r["nurse"]["done"] else (25 if r["nurse"]["passes"] else 0)
-    san_pct = 100 if r["sanity"]["verdict"] == "MATCH" else (0 if not r["sanity"]["verdict"] else 50)
-    req_a = max(1, r["review"]["required_approvals"]) if r["review"]["required_approvals"] else 1
-    app_pct = 100 if (r["review"]["approvals"] >= req_a and r["review"]["approvals"] > 0) else (
-        min(99, int(r["review"]["approvals"] * 100 / req_a))
-    )
-
-    slices = r.get("slices") or []
-    if slices:
-        step_sy = min(56.0, 180.0 / max(1, len(slices)))
-        start_sy = 146.0 - ((len(slices) - 1) * step_sy) / 2.0 - 22.0
-        for si, sl in enumerate(slices):
-            sy = start_sy + si * step_sy
-            st_s = (sl.get("state") or "pending").lower()
-            svst = "done" if st_s == "merged" else ("active" if st_s == "open" else "pending")
-            s_ci = 100 if st_s == "merged" else ci_pct
-            s_san = 100 if st_s == "merged" else san_pct
-            s_app = 100 if st_s == "merged" else app_pct
-            p_lbl = "#%s" % sl["pr_number"] if sl.get("pr_number") else sl["id"]
-            rev_lbl = ",".join(sl.get("reviewers") or [])[:14] or st_s
-            out.append(_svg_edge(776, 146, 792, sy + 22, mid))
-            out.append(_svg_edge(914, sy + 22, 928, 146, mid))
-            out.append(
-                '<g class="lattice-node st-%s" tabindex="0" role="button" data-run="%s" '
-                'data-node="slice:%s" aria-label="%s stacked slice %s %s">'
-                '<rect x="792" y="%.1f" width="122" height="44" rx="7"/>'
-                '<text class="nd-title" x="800" y="%.1f">%s %s</text>'
-                '<text class="nd-sub" x="800" y="%.1f">%s</text>'
-                '%s%s%s</g>' % (
-                    svst, _esc(rkey), _esc(sl["id"]), _esc(rkey), _esc(sl["id"]), _esc(st_s),
-                    sy, sy + 17, _esc(sl["id"]), _esc(p_lbl), sy + 32, _esc(rev_lbl),
-                    _svg_ring(868, sy + 22, 8, s_ci, "C"),
-                    _svg_ring(886, sy + 22, 8, s_san, "S"),
-                    _svg_ring(904, sy + 22, 8, s_app, "R"),
-                )
-            )
-    else:
-        nvst = _node_visual_state("nurse", r)
-        out.append(_svg_edge(776, 146, 792, 146, mid))
-        out.append(_svg_edge(914, 146, 928, 146, mid))
-        out.append(
-            '<g class="lattice-node st-%s" tabindex="0" role="button" data-run="%s" '
-            'data-node="stage:nurse" aria-label="%s stage nurse CI %d%% sanity %s">'
-            '<rect x="792" y="118" width="122" height="56" rx="7"/>'
-            '<text class="nd-title" x="802" y="138">nurse</text>'
-            '<text class="nd-sub" x="802" y="156">%s</text>'
-            '%s%s%s</g>' % (
-                nvst, _esc(rkey), _esc(rkey), ci_pct, _esc(r["sanity"]["verdict"] or "pending"),
-                _esc(r["sanity"]["verdict"] or "checks"),
-                _svg_ring(864, 146, 9, ci_pct, "C"),
-                _svg_ring(884, 146, 9, san_pct, "S"),
-                _svg_ring(904, 146, 9, app_pct, "R"),
-            )
-        )
-
-    out.append(_svg_box_node(
-        rkey, "stage:merge", 928, 126, 56, 40, "merge",
-        "merged" if r["pr"].get("merged_sha") else "gate",
-        _node_visual_state("merge", r), "%s stage merge" % rkey
-    ))
-    out.append(_svg_edge(984, 146, 998, 146, mid))
-
-    soak_pct = (r["sentinel"].get("soak") or {}).get("pct", 100 if r["stage"] in ("learn", "done") else 0)
-    senvst = _node_visual_state("sentinel", r)
-    rollout_node = r["sentinel"].get("rollout")
-    if rollout_node:
-        sen_title = "sentinel"
-        if rollout_node.get("active_env"):
-            sen_sub = "%s %d/%d" % (rollout_node["active_env"][:6], rollout_node["settled_count"], rollout_node["total"])
-        else:
-            sen_sub = "%d/%d env" % (rollout_node["settled_count"], rollout_node["total"])
-        sen_aria = "%s stage sentinel %s" % (rkey, rollout_node["summary"])
-    else:
-        sen_title = "soak"
-        sen_sub = "%d%%" % soak_pct
-        sen_aria = "%s stage sentinel soak %d%%" % (rkey, soak_pct)
-    out.append(
-        '<g class="lattice-node st-%s" tabindex="0" role="button" data-run="%s" '
-        'data-node="stage:sentinel" aria-label="%s">'
-        '<rect x="998" y="118" width="68" height="56" rx="7"/>'
-        '<text class="nd-title" x="1022" y="142" text-anchor="middle">%s</text>'
-        '<text class="nd-sub" x="1022" y="158" text-anchor="middle">%s</text>'
-        '%s</g>' % (
-            senvst, _esc(rkey), _esc(sen_aria), _esc(sen_title), _esc(sen_sub),
-            _svg_ring(1053, 146, 9, soak_pct, "W"),
-        )
-    )
-
-    out.append(_svg_edge(1066, 136, 1080, 108, mid))
-    out.append(_svg_box_node(
-        rkey, "stage:learn", 1080, 88, 54, 38, "learn", "",
-        _node_visual_state("learn", r), "%s stage learn" % rkey
-    ))
-    out.append('<path class="edge" d="M1107,126 L1107,164" marker-end="url(#%s)"/>' % _esc(mid))
-    out.append(_svg_box_node(
-        rkey, "stage:done", 1080, 164, 54, 38, "done", "",
-        _node_visual_state("done", r), "%s stage done" % rkey
-    ))
-    out.append("</svg>")
-    return "".join(out)
-
-
-def _bar_html(label, val_txt, sub_txt, pct):
-    clamped = max(0, min(100, int(pct)))
-    tone = "bar-warn" if clamped >= 85 else "bar-ok"
-    return (
-        '<div class="budget-item">'
-        '<div class="budget-top"><span class="budget-lbl">%s</span><span class="budget-val">%s</span></div>'
-        '<div class="budget-track"><div class="budget-fill %s" style="width:%d%%"></div></div>'
-        '<div class="budget-sub">%s</div>'
-        '</div>'
-    ) % (_esc(label), _esc(val_txt), tone, clamped, _esc(sub_txt))
-
-
-def _render_budget_bars(r):
-    c = r["costs"]
-    if c["max_cost_usd"] > 0:
-        u_pct = int(round(c["cost_usd"] * 100.0 / c["max_cost_usd"]))
-        u_val = "$%.2f / $%.2f" % (c["cost_usd"], c["max_cost_usd"])
-    else:
-        u_pct = min(100, int(round(c["cost_usd"] * 10.0))) if c["cost_usd"] > 0 else 0
-        u_val = "$%.2f (uncapped)" % c["cost_usd"]
-    u_sub = ("rebased window · lifetime $%.2f" % c["lifetime_cost_usd"]) if c["rebased"] else "current budget window"
-
-    iso = c["by_isolation"]
-    sp_pct = int(round(c["spawns"] * 100.0 / max(1, c["max_spawns"])))
-    sp_val = "%d / %d" % (c["spawns"], c["max_spawns"])
-    sp_sub = "subagent %d · subsession %d · inline %d" % (
-        iso.get("subagent", 0), iso.get("subsession", 0), iso.get("same-session", 0)
-    )
-    if c["rebased"]:
-        sp_sub += " (life %d)" % c["lifetime_spawns"]
-
-    w_pct = int(round(c["wall_minutes"] * 100.0 / max(1, c["max_wall_minutes"])))
-    w_val = "%d / %d min" % (c["wall_minutes"], c["max_wall_minutes"])
-    w_sub = ("lifetime %d min" % c["lifetime_wall_minutes"]) if c["rebased"] else "active minutes (human waits excluded)"
-
-    r_pct = int(round(c["round"] * 100.0 / max(1, c["max_rounds"])))
-    r_val = "%d / %d" % (c["round"], c["max_rounds"])
-    r_sub = ("round %d total (rebased)" % c["lifetime_round"]) if c["rebased"] else ("rigor: %s" % r["rigor"])
-
-    return (
-        '<div class="budget-grid">'
-        + _bar_html("USD Spend", u_val, u_sub, u_pct)
-        + _bar_html("Isolated Spawns", sp_val, sp_sub, sp_pct)
-        + _bar_html("Active Wall Minutes", w_val, w_sub, w_pct)
-        + _bar_html("Rounds", r_val, r_sub, r_pct)
-        + "</div>"
-    )
-
-
-LATTICE_CSS = """
-:root {
-  color-scheme: light dark;
-  --bg: #0d1117; --surface: #151b23; --surface-2: #1c2430; --border: #2d3748;
-  --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff; --ok: #3fb950;
-  --warn: #d29922; --err: #f85149; --plate-a: rgba(88,166,255,0.07);
-  --plate-b: rgba(63,185,80,0.07); --plate-c: rgba(210,153,34,0.07);
-}
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) {
-    --bg: #f6f8fa; --surface: #ffffff; --surface-2: #f0f3f6; --border: #d0d7de;
-    --text: #1f2328; --muted: #59636e; --accent: #0969da; --ok: #1a7f37;
-    --warn: #9a6700; --err: #cf222e; --plate-a: rgba(9,105,218,0.06);
-    --plate-b: rgba(26,127,55,0.06); --plate-c: rgba(154,103,0,0.06);
-  }
-}
-:root[data-theme="light"] {
-  --bg: #f6f8fa; --surface: #ffffff; --surface-2: #f0f3f6; --border: #d0d7de;
-  --text: #1f2328; --muted: #59636e; --accent: #0969da; --ok: #1a7f37;
-  --warn: #9a6700; --err: #cf222e; --plate-a: rgba(9,105,218,0.06);
-  --plate-b: rgba(26,127,55,0.06); --plate-c: rgba(154,103,0,0.06);
-}
-* { box-sizing: border-box; }
-body {
-  margin: 0; padding: 18px 22px 36px; background: var(--bg); color: var(--text);
-  font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, sans-serif;
-}
-code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
-.top-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
-.top-title { font-size: 18px; font-weight: 700; margin: 0; }
-.top-meta { color: var(--muted); font-size: 12.5px; }
-.btn, .pill {
-  background: var(--surface); color: var(--text); border: 1px solid var(--border);
-  border-radius: 999px; padding: 5px 12px; font-size: 12.5px; cursor: pointer;
-}
-.btn:hover, .pill:hover { border-color: var(--accent); }
-.pill[aria-selected="true"], .pill.active { background: var(--accent); color: #fff; border-color: var(--accent); }
-.kpi-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; margin-bottom: 14px; }
-.kpi-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
-.kpi-lbl { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; }
-.kpi-val { font-size: 20px; font-weight: 700; margin-top: 2px; }
-.kpi-alert .kpi-val { color: var(--err); }
-.controls-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 14px; }
-.pill-group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.workspace-grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; align-items: start; }
-@media (max-width: 1024px) { .workspace-grid { grid-template-columns: 1fr; } }
-.run-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 14px; }
-.run-hdr { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 8px; }
-.run-key { font-weight: 700; font-size: 15px; }
-.badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; background: var(--surface-2); border: 1px solid var(--border); }
-.badge-alert { border-color: var(--err); color: var(--err); }
-.badge-ok { border-color: var(--ok); color: var(--ok); }
-.lattice-svg { width: 100%; height: auto; display: block; overflow: visible; }
-.plate { stroke: var(--border); stroke-width: 1.2; }
-.plate-plan { fill: var(--plate-a); }
-.plate-build { fill: var(--plate-b); }
-.plate-ship { fill: var(--plate-c); }
-.plate-title { fill: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; }
-.wave-hdr, .loop-lbl { fill: var(--muted); font-size: 10.5px; font-weight: 600; }
-.empty-svg-msg { fill: var(--muted); font-size: 13px; }
-.edge { fill: none; stroke: var(--border); stroke-width: 1.6; }
-.edge-loop { stroke: var(--warn); stroke-dasharray: 4 3; }
-.edge-spur { stroke: var(--border); stroke-dasharray: 3 3; }
-.arrow-head { fill: var(--muted); }
-.lattice-node { cursor: pointer; outline: none; }
-.lattice-node rect { fill: var(--surface); stroke: var(--border); stroke-width: 1.5; transition: stroke 0.12s, stroke-width 0.12s; }
-.lattice-node:hover rect, .lattice-node:focus rect, .lattice-node.selected rect { stroke: var(--accent); stroke-width: 2.4; }
-.lattice-node.st-done rect { stroke: var(--ok); }
-.lattice-node.st-active rect { stroke: var(--accent); stroke-width: 2.2; }
-.lattice-node.st-gated rect { stroke: var(--warn); stroke-width: 2.2; }
-.lattice-node.st-alert rect { stroke: var(--err); stroke-width: 2.2; }
-.lattice-node.st-skipped { opacity: 0.55; }
-.nd-title { fill: var(--text); font-size: 11.5px; font-weight: 600; }
-.nd-sub { fill: var(--muted); font-size: 9.8px; }
-.ring-bg { fill: none; stroke: var(--border); stroke-width: 2.4; }
-.ring-fg { fill: none; stroke: var(--ok); stroke-width: 2.4; stroke-linecap: round; }
-.ring-lbl { fill: var(--muted); font-size: 7.5px; font-weight: 700; }
-.budget-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-top: 10px; }
-.budget-item { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
-.budget-top { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; margin-bottom: 5px; }
-.budget-track { height: 6px; background: var(--border); border-radius: 4px; overflow: hidden; }
-.budget-fill { height: 100%; background: var(--accent); }
-.budget-fill.bar-warn { background: var(--err); }
-.budget-sub { color: var(--muted); font-size: 11px; margin-top: 4px; }
-.drawer { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px; position: sticky; top: 14px; }
-.drawer h2 { margin: 0 0 6px; font-size: 15px; }
-.drawer h3 { margin: 12px 0 4px; font-size: 12px; text-transform: uppercase; color: var(--muted); letter-spacing: 0.04em; }
-.drawer ul { margin: 4px 0; padding-left: 18px; font-size: 12.5px; }
-.drawer li { margin-bottom: 3px; }
-.resume-box { display: flex; gap: 6px; align-items: center; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; margin-top: 8px; }
-.resume-box code { flex: 1; word-break: break-all; }
-"""
-
-LATTICE_JS = """
-(function() {
-  var dataEl = document.getElementById("factory-lattice-data");
-  var STATE = dataEl ? JSON.parse(dataEl.textContent || "{}") : {};
-  var runsByKey = {};
-  (STATE.runs || []).forEach(function(r) { runsByKey[r.key] = r; });
-
-  var root = document.documentElement;
-  var themeBtn = document.getElementById("theme-toggle");
-  var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-  var curTheme = prefersDark ? "dark" : "light";
-  function syncThemeBtn() {
-    if (!themeBtn) return;
-    var isDark = curTheme === "dark";
-    themeBtn.setAttribute("aria-pressed", isDark ? "true" : "false");
-    themeBtn.textContent = isDark ? "Theme: Dark" : "Theme: Light";
-  }
-  syncThemeBtn();
-  if (themeBtn) {
-    themeBtn.addEventListener("click", function() {
-      curTheme = curTheme === "dark" ? "light" : "dark";
-      root.setAttribute("data-theme", curTheme);
-      syncThemeBtn();
-    });
-  }
-
-  var activeFilter = "all";
-  var selectedRun = "";
-  function applyFilters() {
-    var cards = document.querySelectorAll(".run-card");
-    cards.forEach(function(card) {
-      var rk = card.getAttribute("data-run-key");
-      var cat = card.getAttribute("data-category");
-      var matchFilter = (activeFilter === "all") || (cat === activeFilter);
-      var matchRun = (!selectedRun) || (rk === selectedRun);
-      card.hidden = !(matchFilter && matchRun);
-    });
-  }
-
-  document.querySelectorAll("[data-filter]").forEach(function(btn) {
-    btn.addEventListener("click", function() {
-      activeFilter = btn.getAttribute("data-filter") || "all";
-      selectedRun = "";
-      document.querySelectorAll("[data-filter]").forEach(function(b) {
-        b.setAttribute("aria-selected", b === btn ? "true" : "false");
-      });
-      document.querySelectorAll("[data-select-run]").forEach(function(b) {
-        b.classList.remove("active");
-      });
-      applyFilters();
-    });
-  });
-
-  document.querySelectorAll("[data-select-run]").forEach(function(btn) {
-    btn.addEventListener("click", function() {
-      var rk = btn.getAttribute("data-select-run") || "";
-      selectedRun = (selectedRun === rk) ? "" : rk;
-      document.querySelectorAll("[data-select-run]").forEach(function(b) {
-        b.classList.toggle("active", b.getAttribute("data-select-run") === selectedRun);
-      });
-      applyFilters();
-      if (runsByKey[rk]) renderDrawer(runsByKey[rk], "stage:" + runsByKey[rk].stage);
-    });
-  });
-
-  function el(tag, cls, txt) {
-    var node = document.createElement(tag);
-    if (cls) node.className = cls;
-    if (txt !== undefined && txt !== null) node.textContent = String(txt);
-    return node;
-  }
-
-  function renderDrawer(run, nodeSpec) {
-    var box = document.getElementById("drawer-body");
-    if (!box || !run) return;
-    box.textContent = "";
-    var parts = (nodeSpec || "").split(":");
-    var nkind = parts[0] || "stage";
-    var nid = parts[1] || run.stage;
-
-    box.appendChild(el("h2", "", run.key + " — " + nkind + " " + nid));
-    if (run.summary) box.appendChild(el("div", "top-meta", run.summary));
-
-    if (run.question) {
-      box.appendChild(el("h3", "", "Unblocking Question (" + (run.waiting_on || run.stage) + ")"));
-      box.appendChild(el("div", "", run.question));
-    }
-
-    var rbox = el("div", "resume-box");
-    rbox.appendChild(el("code", "", run.resume_cmd || ""));
-    var cbtn = el("button", "btn", "Copy Resume Command");
-    cbtn.type = "button";
-    cbtn.id = "copy-resume-btn";
-    cbtn.addEventListener("click", function() {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(run.resume_cmd || "");
-      }
-      cbtn.textContent = "Copied";
-      setTimeout(function() { cbtn.textContent = "Copy Resume Command"; }, 1400);
-    });
-    rbox.appendChild(cbtn);
-    box.appendChild(rbox);
-
-    var dec = run.decision || {};
-    box.appendChild(el("h3", "", "Clock Decision"));
-    var dul = el("ul");
-    dul.appendChild(el("li", "", "action: " + (dec.action || "none") + " -> " + (dec.next_stage || run.stage)));
-    dul.appendChild(el("li", "", "reason: " + (dec.reason || "")));
-    if (dec.blockers && dec.blockers.length) {
-      dul.appendChild(el("li", "", "blockers: " + dec.blockers.join("; ")));
-    }
-    box.appendChild(dul);
-
-    if (nkind === "wave" || (run.waves && run.waves.length)) {
-      box.appendChild(el("h3", "", "Wave Packages"));
-      var wul = el("ul");
-      (run.waves || []).forEach(function(p) {
-        if (nkind === "wave" && p.id !== nid) return;
-        var deps = (p.depends_on && p.depends_on.length) ? " deps:" + p.depends_on.join(",") : "";
-        var fls = (p.files && p.files.length) ? " [" + p.files.join(", ") + "]" : "";
-        wul.appendChild(el("li", "", p.id + " (W" + p.parallel_group + ", " + p.status + ")" + deps + fls));
-      });
-      box.appendChild(wul);
-    }
-
-    if (nkind === "slice" || (run.slices && run.slices.length)) {
-      box.appendChild(el("h3", "", "Stacked PR Slices"));
-      var sul = el("ul");
-      (run.slices || []).forEach(function(s) {
-        if (nkind === "slice" && s.id !== nid) return;
-        var prt = s.pr_number ? (" #" + s.pr_number) : "";
-        var rvs = (s.reviewers && s.reviewers.length) ? (" reviewers: " + s.reviewers.join(", ")) : "";
-        var fls = (s.files && s.files.length) ? (" [" + s.files.join(", ") + "]") : "";
-        sul.appendChild(el("li", "", s.id + prt + " (" + s.state + ") " + s.branch + " -> " + s.base_branch + rvs + fls));
-      });
-      box.appendChild(sul);
-    }
-
-    if (run.claims && run.claims.length) {
-      box.appendChild(el("h3", "", "Spec Claims"));
-      var cul = el("ul");
-      run.claims.forEach(function(c) {
-        if (!c.live) return;
-        cul.appendChild(el("li", "", c.id + " [" + c.type + ", " + c.status + "]: " + c.title + (c.bounds ? " — bounds: " + c.bounds : "")));
-      });
-      box.appendChild(cul);
-    }
-
-    if ((run.findings && run.findings.length) || (run.ledger && run.ledger.length)) {
-      box.appendChild(el("h3", "", "Findings & Ledger"));
-      var ful = el("ul");
-      (run.findings || []).forEach(function(f) {
-        ful.appendChild(el("li", "", f.id + " (" + f.severity + ", " + f.triage + ") " + f.fingerprint + ": " + f.observed));
-      });
-      (run.ledger || []).forEach(function(l) {
-        ful.appendChild(el("li", "", "ledger " + l.fingerprint + " [" + l.status + "] claim " + l.claim + " rounds " + (l.rounds || []).join(",")));
-      });
-      box.appendChild(ful);
-    }
-
-    if (run.sentinel && run.sentinel.rollout) {
-      var rl = run.sentinel.rollout;
-      box.appendChild(el("h3", "", "Rollout Environments"));
-      box.appendChild(el("div", "top-meta", rl.summary || ""));
-      var rul = el("ul");
-      (rl.environments || []).forEach(function(evItem) {
-        var verTxt = evItem.version ? (" v=" + evItem.version) : "";
-        var passTxt = evItem.passes ? (" passes=" + evItem.passes) : "";
-        rul.appendChild(el("li", "", evItem.label + verTxt + passTxt));
-      });
-      box.appendChild(rul);
-    }
-
-    if (run.pain_points) {
-      var pp = run.pain_points;
-      box.appendChild(el("h3", "", "Pain Points"));
-      var pul = el("ul");
-      pul.appendChild(el("li", "", "retrospector: " + (pp.should_run_retrospector ? "run" : "skip") + " — " + (pp.reason || "")));
-      pul.appendChild(el("li", "", "strong: " + (pp.strong_count || 0) + ", recurring: " + (pp.recurring_count || 0)));
-      (pp.summaries || []).forEach(function(sm) {
-        var kind = sm.strong ? "strong" : "soft";
-        pul.appendChild(el("li", "", sm.fingerprint + " [" + kind + ", count=" + sm.count + "]: " + sm.signature));
-      });
-      box.appendChild(pul);
-    }
-
-    if (run.artifacts && run.artifacts.length) {
-      box.appendChild(el("h3", "", "State Artifacts"));
-      var aul = el("ul");
-      run.artifacts.forEach(function(p) { aul.appendChild(el("li", "mono", p)); });
-      box.appendChild(aul);
-    }
-  }
-
-  function activateNode(g) {
-    document.querySelectorAll(".lattice-node.selected").forEach(function(n) { n.classList.remove("selected"); });
-    g.classList.add("selected");
-    var rk = g.getAttribute("data-run");
-    var nd = g.getAttribute("data-node");
-    if (rk && runsByKey[rk]) renderDrawer(runsByKey[rk], nd);
-  }
-
-  document.querySelectorAll(".lattice-node").forEach(function(g) {
-    g.addEventListener("click", function() { activateNode(g); });
-    g.addEventListener("keydown", function(ev) {
-      if (ev.key === "Enter" || ev.key === " ") {
-        ev.preventDefault();
-        activateNode(g);
-      }
-    });
-  });
-
-  if (STATE.runs && STATE.runs.length) {
-    renderDrawer(STATE.runs[0], "stage:" + STATE.runs[0].stage);
-  }
-})();
-"""
-
-
-def _run_category(r):
-    if r["needs_human"]:
-        return "needs-you"
-    if r["stage"] == "done":
-        return "done"
-    return "active"
-
-
-def _render_initial_drawer(runs):
-    if not runs:
-        return (
-            '<aside class="drawer" id="detail-drawer" aria-live="polite">'
-            '<div id="drawer-body">'
-            '<h2>Node Detail Drawer</h2>'
-            '<p class="top-meta">Select any stage, wave package, or stacked PR lane node once a run starts.</p>'
-            '</div></aside>'
-        )
-    r0 = runs[0]
-    dec = r0["decision"]
-    extra_sections = []
-    rl0 = r0["sentinel"].get("rollout")
-    if rl0:
-        extra_sections.append(
-            '<h3>Rollout Environments</h3><div class="top-meta">%s</div>' % _esc(rl0.get("summary") or "")
-        )
-    pp0 = r0.get("pain_points")
-    if pp0:
-        extra_sections.append(
-            '<h3>Pain Points</h3><ul><li>retrospector: %s — %s</li><li>strong: %d, recurring: %d</li></ul>' % (
-                "run" if pp0.get("should_run_retrospector") else "skip",
-                _esc(pp0.get("reason") or ""),
-                int(pp0.get("strong_count") or 0),
-                int(pp0.get("recurring_count") or 0),
-            )
-        )
-    return (
-        '<aside class="drawer" id="detail-drawer" aria-live="polite">'
-        '<div id="drawer-body">'
-        '<h2>%s — stage %s</h2>'
-        '<div class="top-meta">%s</div>'
-        '<div class="resume-box"><code>%s</code>'
-        '<button class="btn" type="button" id="copy-resume-btn">Copy Resume Command</button></div>'
-        '<h3>Clock Decision</h3>'
-        '<ul><li>action: %s -&gt; %s</li><li>reason: %s</li></ul>'
-        '%s'
-        '</div></aside>'
-    ) % (
-        _esc(r0["key"]), _esc(r0["stage"]), _esc(r0["summary"]),
-        _esc(r0["resume_cmd"]), _esc(dec.get("action")), _esc(dec.get("next_stage")), _esc(dec.get("reason")),
-        "".join(extra_sections),
-    )
-
-
-def render_html(state):
-    kpis = state["kpis"]
-    hb = state["heartbeat"]
-    runs = state["runs"]
-
-    run_pills = "".join(
-        '<button type="button" class="pill" data-select-run="%s">%s</button>' % (_esc(r["key"]), _esc(r["key"]))
-        for r in runs
-    )
-
-    if runs:
-        cards_html = []
-        for r in runs:
-            cat = _run_category(r)
-            badge_cls = "badge badge-alert" if r["needs_human"] else ("badge badge-ok" if r["stage"] == "done" else "badge")
-            cards_html.append(
-                '<section class="run-card" data-run-key="%s" data-category="%s">'
-                '<div class="run-hdr">'
-                '<div><span class="run-key">%s</span> <span class="%s">%s</span> '
-                '<span class="badge">rigor: %s</span> <span class="badge">r%d</span></div>'
-                '<div class="top-meta">%s</div>'
-                '</div>'
-                '%s%s</section>' % (
-                    _esc(r["key"]), _esc(cat), _esc(r["key"]), badge_cls,
-                    _esc(r["waiting_on"] or r["stage"]), _esc(r["rigor"]), r["round"],
-                    _esc(r["summary"]), _render_run_lattice_svg(r), _render_budget_bars(r),
-                )
-            )
-        board_body = "".join(cards_html)
-    else:
-        board_body = '<section class="run-card" data-category="all">%s</section>' % _render_empty_lattice_svg()
-
-    fleet_bar = _bar_html(
-        "Fleet Lifetime Spend & Spawns",
-        "$%.2f · %d spawns" % (kpis["fleet_cost_usd"], kpis["fleet_spawns"]),
-        "home: %s · front door: %s" % (state["home"], state["front_door"]),
-        min(100, int(kpis["fleet_cost_usd"] * 5)) if kpis["fleet_cost_usd"] > 0 else 0,
-    )
-
-    return (
-        '<!doctype html>\n<html lang="en">\n<head>\n'
-        '<meta charset="utf-8">\n'
-        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-        '<title>Factory State Lattice — %s</title>\n'
-        '<style>%s</style>\n'
-        '</head>\n<body>\n'
-        '<header class="top-bar">'
-        '<div><h1 class="top-title">Factory State Lattice</h1>'
-        '<div class="top-meta">generated %s · profile: %s · heartbeat: %s (%s)</div></div>'
-        '<button id="theme-toggle" class="btn" type="button" aria-pressed="false">Theme</button>'
-        '</header>\n'
-        '<section class="kpi-strip" aria-label="Factory KPIs">'
-        '<div class="kpi-card %s"><div class="kpi-lbl">Needs You</div><div class="kpi-val">%d</div></div>'
-        '<div class="kpi-card"><div class="kpi-lbl">Running</div><div class="kpi-val">%d</div></div>'
-        '<div class="kpi-card"><div class="kpi-lbl">Waiting on CI/Review</div><div class="kpi-val">%d</div></div>'
-        '<div class="kpi-card"><div class="kpi-lbl">Done</div><div class="kpi-val">%d</div></div>'
-        '<div class="kpi-card"><div class="kpi-lbl">Fleet USD Spend</div><div class="kpi-val">$%.2f</div></div>'
-        '<div class="kpi-card"><div class="kpi-lbl">Heartbeat Loop</div><div class="kpi-val">%s</div></div>'
-        '</section>\n'
-        '<div style="margin-bottom:14px">%s</div>\n'
-        '<nav class="controls-row" aria-label="Run selector and filters">'
-        '<div class="pill-group" role="tablist" aria-label="Status filter">'
-        '<button type="button" class="pill" role="tab" data-filter="all" aria-selected="true">All (%d)</button>'
-        '<button type="button" class="pill" role="tab" data-filter="needs-you" aria-selected="false">Needs You (%d)</button>'
-        '<button type="button" class="pill" role="tab" data-filter="active" aria-selected="false">Active (%d)</button>'
-        '<button type="button" class="pill" role="tab" data-filter="done" aria-selected="false">Done (%d)</button>'
-        '</div>'
-        '<div class="pill-group" aria-label="Run selector">%s</div>'
-        '</nav>\n'
-        '<main class="workspace-grid">'
-        '<div id="lattice-viewport">%s</div>'
-        '%s'
-        '</main>\n'
-        '<script id="factory-lattice-data" type="application/json">%s</script>\n'
-        '<script>%s</script>\n'
-        '</body>\n</html>\n'
-    ) % (
-        _esc(state["profile"]), LATTICE_CSS,
-        _esc(state["generated_at"]), _esc(state["profile"]),
-        _esc(hb["last_tick"]), _esc(hb["loop"]),
-        "kpi-alert" if kpis["needs_you"] else "", kpis["needs_you"],
-        kpis["running"], kpis["waiting"], kpis["done"],
-        kpis["fleet_cost_usd"], _esc(hb["loop"]),
-        fleet_bar,
-        len(runs), kpis["needs_you"], kpis["running"] + kpis["waiting"], kpis["done"],
-        run_pills,
-        board_body,
-        _render_initial_drawer(runs),
-        safe_json_for_script(state),
-        LATTICE_JS,
-    )
+def beside(html_path, ext):
+    return os.path.splitext(html_path)[0] + ext
+
+
+def write_sidecar(html_path, rev, every, live):
+    """Tell open pages which revision is on disk, when that was checked, and whether somebody keeps checking."""
+    write_whole(beside(html_path, ".rev.js"), "window.factoryRevision && factoryRevision(%s, %d, %g, %s);\n" % (
+        json.dumps(rev), time.time() * 1000, every, "true" if live else "false"))
+
+
+def write_page(state, md_path, html_path, rev):
+    """Write both files; returns the Markdown."""
+    md_out = render_markdown(state)
+    write_whole(md_path, md_out)
+    write_whole(html_path, lattice.render_html(
+        state, rev, os.path.basename(beside(html_path, ".rev.js")), state["watch_command"]))
+    return md_out
+
+
+def watch_lock(html_path):
+    """An open, locked file while this process is the only watcher; None when there is another one."""
+    fh = open(beside(html_path, ".watch.lock"), "a")
+    if fcntl is not None:
+        try:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            fh.close()
+            return None
+    return fh
+
+
+NOT_STATE = {".git", "node_modules", "scratch", "_repos"}
+
+
+def fingerprint(home_dir):
+    """{path: (mtime, size)} of the state files; worktrees, clones and the dashboard's own files are left out."""
+    seen = {}
+    base = home_dir.rstrip(os.sep).count(os.sep)
+    for root, dirs, files in os.walk(home_dir):
+        dirs[:] = [] if root.count(os.sep) - base >= 4 else [
+            d for d in dirs if d not in NOT_STATE and not d.startswith("wt-")]
+        for f in files:
+            if f.startswith("_dashboard.") or f.endswith(".tmp"):
+                continue
+            try:
+                st = os.stat(os.path.join(root, f))
+                seen[os.path.join(root, f)] = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                pass  # gone since the listing
+    return seen
+
+
+def half_written(seen):
+    """A config.json or status.json that is no JSON right now: a run is probably writing it."""
+    for path in seen:
+        if os.path.basename(path) in ("config.json", "status.json"):
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    json.load(fh)
+            except FileNotFoundError:
+                pass
+            except (OSError, ValueError):
+                return path
+    return None
+
+
+def _stop(signum, frame):
+    raise KeyboardInterrupt
+
+
+def watch(home_dir, md_path, html_path, every, idle_minutes, open_page):
+    """Keep the page current until interrupted or idle. Reads run state, never writes it."""
+    def tell(text):
+        print("dashboard.py: " + text, file=sys.stderr, flush=True)
+
+    os.makedirs(home_dir, exist_ok=True)
+    os.makedirs(os.path.dirname(html_path), exist_ok=True)
+    lock = watch_lock(html_path)
+    if lock is None:
+        tell("%s is already being watched" % portable_path(html_path))
+        if open_page and os.path.isfile(html_path):
+            webbrowser.open(Path(html_path).as_uri())
+        return 0
+    for name in ("SIGINT", "SIGTERM", "SIGHUP"):  # SIGINT too: a background job starts with it ignored
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), _stop)
+    seen, rev, tries, said = None, "", 0, None
+    changed_at = rendered_at = time.monotonic()
+    tell("watching %s every %gs, page %s, Ctrl-C to stop" % (portable_path(home_dir), every, portable_path(html_path)))
+    why = "stopped"
+    try:
+        while True:
+            now = time.monotonic()
+            try:
+                if not os.path.isdir(home_dir):
+                    why = "the home is gone"
+                    break
+                cur = fingerprint(home_dir)
+                if cur != seen or now - rendered_at >= 60:  # some of what is shown depends only on the time
+                    if tries < 5 and half_written(cur):
+                        tries += 1
+                    else:
+                        if cur != seen:
+                            changed_at = now
+                        state = collect_state(home_dir, md_path, html_path)
+                        new = lattice.revision(state)
+                        if new != rev:
+                            write_page(state, md_path, html_path, new)
+                        seen, rev, tries, rendered_at, said = cur, new, 0, now, None
+                        if open_page:
+                            open_page = False
+                            webbrowser.open(Path(html_path).as_uri())
+                if rev:
+                    write_sidecar(html_path, rev, every, True)
+            except Exception as e:  # keep the last good page and try again
+                if str(e) != said:
+                    said = str(e)
+                    tell("not rendered, trying again: %s: %s" % (type(e).__name__, e))
+            if now - changed_at >= idle_minutes * 60:
+                why = "nothing changed for %g minutes" % idle_minutes
+                break
+            time.sleep(every)
+    except KeyboardInterrupt:
+        pass
+    try:
+        if rev and os.path.isdir(home_dir):
+            write_sidecar(html_path, rev, every, False)
+    finally:
+        lock.close()
+    tell(why)
+    return 0
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--home", help="factory state home (default: $FACTORY_HOME or $HOME/.factory)")
     ap.add_argument("--md", help="output Markdown path (default: <home>/_dashboard.md)")
     ap.add_argument("--html", help="output HTML path (default: <home>/_dashboard.html)")
     ap.add_argument("--json", action="store_true", help="print structured JSON summary including resumable runs")
     ap.add_argument("--tick", action="store_true", help="heartbeat render: update last_tick instead of last_view")
+    ap.add_argument("--watch", nargs="?", type=float, const=2.0, metavar="SECONDS",
+                    help="keep rendering while the state changes (default: look every 2 seconds)")
+    ap.add_argument("--open", action="store_true", help="with --watch: open the page in the browser")
+    ap.add_argument("--idle", type=float, default=60.0, metavar="MINUTES",
+                    help="with --watch: stop after this long without a change (default: 60)")
     ap.add_argument("--now", help="override current UTC ISO timestamp")
     a = ap.parse_args(argv)
+    if a.watch is None and a.open:
+        ap.error("--open needs --watch")
+    if a.watch is not None and (a.json or a.tick or a.now):
+        ap.error("--watch does not go with --json, --tick or --now")
+    if a.watch is not None and not (0.2 <= a.watch <= 3600 and a.idle > 0):
+        ap.error("--watch takes 0.2 to 3600 seconds, --idle more than 0 minutes")
 
     default_home = os.environ.get("FACTORY_HOME") or os.path.join(
         os.environ.get("HOME") or os.path.expanduser("~"), ".factory"
@@ -1896,12 +1390,16 @@ def main(argv=None):
     md_path = os.path.abspath(clock.expand_path(a.md) if a.md else os.path.join(home_dir, "_dashboard.md"))
     html_path = os.path.abspath(clock.expand_path(a.html) if a.html else os.path.join(home_dir, "_dashboard.html"))
 
-    state = collect_state(home_dir, md_path, html_path, now_str=a.now)
-    md_out = render_markdown(state)
-    html_out = render_html(state)
+    if a.watch is not None:
+        return watch(home_dir, md_path, html_path, a.watch, a.idle, a.open)
 
-    write_whole(md_path, md_out)
-    write_whole(html_path, html_out)
+    state = collect_state(home_dir, md_path, html_path, now_str=a.now)
+    rev = lattice.revision(state)
+    md_out = write_page(state, md_path, html_path, rev)
+    lock = watch_lock(html_path)
+    if lock is not None:  # a watcher says so itself, and says it is live
+        write_sidecar(html_path, rev, 2, False)
+        lock.close()
 
     hb_path = os.path.join(home_dir, "_heartbeat.json")
     hb_doc = _as_dict(load_json_safe(hb_path, {}))
@@ -1928,6 +1426,7 @@ def main(argv=None):
             "kpis": state["kpis"],
             "resumable": state["resumable"],
             "needs_you": state["needs_you"],
+            "home_decisions": state["home_decisions"],
             "running": [r["key"] for r in state["running"]],
             "waiting_on_others": [r["key"] for r in state["waiting_on_others"]],
             "recently_done": [r["key"] for r in state["recently_done"]],
@@ -1938,6 +1437,7 @@ def main(argv=None):
                     "action": r["decision"].get("action"),
                     "rollout": r["sentinel"].get("rollout"),
                     "pain_points": r.get("pain_points"),
+                    "decisions": r["decisions"],
                 }
                 for r in state["runs"]
             },

@@ -4378,6 +4378,194 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual((ui_need["waiting_on"], ui_need["resume_cmd"]), ("gate merge", "/factory UI-19 go"))
 
 
+class DashboardDecisionsTest(unittest.TestCase):
+    """What the dashboard shows of decisions and pending questions, and its watch mode."""
+
+    def setUp(self):
+        self.fhome = tempfile.mkdtemp(prefix="factory-dashdec-")
+        self.addCleanup(shutil.rmtree, self.fhome, ignore_errors=True)
+
+    def config(self, *pending):
+        write(os.path.join(self.fhome, "config.json"), json.dumps({"front_door": "/factory", "pending_questions": list(pending)}))
+
+    def run_home(self, key, **fields):
+        st = {"key": key, "mode": "code", "stage": "spec", "round": 1, "ticket": {"summary": "s", "size": "S"}}
+        st.update(fields)
+        write(os.path.join(self.fhome, key, "status.json"), json.dumps(st))
+        return os.path.join(self.fhome, key)
+
+    def show(self):
+        """(json summary, markdown, html)"""
+        code, out, err = run_script("dashboard.py", "--home", self.fhome, "--json")
+        self.assertEqual(code, 0, err)
+        return json.loads(out), read(os.path.join(self.fhome, "_dashboard.md")), read(os.path.join(self.fhome, "_dashboard.html"))
+
+    def test_both_old_shapes_with_a_default_are_defaults_and_not_needs_you(self):
+        self.config(
+            {"id": "notify.chat", "ts": "2026-12-17T10:00:00Z", "question": "Send DMs?", "options": ["yes", "no"], "default_taken": "yes"},
+            {"key": "auto_merge", "question": "Allow unattended merge? Default taken: no, the merge gate stays.",
+             "resume": "/factory config auto merge <yes|no>"},
+            {"key": "rigor", "ts": "2026-12-17T10:00:00Z", "question": "How strict?", "options": ["auto", "strict", "light"],
+             "default_taken": "auto", "change": "/factory config rigor <strict|light>"})
+        out, md, page = self.show()
+        self.assertEqual((out["needs_you"], out["kpis"]["needs_you"]), ([], 0))
+        self.assertNotIn("## Needs you", md)
+        self.assertEqual([(d["ref"], d["question"], d["choice"], d["mark"], d["change"]) for d in out["home_decisions"]], [
+            ("notify.chat", "Send DMs?", "yes", "default", "/factory config notify.chat no"),
+            ("auto_merge", "Allow unattended merge?", "no", "default", "/factory config auto merge yes"),
+            ("rigor", "How strict?", "auto", "default", "/factory config rigor <strict|light>")])
+        self.assertEqual(out["home_decisions"][1]["why"], "the merge gate stays")
+        self.assertIn("| factory | default | Send DMs? yes | `/factory config notify.chat no` |", md)
+        self.assertIn("Factory defaults", page)
+
+    def test_a_question_without_a_default_blocks_in_every_shape(self):
+        self.config({"key": "default_project", "question": "Which project?", "options": ["A", "B"], "default_taken": None},
+                    {"id": "repo", "question": "Which repo? Default taken: none", "options": []},
+                    "Who reviews?", {"key": "empty"}, 7, None)
+        out, _, _ = self.show()
+        self.assertEqual([(n["key"], n["question"], n["resume_cmd"]) for n in out["needs_you"]], [
+            ("default_project", "Which project?", "/factory config default_project <A|B>"),
+            ("repo", "Which repo?", "/factory config repo <value>"),
+            ("config", "Who reviews?", "/factory config <answer>"),
+            ("config", "7", "/factory config <answer>")])
+        self.assertEqual(out["home_decisions"], [])
+
+    def test_a_logged_config_decision_replaces_the_pending_default(self):
+        self.config({"key": "auto_merge", "question": "Merge alone?", "options": ["no", "yes"], "default_taken": "no"})
+        decisions.append(self.fhome, "config", "default", "Merge alone?", "no", ref="auto_merge")
+        decisions.append(self.fhome, "config", "human", "Merge alone?", "yes", ref="auto_merge", supersedes="D1")
+        out, md, _ = self.show()
+        self.assertEqual([(d["id"], d["superseded_by"], d["change"]) for d in out["home_decisions"]], [("D1", "D2", None), ("D2", None, None)])
+        self.assertNotIn("## Defaults and assumptions", md)
+
+    def test_a_run_shows_marks_changes_and_superseded_decisions_by_stage(self):
+        run = self.run_home("T-1")
+        write(os.path.join(run, "waves.json"), json.dumps({"packages": [{"id": "P1", "files": ["a"], "parallel_group": 0}]}))
+        decisions.append(run, "prepare", "agent", "In flight?", "finish", role="decomposer", assumed=True, round_n=1)
+        decisions.append(run, "spec", "default", "Batch?", "100", round_n=1, ref="P1")
+        decisions.append(run, "spec", "human", "Batch?", "500", round_n=1, ref="P1", supersedes="D2")
+        decisions.log(run, "spec", "script", "What?", "not logged", role="decisions.py", topic="deviations", kind="gap", round_n=1)
+        decisions.log(run, "spec", "script", "Asked", "asked", role="decisions.py", topic="design", kind="asked", round_n=1)
+        out, md, page = self.show()
+        rows = {d["id"]: d for d in out["runs"]["T-1"]["decisions"] if d["id"]}
+        self.assertEqual(sorted(rows), ["D1", "D2", "D3", "D4"], "reminders are not shown")
+        self.assertEqual([rows["D%d" % i]["mark"] for i in (1, 2, 3, 4)], ["assumption", "default", "", "gap"])
+        self.assertEqual(rows["D1"]["change"], '/factory T-1 "D1: <what you want instead>"')
+        self.assertIsNone(rows["D2"]["change"], "a superseded default offers nothing to change")
+        self.assertEqual(rows["D3"]["nodes"], ["stage:spec", "wave:P1"])
+        self.assertIn('| T-1 | assumption | In flight? finish | `/factory T-1 "D1: <what you want instead>"` |', md)
+        self.assertIn("| T-1 | not logged | nothing logged on deviations in spec round 1 | – |", md)
+        self.assertNotIn("Batch?", md)
+        self.assertIn("superseded by D3", page)
+        self.assertRegex(page, r'<li class="decision is-old m-default" data-stage="spec" data-review="0" data-nodes="stage:spec wave:P1">')
+
+    def test_a_run_without_a_ledger_falls_back_to_its_other_files(self):
+        run = self.run_home("OLD-1", instructions=["use exit 2"], history=[
+            {"ts": "2026-12-17T10:00:00Z", "event": "light off: size M"}, {"ts": "2026-12-17T11:00:00Z", "event": "applied: use exit 2"}])
+        write(os.path.join(run, "intake.md"), "# Intake\n\n## Assumptions\n- the CLI is the surface\n- none for the rest\n\n## Links\n- x\n")
+        out, _, page = self.show()
+        self.assertEqual([(d["question"], d["choice"], d["by"], d["mark"]) for d in out["runs"]["OLD-1"]["decisions"]], [
+            ("Assumed at intake", "the CLI is the surface", "agent", "assumption"), ("Ticket size?", "S", "agent", ""),
+            ("Light or full run?", "full", "script", ""), ("Instruction from a person", "use exit 2", "human", "")])
+        self.assertTrue(all(d["derived"] for d in out["runs"]["OLD-1"]["decisions"]))
+        self.assertIn("from status.json", page)
+        self.assertFalse(os.path.exists(os.path.join(run, "decisions.jsonl")))
+        write(os.path.join(run, "intake.md"), "## Assumptions\n- none taken at intake\n")
+        self.assertNotIn("Assumed at intake", self.show()[2])
+
+    def test_decision_text_cannot_break_out_of_the_page_or_its_script(self):
+        run = self.run_home("X-1")
+        evil = '</script><img src=x onerror=alert(1)>"\'&\u2028`|'
+        decisions.append(run, "spec", "agent", evil, evil, role=evil, why=evil, alternatives=[evil], change=evil, assumed=True, ref=evil, round_n=1)
+        with open(os.path.join(run, "decisions.jsonl"), "ab") as fh:
+            fh.write(b'{"question": "a\\ud800b", "choice": "c\\ud800"}\n\xff\xfe broken\n')
+        self.config({"key": evil, "question": evil, "default_taken": evil}, {"key": evil, "question": evil, "options": [evil]})
+        _, _, page = self.show()
+        self.assertNotIn("<img", page)
+        self.assertEqual(page.count("</script>"), 3)
+        payload = re.search(r'<script id="factory-lattice-data" type="application/json">(.*?)</script>', page, re.S).group(1)
+        self.assertNotIn("\u2028", payload)
+        self.assertIn("</script><img", json.loads(payload)["runs"][0]["decisions"][-2]["choice"])
+
+    def test_the_page_names_no_outside_address_and_no_font_file(self):
+        self.run_home("T-1")
+        page = self.show()[2]
+        self.assertIsNone(re.search(r"https?://|@font-face|@import|url\((?!#)", page))
+
+    def sidecar(self):
+        try:
+            m = re.search(r'factoryRevision\("(\w+)", (\d+), [\d.]+, (true|false)\);\n$', read(os.path.join(self.fhome, "_dashboard.rev.js")))
+        except FileNotFoundError:
+            return None
+        return m and (m.group(1), m.group(3))
+
+    def wait(self, what, seconds=20):
+        import time
+        end = time.time() + seconds
+        while time.time() < end:
+            if what():
+                return True
+            time.sleep(0.1)
+        return False
+
+    def watcher(self, *args):
+        p = subprocess.Popen([sys.executable, "-B", os.path.join(SCRIPTS, "dashboard.py"), "--home", self.fhome, "--watch", "0.2"] + list(args),
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (p.poll() is None and p.kill(), p.communicate()))
+        return p
+
+    def test_the_revision_changes_with_the_state_and_not_with_the_time(self):
+        self.run_home("T-1")
+        self.show()
+        first = self.sidecar()
+        self.assertEqual(first[1], "false", "a single render does not claim to be live")
+        self.assertIn('data-rev="%s" data-sidecar="_dashboard.rev.js"' % first[0], read(os.path.join(self.fhome, "_dashboard.html")))
+        self.show()
+        self.assertEqual(self.sidecar(), first)
+        self.run_home("T-1", round=2)
+        self.show()
+        self.assertNotEqual(self.sidecar()[0], first[0])
+
+    def test_watch_follows_the_state_without_touching_it_and_stops_on_interrupt(self):
+        import signal
+        run = self.run_home("T-1")
+        write(os.path.join(self.fhome, "_heartbeat.json"), '{"last_view": "2026-12-17T10:00:00Z"}\n')
+        p = self.watcher()
+        self.assertTrue(self.wait(lambda: self.sidecar() and self.sidecar()[1] == "true"))
+        first = self.sidecar()[0]
+        status = os.path.join(run, "status.json")
+        good = read(status)
+        write(status, good[:20])
+        self.assertFalse(self.wait(lambda: self.sidecar()[0] != first, 0.6), "a half-written file is waited for")
+        self.assertIn("T-1", read(os.path.join(self.fhome, "_dashboard.md")))
+        write(status, good.replace('"round": 1', '"round": 2'))
+        self.assertTrue(self.wait(lambda: self.sidecar()[0] != first))
+        second = self.watcher()
+        self.assertEqual(second.wait(20), 0)
+        self.assertIn("already being watched", second.stderr.read())
+        self.show()
+        self.assertTrue(self.wait(lambda: self.sidecar()[1] == "true", 2), "a single render leaves the watcher's sidecar alone")
+        p.send_signal(signal.SIGINT)
+        self.assertEqual(p.wait(20), 0)
+        self.assertEqual(self.sidecar()[1], "false")
+        self.assertEqual(sorted(os.listdir(run)), ["status.json"])
+
+    def test_watch_does_not_count_as_a_view_and_ends_when_idle(self):
+        self.run_home("T-1")
+        hb = os.path.join(self.fhome, "_heartbeat.json")
+        write(hb, '{"last_view": "2026-12-17T10:00:00Z", "last_tick": "x"}\n')
+        p = self.watcher("--idle", "0.01")
+        self.assertEqual(p.wait(20), 0)
+        self.assertIn("nothing changed", p.stderr.read())
+        self.assertEqual(read(hb), '{"last_view": "2026-12-17T10:00:00Z", "last_tick": "x"}\n')
+        self.assertEqual(self.sidecar()[1], "false")
+
+    def test_watch_refuses_options_that_do_not_go_with_it(self):
+        for args in (("--watch", "--json"), ("--watch", "--tick"), ("--open",), ("--watch", "0"), ("--watch", "nan")):
+            self.assertEqual(run_script("dashboard.py", "--home", self.fhome, *args)[0], 2, args)
+        self.assertEqual(os.listdir(self.fhome), [])
+
+
 class AuditEdgeCaseTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="factory-audit-")
