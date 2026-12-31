@@ -1,0 +1,38 @@
+[
+ {
+  "version": "before",
+  "ref": "014e397",
+  "cost_usd": 24.35,
+  "wall_min": 78.8,
+  "api_min": 55.1,
+  "turns": 6,
+  "spawns": 19,
+  "claims": 18,
+  "rounds": 2,
+  "attempts": 135,
+  "findings": 3,
+  "output_tokens_k": 401.1,
+  "cache_read_tokens_m": 20.44,
+  "size": "M",
+  "light": false,
+  "final_verdict": "CLEAN"
+ },
+ {
+  "version": "after",
+  "ref": "654cc8c",
+  "cost_usd": 40.33,
+  "wall_min": 164.6,
+  "api_min": 96.7,
+  "turns": 99,
+  "spawns": 31,
+  "claims": 19,
+  "rounds": 5,
+  "attempts": 211,
+  "findings": 12,
+  "output_tokens_k": 707.6,
+  "cache_read_tokens_m": 34.78,
+  "size": "M",
+  "light": false,
+  "final_verdict": "CLEAN"
+ }
+]

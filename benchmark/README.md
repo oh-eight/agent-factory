@@ -9,6 +9,21 @@ benchmark/compare.sh <before ref> <after ref> ["ticket text"] [name]
 # e.g. benchmark/compare.sh v0.1.0 main
 ```
 
+For a bigger job, pass a ticket directory instead of the text:
+
+```bash
+benchmark/compare.sh v0.3.0 v0.4.1 benchmark/tickets/toy-db
+```
+
+`tickets/toy-db` asks for an ACID database in Odin (needs `odin` and `make`).
+It holds the `ticket.md`, the `seed.sh` that builds the starting repository,
+and `check.py <binary>`, an acceptance check to run on each result afterwards.
+The runs are never told about the check.
+
+`tickets/finance-ledger` asks for a full-stack app in a deliberately vague way,
+to see how each version specs and splits a large ticket. It is graded by hand
+with its `checklist.md` and `fixtures/`.
+
 Each version gets its own git worktree, a fresh toy repo (`tests/toy-repo.sh`)
 with that version's skills linked in as project skills, and an empty
 `FACTORY_HOME`, all under `$BENCH_WORK` (default `$TMPDIR/factory-bench`).

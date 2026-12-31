@@ -1,0 +1,103 @@
+{
+ "ticket": "Build a simple finance ledger: a web app where one person keeps track of their money, with a backend that stores the data and a frontend to use it from a browser.\n\nWhat it should do:\n\n- Accounts: keep several, such as a bank account, cash, a credit card and savings, and always see what each one holds and the total.\n- Transactions: record income, spending and transfers between accounts. Money never appears or disappears: every entry moves an amount from one place to another, and the books always balance.\n- Corrections: fix a mistake without rewriting history, so it stays clear what was changed and when.\n- Categories: sort spending into categories the user can manage.\n- Search: find transactions by date, account, category, amount or text.\n- Budgets: set a monthly limit for a category and see how much is left, or how far over it is.\n- Reports: spending by category, income against spending by month, and how the total has changed over time, with charts.\n- Import and export: bring in a bank's CSV file without creating duplicates, and get everything out again as CSV.\n\nWhat matters:\n\n- The numbers are always right, to the cent, and the same everywhere they appear.\n- Nothing is lost when the app restarts.\n- Adding a transaction is quick, and the app is pleasant to use on a laptop and on a phone.\n\nIt runs on one machine with one command and needs no outside services. The technology is up to you. There is one user and one currency, so logins, sharing, exchange rates and connections to banks are out of scope.\n\nShip it as one pull request.",
+ "versions": {
+  "before": {
+   "ref": "014e397",
+   "stage": "gated",
+   "history": [
+    "created from /factory",
+    "refine: not thin; advisory T8 (size) recorded, one PR by request",
+    "prepare: greenfield, map written inline, size L, split skipped (one PR requested, offline)",
+    "light off: size L",
+    "spec round 1 done: 30 claims built",
+    "verify round 1 FINDINGS scope=full fail=5 unverifiable=0 loop=8 deferred=3 notes=2 lane=spec",
+    "round 2: delta spec written in this session; deferred findings fixed too",
+    "spec round 2 complete",
+    "verify round 2 FINDINGS scope=delta fail=2 unverifiable=0 loop=2 deferred=0 notes=0 lane=fix",
+    "verify round 3 CLEAN scope=delta fail=0 unverifiable=0 loop=0 deferred=0 notes=2 lane=null",
+    "pr: pr.md written; nothing pushed or opened (offline, no remote); two description mismatches corrected",
+    "gated: merge"
+   ],
+   "claims_by_type": {
+    "functional": 15,
+    "negative": 5,
+    "security": 4,
+    "ux": 6
+   },
+   "spawns_by_stage": {
+    "spec": 12,
+    "verify": 7
+   },
+   "models": {
+    "claude-opus-5-6": {
+     "cost": 62.14929019999994,
+     "in": 16350,
+     "out": 951212,
+     "cache_read": 64169096,
+     "cache_write": 5732703
+    },
+    "claude-sonnet-5-6": {
+     "cost": 1.2567727,
+     "in": 56,
+     "out": 30869,
+     "cache_read": 2895957,
+     "cache_write": 263350
+    }
+   },
+   "session_ok": true,
+   "bootstrap": {
+    "cost_usd": 0.75,
+    "wall_min": 1.6
+   }
+  },
+  "after": {
+   "ref": "76f2298",
+   "stage": "pr",
+   "history": [
+    "created from /factory",
+    "applied: ship as one pull request (no split)",
+    "light off: size L",
+    "advance: prepare -> spec",
+    "advance: spec -> verify",
+    "next_round 2 (spec): verify -> prepare",
+    "round 2 prepared",
+    "advance: spec -> verify",
+    "verify round 2 CLEAN scope=delta fail=0 unverifiable=0 loop=0 deferred=0 notes=2 lane=null",
+    "pr prepared in pr.md, not opened: the repository has no origin"
+   ],
+   "claims_by_type": {
+    "functional": 13,
+    "negative": 7,
+    "security": 4,
+    "compat": 1,
+    "ux": 3
+   },
+   "spawns_by_stage": {
+    "prepare": 3,
+    "spec": 23,
+    "verify": 8
+   },
+   "models": {
+    "claude-opus-5-6": {
+     "cost": 64.14342759999998,
+     "in": 3907,
+     "out": 1108459,
+     "cache_read": 66492338,
+     "cache_write": 5424360
+    },
+    "claude-sonnet-5-6": {
+     "cost": 1.3278340000000002,
+     "in": 64,
+     "out": 37412,
+     "cache_read": 2306785,
+     "cache_write": 289163
+    }
+   },
+   "session_ok": true,
+   "bootstrap": {
+    "cost_usd": 0.79,
+    "wall_min": 0.9
+   }
+  }
+ }
+}

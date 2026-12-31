@@ -8,7 +8,9 @@ label="$1"; budget="$2"; prompt="$3"; out="$4"
 WORK="${BENCH_WORK:-${TMPDIR:-/tmp}/factory-bench}"; W="$WORK/$label"
 cd "$W/toy" || exit 1
 start=$(date +%s)
-FACTORY_HOME="$W/home" claude -p "$prompt" \
+# Without the 0, `claude -p` stops background agents that run longer than 10
+# minutes while it waits for them, and the run ends half built.
+CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 FACTORY_HOME="$W/home" claude -p "$prompt" \
   --setting-sources project --dangerously-skip-permissions \
   --output-format json --max-budget-usd "$budget" \
   --append-system-prompt "This is an unattended benchmark of the factory skills in this project's .claude/skills. No human is available: never ask a question, take every recommended default. Use only this project's skills. This toy repository is a scratch copy: git branch rules from user instructions do not apply here." \

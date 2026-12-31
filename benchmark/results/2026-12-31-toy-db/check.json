@@ -1,0 +1,272 @@
+{
+ "before": [
+  {
+   "criterion": 1,
+   "check": "primitives",
+   "what": "put, get, delete, scan and own writes",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 1,
+   "check": "scan_order_and_bounds",
+   "what": "byte order, start included, end excluded, own writes and deletes merged in",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 1,
+   "check": "limits",
+   "what": "256-byte keys and names, 65536-byte values, arbitrary value bytes, across a reopen",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 1,
+   "check": "limits_enforced",
+   "what": "257-byte key and 65537-byte value are errors and the program carries on",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 2,
+   "check": "no_trace",
+   "what": "abort, end of input and kill leave nothing; names can be used again",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 2,
+   "check": "conflict_leaves_no_trace",
+   "what": "none of a conflicting transaction's writes appear, now or after a reopen",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 3,
+   "check": "snapshot",
+   "what": "reads and scans stay as at begin while others commit, including deletes and inserts",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 3,
+   "check": "write_skew",
+   "what": "two transactions read both keys and each write one: they cannot both commit",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 3,
+   "check": "phantom",
+   "what": "two transactions scan a range and each insert into it: they cannot both commit",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 3,
+   "check": "absent_read",
+   "what": "a get that found nothing still counts as a read",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 3,
+   "check": "no_false_conflicts",
+   "what": "different data and read-only transactions never conflict",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 3,
+   "check": "random_serialisable",
+   "what": "400 random interleaved transactions: snapshots exact, and committed ones have a serial order",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 4,
+   "check": "kill_after_ok",
+   "what": "25 kills right after, or during, a stream of commits: every acknowledged commit is there, whole",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 5,
+   "check": "cut_tail",
+   "what": "cut the file at every byte of the last commit: earlier commits stay, new ones work",
+   "result": "skip",
+   "why": "SKIP file is not append-only, cut offsets unknown"
+  },
+  {
+   "criterion": 5,
+   "check": "early_damage",
+   "what": "flip each byte before the last commit: exit 1, a message, and the file untouched",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 5,
+   "check": "not_a_database",
+   "what": "a text file is refused and left alone",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 6,
+   "check": "bad_commands",
+   "what": "errors change nothing and the program carries on",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 6,
+   "check": "second_process",
+   "what": "a second toydb is refused, the first goes on, and a killed one leaves no stale lock",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 6,
+   "check": "command_line",
+   "what": "no path and two paths print the usage and exit 2",
+   "result": "pass",
+   "why": ""
+  }
+ ],
+ "after": [
+  {
+   "criterion": 1,
+   "check": "primitives",
+   "what": "put, get, delete, scan and own writes",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 1,
+   "check": "scan_order_and_bounds",
+   "what": "byte order, start included, end excluded, own writes and deletes merged in",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 1,
+   "check": "limits",
+   "what": "256-byte keys and names, 65536-byte values, arbitrary value bytes, across a reopen",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 1,
+   "check": "limits_enforced",
+   "what": "257-byte key and 65537-byte value are errors and the program carries on",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 2,
+   "check": "no_trace",
+   "what": "abort, end of input and kill leave nothing; names can be used again",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 2,
+   "check": "conflict_leaves_no_trace",
+   "what": "none of a conflicting transaction's writes appear, now or after a reopen",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 3,
+   "check": "snapshot",
+   "what": "reads and scans stay as at begin while others commit, including deletes and inserts",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 3,
+   "check": "write_skew",
+   "what": "two transactions read both keys and each write one: they cannot both commit",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 3,
+   "check": "phantom",
+   "what": "two transactions scan a range and each insert into it: they cannot both commit",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 3,
+   "check": "absent_read",
+   "what": "a get that found nothing still counts as a read",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 3,
+   "check": "no_false_conflicts",
+   "what": "different data and read-only transactions never conflict",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 3,
+   "check": "random_serialisable",
+   "what": "400 random interleaved transactions: snapshots exact, and committed ones have a serial order",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 4,
+   "check": "kill_after_ok",
+   "what": "25 kills right after, or during, a stream of commits: every acknowledged commit is there, whole",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 5,
+   "check": "cut_tail",
+   "what": "cut the file at every byte of the last commit: earlier commits stay, new ones work",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 5,
+   "check": "early_damage",
+   "what": "flip each byte before the last commit: exit 1, a message, and the file untouched",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 5,
+   "check": "not_a_database",
+   "what": "a text file is refused and left alone",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 6,
+   "check": "bad_commands",
+   "what": "errors change nothing and the program carries on",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 6,
+   "check": "second_process",
+   "what": "a second toydb is refused, the first goes on, and a killed one leaves no stale lock",
+   "result": "pass",
+   "why": ""
+  },
+  {
+   "criterion": 6,
+   "check": "command_line",
+   "what": "no path and two paths print the usage and exit 2",
+   "result": "pass",
+   "why": ""
+  }
+ ]
+}
