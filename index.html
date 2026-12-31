@@ -108,11 +108,12 @@
       </div>
     </div>
     <div class="term readout" aria-live="polite">
-      <div class="bar">~/.factory/LOCAL-1/status.json</div>
+      <div class="bar">~/.factory/LOCAL-1/</div>
 <pre><span class="c">// the token on the ring</span>
-stage   <span class="now" id="ro-stage">prepare</span>
-round   <span class="now" id="ro-round">1</span>
-verdict <span id="ro-verdict">—</span></pre>
+stage    <span class="now" id="ro-stage">prepare</span>
+round    <span class="now" id="ro-round">1</span>
+packages <span class="now" id="ro-packages">—</span>
+verdict  <span id="ro-verdict">—</span></pre>
     </div>
   </div>
 </section>
@@ -122,14 +123,14 @@ verdict <span id="ro-verdict">—</span></pre>
     <header>
       <div>
         <h2>Build, break, repeat until nothing breaks.</h2>
-        <p class="lede">Every ticket goes round the same eight stages. Only a clean verdict moves it past verify; anything the verifiers find sends it back to prepare with the finding attached.</p>
+        <p class="lede">Every ticket goes round the same eight stages. Only a clean verdict moves it past verify; a bug goes back to the builder, and a gap in the spec goes back to prepare, with the finding attached.</p>
       </div>
       <span class="hex" aria-hidden="true">0x08</span>
     </header>
     <ol class="stages">
       <li><span class="n">1</span><h3>Prepare</h3><p>Maps the repository, gathers the ticket and its sources, sizes the work and splits it when it is too big for one spec.</p></li>
-      <li><span class="n">2</span><h3>Spec and build</h3><p>Writes claims a stranger could check, has them critiqued, then builds, tests, security-reviews and mutation-audits the change. The builder never grades its own work.</p></li>
-      <li class="loop"><span class="n">3</span><h3>Verify</h3><p>Verifiers attack the running change from the spec alone. FINDINGS goes back to prepare; CLEAN goes on.</p></li>
+      <li><span class="n">2</span><h3>Spec and build</h3><p>Writes claims a stranger could check, has them critiqued, then builds, tests, security-reviews and mutation-audits the change. A large ticket builds in packages, several at a time. The builder never grades its own work.</p></li>
+      <li class="loop"><span class="n">3</span><h3>Verify</h3><p>Verifiers attack the running change from the spec alone. FINDINGS goes back for another round; CLEAN goes on.</p></li>
       <li><span class="n">4</span><h3>Pull request</h3><p>Pushes the branch and writes the PR from the run's own files: the brief becomes the problem, the build summary the solution.</p></li>
       <li><span class="n">5</span><h3>Nurse</h3><p>Reads CI, retries known flakes, answers review comments or fixes them, and checks once that the diff matches the description.</p></li>
       <li><span class="n">6</span><h3>Merge</h3><p>Behind a gate you pass with one line, or that you turn off once in the config.</p></li>
@@ -270,8 +271,9 @@ import { mountLoop } from './assets/loop3d.js';
 import { renderBench } from './assets/bench.js';
 const $ = (id) => document.getElementById(id);
 mountLoop($('loop3d'), {
-  offset: 3.6, distance: 15, labels: $('labels'),
-  onStage(stage, round, verdict) {
+  offset: 3.6, distance: 15, labels: $('labels'), waves: true,
+  onStage(stage, round, verdict, packages) {
+    if (packages) $('ro-packages').textContent = packages;
     $('ro-stage').textContent = stage;
     $('ro-round').textContent = round;
     const v = $('ro-verdict');

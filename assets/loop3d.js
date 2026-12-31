@@ -1,6 +1,8 @@
 // The factory loop as a three.js scene: a ring of particles with eight stage
 // nodes and a token that runs prepare -> spec -> verify, jumps back on
-// findings, and only goes on round the ring on a clean verdict.
+// findings, and only goes on round the ring on a clean verdict. With
+// `waves: true` the build at spec splits into packages: two at the same time,
+// then the one that depends on them.
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
 
 export const STAGES = ['prepare', 'spec', 'verify', 'pr', 'nurse', 'merge', 'sentinel', 'learn'];
@@ -97,12 +99,40 @@ export function mountLoop(canvas, opts = {}) {
   chordGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3 * 32), 3));
   const chord = new THREE.Line(chordGeo, new THREE.LineBasicMaterial({ color: 0xE8256E, transparent: true, opacity: 0, blending: THREE.AdditiveBlending }));
   if (withToken) { world.add(token, trail, chord); }
+  // Packages of the build, each tied to the token by a thin line.
+  const packages = withToken && opts.waves ? [1, -1, 1].map((side) => {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: dot, color: second, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
+    s.scale.setScalar(0.55);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+    const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: second, transparent: true, opacity: 0, blending: THREE.AdditiveBlending }));
+    line.frustumCulled = false;
+    world.add(s, line);
+    return { s, line, side };
+  }) : [];
+  function placePackages(active, at, k) {
+    packages.forEach((p, i) => {
+      const on = active && active.includes(i);
+      const out = on ? ease(Math.min(1, k * 4, (1 - k) * 4)) : 0;
+      p.s.material.opacity = out;
+      p.line.material.opacity = out * 0.6;
+      if (!on) return;
+      const a = angleOf(at), r = R + p.side * 0.95 * out;
+      p.s.position.set(Math.cos(a) * r, Math.sin(a) * r, 0);
+      const arr = p.line.geometry.attributes.position.array;
+      arr.set([Math.cos(a) * R, Math.sin(a) * R, 0, p.s.position.x, p.s.position.y, 0]);
+      p.line.geometry.attributes.position.needsUpdate = true;
+    });
+  }
 
   // Script: round 1 finds the gap, round 2 is clean.
   // Each step: from stage index, to stage index, duration (s), kind.
+  // `say` is stage, round, verdict and, where it changes, the packages line.
   const script = [
-    { from: 0, to: 1, d: 1.6, say: ['prepare', 1, '—'] },
-    { from: 1, to: 2, d: 1.6, say: ['spec', 1, '—'] },
+    { from: 0, to: 1, d: 1.6, say: ['prepare', 1, '—', '—'] },
+    { hold: 2.4, at: 1, packages: [0, 1], say: ['spec', 1, '—', 'P1, P2 building'] },
+    { hold: 1.8, at: 1, packages: [2], say: ['spec', 1, '—', 'P3 building'] },
+    { from: 1, to: 2, d: 1.6, say: ['spec', 1, '—', '3/3 done'] },
     { hold: 1.2, say: ['verify', 1, 'FINDINGS'], at: 2 },
     { back: true, d: 1.3, say: ['prepare', 2, '—'] },
     { from: 0, to: 1, d: 1.2, say: ['spec', 2, '—'] },
@@ -114,7 +144,7 @@ export function mountLoop(canvas, opts = {}) {
     { from: 5, to: 6, d: 0.9, say: ['sentinel', 2, 'CLEAN'] },
     { from: 6, to: 7, d: 0.9, say: ['learn', 2, 'CLEAN'] },
     { hold: 2.2, say: ['done', 2, 'CLEAN'], at: 7 },
-  ];
+  ].filter((s) => opts.waves || !s.packages);
   let step = 0, t0 = 0, lastSaid = null, running = true, visible = true;
   const tmp = new THREE.Vector3();
   for (let i = 0; i < T; i++) trailPos.set([0, R, 0], i * 3);
@@ -134,6 +164,7 @@ export function mountLoop(canvas, opts = {}) {
     const cur = script[step];
     if (lastSaid !== step) { lastSaid = step; onStage(...cur.say); }
     chord.material.opacity = Math.max(0, chord.material.opacity - 0.02);
+    placePackages(cur.packages, cur.at, k);
     if (cur.hold) {
       ring(angleOf(cur.at), token.position);
       token.scale.setScalar(0.7 + Math.sin(k * Math.PI * 4) * 0.12);
@@ -193,7 +224,7 @@ export function mountLoop(canvas, opts = {}) {
     renderer.render(scene, camera);
   }
   if (reduced) {
-    if (withToken) { ring(angleOf(2), token.position); onStage('verify', 2, 'CLEAN'); }
+    if (withToken) { ring(angleOf(2), token.position); onStage('verify', 2, 'CLEAN', '3/3 done'); }
     renderer.render(scene, camera);
     placeLabels(2);
     requestAnimationFrame(() => renderer.render(scene, camera));
