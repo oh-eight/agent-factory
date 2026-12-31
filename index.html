@@ -104,7 +104,7 @@
       <p class="lede">Type <code>/factory</code> and a brief. The factory writes the ticket, builds it, and lets verifiers who never saw the code try to break it. It goes round again until they can't. Then it opens the PR, keeps it green, merges when you say so and watches the deploy.</p>
       <div class="cta">
         <a class="btn solid" href="#install">Install it</a>
-        <a class="btn" href="releases/v0.4.0.html">Watch the latest release</a>
+        <a class="btn" href="releases/v0.4.1.html">Watch the latest release</a>
       </div>
     </div>
     <div class="term readout" aria-live="polite">
@@ -173,7 +173,7 @@ verdict <span id="ro-verdict">—</span></pre>
     <div class="trips">
       <div><strong>5 rounds</strong><p>The default budget. Round six never starts; the run writes an escalation instead.</p></div>
       <div><strong>×2</strong><p>A finding that survives a fix in two rounds in a row means the spec is wrong, not the code.</p></div>
-      <div><strong>$</strong><p>Agent spawns, minutes and inner passes each have a ceiling. Passing one trips the valve.</p></div>
+      <div><strong>$</strong><p>Agent spawns, minutes and inner passes each have a ceiling, and you can add one in dollars. Passing any of them trips the valve.</p></div>
       <div><strong>?</strong><p>The escalation ends with the one question that unblocks the run. Answer it, type go, and the next round reads your answer.</p></div>
     </div>
   </div>
@@ -190,7 +190,7 @@ verdict <span id="ro-verdict">—</span></pre>
     <div class="doors">
       <article><span class="op">intake</span><h3>Anything in</h3><p>A sentence, a tracker key, a chat permalink, a doc link, a PR, a CI build, or several on one line. Before it writes anything it prints a three-line reading: what it saw, the intent it chose, the next action. If that's wrong, say so. Nothing has happened yet.</p></article>
       <article><span class="op">profile.md</span><h3>Profiles, not vendors</h3><p>The factory asks for capabilities. On first run it looks at the tools in the session, the CLIs on your PATH and the repository's own signals, writes a profile mapping each capability to what this machine has, and asks one question about any gap that changes what it does.</p></article>
-      <article><span class="op">pipeline tick</span><h3>A heartbeat every fifteen minutes</h3><p>One tick runs whatever is due for every active run: nurse passes, deploy watch windows, factory shifts that fill free slots with the next ready tickets. Epics are planned into a dependency graph and their ready set runs in parallel.</p></article>
+      <article><span class="op">pipeline tick</span><h3>A heartbeat every fifteen minutes</h3><p>A run goes from stage to stage on its own. The heartbeat checks what runs are waiting for: CI, reviews, deploys and free slots for the next ready tickets. Epics are planned into a dependency graph and their ready set runs in parallel.</p></article>
       <article><span class="op">gaps</span><h3>Missing tools, named</h3><p>No tracker? It keeps tickets as files under the factory home. No observability? The sentinel is skipped and the dashboard says so. No way to open a PR? The run stops before that stage and names what it needs. Nothing fails silently.</p></article>
     </div>
   </div>
@@ -213,9 +213,9 @@ verdict <span id="ro-verdict">—</span></pre>
 <section class="band alt" id="latest">
   <div class="wrap release">
     <!-- release-film:poster -->
-    <a class="poster" href="releases/v0.4.0.html" aria-label="Watch the v0.4.0 release film" style="background: radial-gradient(90% 120% at 80% 0%, #3A1F0A 0%, #0A0A0A 70%)">
+    <a class="poster" href="releases/v0.4.1.html" aria-label="Watch the v0.4.1 release film" style="background: radial-gradient(90% 120% at 80% 0%, #0A2A3A 0%, #0A0A0A 70%)">
       <span class="t">Latest release, 31 Dec 2026</span>
-      <span class="v">v0.4.0</span>
+      <span class="v">v0.4.1</span>
       <span class="play" aria-hidden="true"></span>
     </a>
     <!-- /release-film:poster -->
@@ -224,6 +224,7 @@ verdict <span id="ro-verdict">—</span></pre>
       <p class="lede">Each one walks through what changed, in under two minutes.</p>
       <ul>
         <!-- release-film:list -->
+        <li><a href="releases/v0.4.1.html">v0.4.1</a>: a dashboard that stays up</li>
         <li><a href="releases/v0.4.0.html">v0.4.0</a>: scripts decide, agents build</li>
         <li><a href="releases/v0.3.0.html">v0.3.0</a>: one name to type</li>
         <li><a href="releases/v0.2.1.html">v0.2.1</a>: what to do when a release fails</li>
@@ -239,7 +240,7 @@ verdict <span id="ro-verdict">—</span></pre>
   <div class="wrap install">
     <div>
       <h2>Install it, then type one line.</h2>
-      <p class="lede">Markdown skills for Claude Code, Cursor and Codex, plus a few scripts. The installer links them into every harness it finds. Needs git, rg, jq and python3 3.8 or newer.</p>
+      <p class="lede">Markdown skills for Claude Code, Cursor and Codex, and the Python scripts they call. The installer links them into every harness it finds. Needs git, rg, jq and python3 3.8 or newer.</p>
       <p class="muted">On first run the factory looks at what this machine has and maps each capability to it. A missing tool is named, never silently skipped.</p>
       <p><a class="btn" href="guide/">Read the guide</a></p>
       <div class="caps" aria-label="Capabilities the factory looks for">
@@ -250,7 +251,7 @@ verdict <span id="ro-verdict">—</span></pre>
       <div class="bar">zsh</div>
 <pre>git clone https://github.com/oh-eight/agent-factory.git
 cd agent-factory
-git checkout v0.4.0
+git checkout v0.4.1
 ./install.sh
 <span class="c"># then, in your repository</span>
 <span class="hl">/factory "add a sum command that adds its integer arguments"</span></pre>

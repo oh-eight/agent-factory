@@ -71,7 +71,7 @@
       <p>The factory is a folder of skills. The installer links them into every harness it finds on your machine, so the checked-out commit is the version you run.</p>
       <div class="term"><div class="bar">terminal</div><pre>git clone https://github.com/oh-eight/agent-factory ~/projects/agent-factory
 cd ~/projects/agent-factory
-git checkout v0.4.0      <span class="c"># optional: pin a release</span>
+git checkout v0.4.1      <span class="c"># optional: pin a release</span>
 ./install.sh             <span class="c"># links skills into ~/.claude, ~/.cursor and ~/.agents</span>
 ./install.sh --check     <span class="c"># shows the version and what is linked where</span></pre></div>
       <p>You need <code>git</code>, <code>rg</code>, <code>jq</code> and Python 3.8 or newer. To get pull requests and CI, log in to the GitHub or GitLab CLI. Without one, runs stop before the PR stage and say so.</p>
@@ -133,13 +133,14 @@ git checkout v0.4.0      <span class="c"># optional: pin a release</span>
       <span class="n" aria-hidden="true">4</span>
       <h2>Follow a run</h2>
       <p>Type the command with nothing after it at any time to see the dashboard. It also picks up any run that stalled.</p>
-      <div class="term"><div class="bar">/factory</div><pre><span class="k">## Needs you</span>
+      <div class="term"><div class="bar">/factory</div><pre style="white-space:pre-wrap;overflow-wrap:anywhere"><span class="k">## Needs you</span>
 | ABC-12 | gate merge | PR #41 green, sanity MATCH, 1 approval. Merge? | <span class="ok">/factory ABC-12 go</span> |
 
 <span class="k">## Running</span>
-| ABC-14 | code | verify | round 2 | 3 findings sent back | spec-task |</pre></div>
+| ABC-14 | code | standard | spec | 2 | waves 1/4 done (running: P2,P3) | $1.85/$5.00, 14/60 spawns | run_spec |</pre></div>
       <p>"Needs you" always comes first, and every row in it ends with the exact command to type.</p>
-      <p>Once a run has a PR, a heartbeat takes over: every 15 minutes it reads CI, review comments and deploys and moves each run along. The factory starts the heartbeat itself the first time it's needed, and stops it after a day with nothing to do. To run one pass by hand, type <code>/factory tick</code>.</p>
+      <p>The same state is a web page at <code>~/.factory/_dashboard.html</code>. It draws each run's stages, the packages building in parallel and what the run has spent. Select a stage to see why the run is there.</p>
+      <p>A run goes from one stage to the next without a pause. Once it has a PR, a heartbeat takes over: every 15 minutes it reads CI, review comments and deploys and moves each run along. The factory starts the heartbeat itself the first time it's needed, and stops it after a day with nothing to do. To run one pass by hand, type <code>/factory tick</code>.</p>
       <p>Everything a run produces stays in <code>~/.factory/&lt;KEY&gt;/</code>, never in your repository: the spec, the build summary, each verification round, the PR body and a log. <code>status.json</code> there says which stage the run is in.</p>
     </section>
 
@@ -154,6 +155,7 @@ git checkout v0.4.0      <span class="c"># optional: pin a release</span>
         <tbody>
           <tr><td><code>ticket</code></td><td>before it creates tickets in your tracker</td></tr>
           <tr><td><code>spec</code></td><td>after the spec is written, before anything is built</td></tr>
+          <tr><td><code>split</code></td><td>before it splits a large change into several pull requests</td></tr>
           <tr><td><code>pr</code></td><td>before it opens the pull request</td></tr>
           <tr><td><code>merge</code></td><td>before it merges (on unless you chose unattended merge)</td></tr>
         </tbody>
@@ -164,13 +166,14 @@ git checkout v0.4.0      <span class="c"># optional: pin a release</span>
       <ul>
         <li>it has gone five rounds;</li>
         <li>the same finding comes back twice;</li>
-        <li>it ran out of budget;</li>
+        <li>it ran out of budget (agents, minutes, fix passes, or dollars if you set a limit);</li>
         <li>it needs a decision only you can make.</li>
       </ul>
       <div class="term"><div class="bar">replying to a run</div><pre>/factory ABC-12 go                  <span class="c"># pass the gate, or reopen a stopped run</span>
 /factory ABC-12 stop                <span class="c"># park it; the heartbeat leaves it alone</span>
 /factory ABC-12 answer: +3 is an integer
 /factory ABC-12 base release-2.4     <span class="c"># any instruction; the next stage reads it</span></pre></div>
+      <p>After an escalation, answer first and then type <code>go</code>. The run gets a fresh budget and keeps its totals.</p>
       <p>Instructions are free text. A few have a fixed meaning: <code>gates …</code>, <code>repo &lt;path&gt;</code>, <code>base &lt;branch&gt;</code>, <code>skip &lt;role&gt;</code> and <code>answer: …</code>. You can't skip the verifiers.</p>
     </section>
 
@@ -180,6 +183,8 @@ git checkout v0.4.0      <span class="c"># optional: pin a release</span>
       <h3>An epic</h3>
       <p>Give it an epic, milestone or project key, or a brief too big for one ticket. If the epic is empty, the factory plans its tickets and shows you the plan behind the <code>ticket</code> gate. If it already has tickets, it checks each one has a type, a size and a definition of done, and leaves one comment per ticket. It then works out which tickets block which and runs the ones that are ready.</p>
       <div class="term"><div class="bar">an epic</div><pre>/factory ABC-100</pre></div>
+      <h3>One large ticket</h3>
+      <p>A ticket that covers separate parts is split into packages. Packages that share no files build at the same time, and the ones that depend on them wait. This needs no setting. To also get several smaller pull requests out of a large change, type <code>/factory config turn split_pr on</code>.</p>
       <h3>A batch</h3>
       <p>Several unrelated asks on one line become several tickets. If your setup can start sessions in parallel, each ticket gets its own, up to the <code>parallel</code> limit (2 by default). Otherwise they run one after another.</p>
       <h3>Tickets someone labelled</h3>
@@ -205,6 +210,10 @@ git checkout v0.4.0      <span class="c"># optional: pin a release</span>
           <tr><td><code>pr_ready</code></td><td>off</td><td>open PRs ready for review instead of as drafts</td></tr>
           <tr><td><code>parallel</code></td><td>2</td><td>tickets running at once</td></tr>
           <tr><td><code>budget.max_rounds</code></td><td>5</td><td>verify rounds before it escalates; there are also limits on spawns and minutes</td></tr>
+          <tr><td><code>budget.max_cost_usd</code></td><td>off</td><td>dollars a run may spend before it escalates; counts the cost your harness reports</td></tr>
+          <tr><td><code>rigor</code></td><td>auto</td><td>how hard changes are checked: <code>lean</code> for small ones, <code>strict</code> for large ones with a security claim, <code>standard</code> for the rest</td></tr>
+          <tr><td><code>steps.split_pr</code></td><td>off</td><td>split a large change into stacked pull requests</td></tr>
+          <tr><td><code>burst</code></td><td>on</td><td><code>off</code> stops after each stage instead of going straight on</td></tr>
           <tr><td><code>light.mode</code></td><td>auto</td><td><code>off</code> sends every ticket down the full path</td></tr>
           <tr><td><code>refine.mode</code></td><td>auto</td><td><code>always</code> interviews you on every brief, <code>off</code> never does</td></tr>
           <tr><td><code>offline</code></td><td>off</td><td>a dry run: files are written, nothing reaches your tracker, chat or PRs</td></tr>
@@ -226,7 +235,7 @@ git checkout v0.4.0      <span class="c"># optional: pin a release</span>
           <tr><td><code>pipeline</code></td><td>Moves one ticket through its stages, and runs the heartbeat and the dashboard</td></tr>
           <tr><td><code>prepare</code></td><td>Maps the repository, gathers context, sizes the ticket and splits it when it is too big</td></tr>
           <tr><td><code>spec-task</code></td><td>Writes and checks the spec, then builds, tests, reviews and stress-tests the change</td></tr>
-          <tr><td><code>adversarial-review</code></td><td>One round of black-box verification by a fuzzer, an attacker and a stranger</td></tr>
+          <tr><td><code>adversarial-review</code></td><td>One round of black-box verification by up to three verifiers: a fuzzer, an attacker and a stranger</td></tr>
           <tr><td><code>build-nurse</code></td><td>Reads CI, retries known flakes, sends real failures back to the loop</td></tr>
           <tr><td><code>review-nurse</code></td><td>Answers review comments, fixes small ones, sends behaviour changes back to the loop</td></tr>
           <tr><td><code>pr-sanity-check</code></td><td>Checks once that the PR description matches the diff</td></tr>
@@ -253,6 +262,7 @@ chat-intake #build-requests --dry-run</pre></div>
           <tr><td>The dashboard lists a gap</td><td>Log in to the missing tool or add it, then run <code>/factory config rediscover</code>.</td></tr>
           <tr><td>The run stopped before the PR</td><td>No logged-in GitHub or GitLab CLI. Log in, run <code>/factory config rediscover</code>, then <code>/factory ABC-12 go</code>.</td></tr>
           <tr><td>It escalated after an upgrade</td><td>The run started on a version that doesn't match the one installed. Check that version out again, or carry on with <code>/factory ABC-12 accept the new factory version</code>.</td></tr>
+          <tr><td><code>/factory</code> stops with a <code>TypeError</code></td><td>Version 0.4.0 does this while a ticket builds in parallel. Upgrade to 0.4.1.</td></tr>
           <tr><td>It read your input wrong</td><td>Say so at the reading. Nothing is written before it.</td></tr>
         </tbody>
       </table>
