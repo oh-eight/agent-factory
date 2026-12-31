@@ -8,8 +8,11 @@
     calibrate.py save --home <factory home> --rules <file>
 
     calibrate.py signal --run <run dir> --did review --finding F-2-3 --wants <action>
+    calibrate.py propose --run <run dir>
+    calibrate.py answer --home <factory home> --kind <kind> --say yes|no
 
-`sample` prints up to eight problems to ask about, from past runs and then from
+`propose` prints one change to the rules when two runs agree that it is due, or
+nothing; only `answer --say yes` makes it. `sample` prints up to eight problems to ask about, from past runs and then from
 the examples; `understand` turns the answers ([{kind, answer: fix|list|ignore,
 high}]) into rules without saving them; `save` writes rules the person agreed to.
 
@@ -267,6 +270,76 @@ def noticed(run_dir, *args, **kw):
         return 0
 
 
+def proposals_path(home):
+    return os.path.join(home, "proposals.json")
+
+
+def proposals(home):
+    try:
+        got = speclib.load_json(proposals_path(home), [])
+    except (OSError, ValueError):
+        return []
+    return [p for p in got if isinstance(p, dict) and p.get("kind") in KINDS and p.get("state") and isinstance(p.get("evidence"), list)] if isinstance(got, list) else []
+
+
+def due(home):
+    """Changes the signals ask for: [{kind, repo, action, now, evidence}], the best supported first."""
+    rules, groups = load(home)[0], collections.OrderedDict()
+    for s in signals(home):
+        rule = rule_for(rules, s["kind"], s.get("repo"))
+        dated = re.search(r"\d{4}-\d\d-\d\d", rule["source"]) if rule else None
+        if s["kind"] in FLOOR or s["wants"] not in ACTIONS or (dated and s["ts"][:10] <= dated.group(0)):
+            continue
+        groups.setdefault((s["kind"], rule["repo"] if rule else None), []).append((s, rule["action"] if rule else None))
+    out = []
+    for (kind, repo), rows in groups.items():
+        wants, now = {s["wants"] for s, _ in rows}, rows[0][1]
+        if len(wants) == 1 and now not in wants and len({s["run"] for s, _ in rows}) > 1:
+            out.append({"kind": kind, "repo": repo, "action": wants.pop(), "now": now,
+                        "evidence": ["%s %s %s" % (s["run"], s["did"], s["ref"]) for s, _ in rows]})
+    return sorted(out, key=lambda p: -len(p["evidence"]))
+
+
+def propose(home, run_dir):
+    """The one change to ask about at the end of this run, or None: the open one, else the best supported new one."""
+    run, had = os.path.basename(os.path.abspath(run_dir)), proposals(home)
+    what = lambda p: (p["kind"], p.get("repo"), p.get("action"))
+    now = {what(p): p for p in due(home)}
+    kept = [p for p in had if p.get("state") != "open" or what(p) in now]
+    got = next((p for p in kept if p["state"] == "open"), None)
+    if not got and not any(p.get("run") == run for p in kept):
+        refused = lambda p: any(what(o) == what(p) and o["state"] == "no" and set(p["evidence"]) <= set(o.get("evidence") or [])
+                                for o in kept)
+        got = next((dict(p, run=run, state="open") for p in now.values() if not refused(p)), None)
+        kept += [got] if got else []
+    if kept != had:
+        speclib.write_whole(proposals_path(home), json.dumps(kept, indent=1) + "\n")
+    return got
+
+
+def cmd_propose(a):
+    p = propose(home_of(a.run), a.run)
+    if p:
+        print("\n".join(["Your rules may be out of date:", "  %s: %s → %s%s" % (
+            p["kind"], p["now"] or "no rule", p["action"], " (%s only)" % p["repo"] if p["repo"] else ""),
+            "  because: " + ", ".join(p["evidence"]),
+            "  /factory calibrate yes %s     /factory calibrate no %s" % (p["kind"], p["kind"])]))
+    return 0
+
+
+def cmd_answer(a):
+    all_ = proposals(a.home)
+    p = next((p for p in all_ if p.get("state") == "open" and p["kind"] == a.kind), None)
+    if not p or not any((d["kind"], d["repo"], d["action"]) == (p["kind"], p.get("repo"), p["action"]) for d in due(a.home)):
+        raise ValueError("there is no open proposal for `%s`" % a.kind)
+    if a.say == "yes":
+        save(a.home, p["kind"], p["action"], "from what you did, " + today(), p.get("repo"))
+    p["state"] = a.say
+    speclib.write_whole(proposals_path(a.home), json.dumps(all_, indent=1) + "\n")
+    print("%s: %s" % (p["kind"], p["action"] if a.say == "yes" else (p["now"] or "no rule") + ", as before"))
+    return 0
+
+
 def cmd_signal(a):
     print("%d recorded" % signal(a.run, a.did, a.finding, a.wants, finding=a.finding))
     return 0
@@ -326,6 +399,14 @@ def main(argv=None):
     p.add_argument("--repo")
     p.add_argument("--source")
     p.set_defaults(fn=cmd_set)
+    p = sub.add_parser("propose")
+    p.add_argument("--run", required=True)
+    p.set_defaults(fn=cmd_propose)
+    p = sub.add_parser("answer")
+    p.add_argument("--home", required=True)
+    p.add_argument("--kind", required=True)
+    p.add_argument("--say", required=True, choices=("yes", "no"))
+    p.set_defaults(fn=cmd_answer)
     p = sub.add_parser("signal")
     p.add_argument("--run", required=True)
     p.add_argument("--did", required=True, choices=("review", "fix"))

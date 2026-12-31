@@ -345,6 +345,8 @@ the last merged report, known limits, findings deferred to follow-ups, notes lef
 `verification/deferred-findings.md`, PR url and merge sha, sentinel verdict,
 what `directives.py report --run <run dir>` prints (test runs per role, full
 runs stopped), lessons written, last checkpoint, and the path of the state directory.
+Last, what `calibrate.py propose --run <run dir>` prints, word for word: nothing,
+or one change to the person's rules that only they can make.
 
 ## `pipeline tick` and `pipeline dashboard`
 

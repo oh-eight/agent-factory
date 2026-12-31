@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Tests for skills/pipeline/scripts. Run: python3 tests/test_scripts.py"""
+import glob
 import json
 import os
 import re
@@ -16,6 +17,7 @@ sys.path.insert(0, SCRIPTS)
 import calibrate  # noqa: E402
 import dashboard  # noqa: E402
 import decisions  # noqa: E402
+import directives  # noqa: E402
 import mutate  # noqa: E402
 import pain_points  # noqa: E402
 import report  # noqa: E402
@@ -1740,6 +1742,31 @@ class DirectivesTest(Base):
         show("builder", "--suite", "./all.sh", *run)
         import suite as suitelib
         self.assertEqual(suitelib.load(self.run_dir)["cmd"], "./all.sh")
+
+
+    def test_only_those_who_write_claims_see_the_person_s_rules(self):
+        home = os.path.join(self.tmp, "home")
+        self.assertNotIn("What matters", directives.show("spec-writer", self.run_dir))
+        write(os.path.join(self.run_dir, "status.json"), json.dumps({"round": 1, "repo": {"remote": "o/r"}}))
+        calibrate.save(home, "layout", "list", "calibrated 2027-01-10")
+        calibrate.save(home, "docs", "ignore", "you", repo="o/other")
+        calibrate.save(home, "wording", "ignore", "you")
+        calibrate.save(home, "wording", "fix", "you", repo="o/r")
+        for role in ("spec-writer", "spec-critic"):
+            got = directives.show(role, self.run_dir)
+            self.assertIn("## What matters to this person", got)
+            self.assertIn("layout: list", got)
+            self.assertIn("wording: fix", got)
+            self.assertNotIn("ignore", got.split("## What matters")[1])
+            self.assertNotIn("What matters", directives.show(role))
+        for role in ("verifier", "fuzzer-2", "attacker", "stranger", "retest", "qa", "security", "ux", "builder-P1",
+                     "mutation-auditor", "intent-verifier"):
+            self.assertNotIn("What matters", directives.show(role, self.run_dir), role)
+
+    def test_no_role_file_names_the_rules(self):
+        for path in glob.glob(os.path.join(ROOT, "skills", "*", "agents", "*.md")):
+            self.assertNotIn("priorities.md", read(path), path)
+            self.assertNotIn("rules-round", read(path), path)
 
 
 class ContractPackagesTest(Base):
