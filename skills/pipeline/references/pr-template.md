@@ -24,8 +24,9 @@ sentences from intake.md. Link the evidence.>
 
 <What the change does about it and why this shape, from
 build/round-N/summary.md. Bullets only for independent parts. Name anything
-risky, flag-gated, or deliberately left out. Then the "Known limits" and "Not
-promised" parts of `report.py pr-notes`, when there are any.>
+risky, flag-gated, or deliberately left out. Then the "Known limits", "Not
+promised" and "Promises to check" parts of `report.py pr-notes`, when there are
+any, unedited.>
 
 ### Testing
 

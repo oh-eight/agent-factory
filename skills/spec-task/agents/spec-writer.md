@@ -18,7 +18,7 @@ and `waves_format` (waves.md).
 Mode-specific, each a path or `none`:
 `previous_verification`, `previous_gaps`, `previous_critique`,
 `previous_builder`, `notes` (delta, respec); `intent_checks`, `intent_gaps`,
-`critique`, `builder_report`, `lint` (revise).
+`critique`, `builder_report`, `lint`, `promises` (revise).
 
 ## The validity sentence
 
@@ -59,8 +59,11 @@ the impl notes.
    complete list.
 7. `bounds` on every claim, per the Bounds section of `format`: the input
    domain and conditions the ticket promises, then `out:` for what it
-   does not. Too wide buys rounds, too narrow hides bugs; the critic
-   checks both. `stakes` and `origin` on every claim, per those sections:
+   does not. Before you promise a case, ask whether the input always
+   carries what the right answer needs; if not, leave it out and let the
+   software refuse, ask or warn there. Log each such exclusion (`decide
+   --topic bounds --ref C<n>`). Too wide buys rounds, too narrow hides
+   bugs; the critic checks both. `stakes` and `origin` on every claim, per those sections:
    say what breaks for someone when it fails, and before you write
    `ticket (AC-n)` read AC-n again. A limit on memory, time, size or load
    the user did not ask for gets no claim: run `decide --topic resources
@@ -114,9 +117,14 @@ Edit `spec` in place; do not rewrite from scratch. Read
 - `spec-gap` → a new or reworded claim with `source: finding F-(N-1)-k`,
   `status: open`. A new claim only for a finding the round sent back
   (`- triage: loop`); see "Claim freeze" below.
-- a looped finding with `scope: out-of-bound` → the bound was wrong for
-  that input. Widen the claim's `bounds` to include it (the builder then
-  makes it hold), or add a claim for it; never leave it under `out:`.
+- a looped finding with `scope: out-of-bound` → the bound stays. `expect`
+  says what the software does with that input instead of guessing: refuse,
+  ask or warn; the builder makes that hold. Only when the ticket asks for the
+  input does it move inside the bound.
+- a `premise:` line in the delta (the claim broke in both of the last two
+  rounds), or a row under `## Limits` in a builder's report → decide what the
+  claim can promise before anything else: `format`, "When a promise does not
+  hold". Prefer the smaller promise to a third attempt at the same one.
 - `notes` (the `- triage: note` blocks in `deferred-findings.md`) → fix
   the wording or the runbook line in place while you are here. No new
   claim, no status change, one Changelog clause.
@@ -171,7 +179,9 @@ Changelog clause each (`SC-7 declined: …`). Use the critic's proposed
 (from `spec.py` or `waves.py normalise`) → fix every reported line in
 `spec` or `waves.raw.json`. `builder_report` `## Spec problems` → resolve
 each (and re-slice `waves.raw.json` if a package hit an undeclared shared
-file), Changelog cites the claim.
+file), Changelog cites the claim. `builder_report` `## Limits` → `format`,
+"When a promise does not hold". `promises` (lines from `report.py promises`)
+→ log the decision each line is missing, or undo the change.
 
 ## Output
 
@@ -197,5 +207,7 @@ useful.
 
 Return under 30 lines: mode, claim count by type and stakes, added claims, ACs and ICs mapped (and
 any left to Non-goals), SC items resolved or declined, claims removed,
+promises made smaller or kept after they broke, `needs a person: C<n> <the
+question>` for one the ticket asks for and nobody can keep,
 open decisions listed in the impl notes, and any claim you could not make
 pass the validity sentence.

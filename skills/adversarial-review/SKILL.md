@@ -289,6 +289,7 @@ prints one line per problem:
 | `R4 no finding: C7` / `R4 no repro: C4 F-N-2` | FAIL or UNVERIFIABLE without a finding that has `repro:` or `reason:` |
 | `R5 src/foo.ts (personas)` | a repository source file opened outside `## Entry points`, or a builder-only state file (`decisions.jsonl`, `spec-impl-notes.md`) |
 | `R7 …` / `R8 …` | coverage line or `repeat-of:` wrong: a merge problem, re-run step 5 |
+| `R12 F-N-2 kind missing (personas)` | a finding without a kind from the list ("Kinds" in the template) |
 | `R9 no recheck: F-1-2 <fingerprint> (retest)` / `R9 no rerun: …` | a finding the previous round sent back is neither reported again under its fingerprint nor marked `fixed` under `## Rechecks` / is marked `fixed` without the rerun |
 
 The lines name the persona at fault. Re-prompt that persona **once**: under
@@ -308,6 +309,10 @@ records.
 ```bash
 $RP triage --defer-below <triage.defer_below> [--offline]
 ```
+
+`R12 <finding> kind …` on stderr and exit 1: nothing was sorted. Ask that role
+once for a kind from the list and triage again; still none → add
+`--without-kind`, and say so in the return.
 
 The script routes every finding, the verifiers' and the reviewers', by the
 table in `references/triage.md`, writes the `- triage:` and `- stakes:` lines,
@@ -338,7 +343,7 @@ planned reviewer left no report (`R11`). Otherwise it updates
 |---|---|---|
 | CLEAN | nothing loops, nothing is open | none |
 | OPEN | nothing loops, but a medium finding has no fix round left | none: the PR opens with it on top |
-| FINDINGS | something loops | `fix` when all of it is in-bound code against a claim, else `spec` |
+| FINDINGS | something loops | `fix` when all of it is in-bound code against a claim that did not break last round too, else `spec` |
 | BLOCKED | no claim could be exercised | `spec` |
 | INVALID | the round failed, not the code | `verify` |
 
@@ -406,6 +411,8 @@ re-prompt happened, path of `$R`, and the next stage.
 - A finding the previous round sent back is closed only by its rerun under
   `## Rechecks`. Passing checks do not close it, and a round with one
   unanswered is never CLEAN.
+- Nobody who looks for problems learns what the person's rules are, or what they
+  changed: no `priorities.md`, no `rules-round-N.json`, no word of it in a prompt.
 - Who attacks what comes from the plan. Never add a persona, drop one, or
   move a claim between personas by hand.
 - A setup command that fails is a BLOCKED round with one finding. Never

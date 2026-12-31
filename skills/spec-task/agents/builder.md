@@ -64,6 +64,12 @@ adds `conflicts` (`$B/consolidation-conflicts.json`) and `waves`
    behaviour: do not guess. Leave it not done and list it under
    `## Decisions needed` with the options. This stops the run so a human
    can decide; that is the intended path.
+   A claim that no code can keep for some input inside its bounds,
+   because the input does not carry what the right answer needs, goes under
+   `## Limits`: build the rest, and make the software refuse, ask or warn
+   for that input. Never fill the gap with a guess that is right for the
+   examples you have. Say it there even when every test passes: the promise
+   is then made smaller, and a limit left in prose costs another round.
 7. Commit small: one commit per claim or coherent group, message
    `<key>: <what, imperative>`. Never commit secrets, credentials or
    generated junk. `git push -u origin <branch>` before you return; your
@@ -87,7 +93,10 @@ adds `conflicts` (`$B/consolidation-conflicts.json`) and `waves`
    run one command that tests the assumption, and record all three under
    `## Premise`. Fix from what the command showed, not from the earlier
    patch. When the false assumption is the spec's, the finding goes
-   under `## Disputed`.
+   under `## Disputed`. When the fix would only cover more examples of a
+   case that cannot be told apart, it goes under `## Limits`.
+   A finding with `scope: out-of-bound` was never promised: make the software
+   refuse, ask or warn there; do not make it work.
 10. `mode: consolidate`: read `conflicts` (`$B/consolidation-conflicts.json`),
     `waves` (`$RUN/waves.json`), `spec`, and any per-package `$B/builder-*.md`
     reports. In `repo`: `git fetch origin`, confirm `git status --porcelain`
@@ -138,6 +147,11 @@ tests: <command, affected tests only> → <pass/fail>
 ## Spec problems
 - <claim>: <what is wrong as written, what you need>
 
+## Limits
+| claim | what cannot be known or kept, and for which input | what the software does there now |
+|---|---|---|
+| C14 | which column is the text, in a file without a header | asks (or: refuses, warns, guesses) |
+
 ## Decisions needed
 - <claim>: <the choice, options A / B, what each changes for the user>
 
@@ -155,4 +169,4 @@ when there are none; a non-empty section trips the pipeline's valve.
 
 Return under 30 lines: claims done / partial / not done, head sha and
 whether pushed, test result, flags added, How to run
-changes, spec problems, and decisions needed as one line each.
+changes, spec problems, limits, and decisions needed as one line each.

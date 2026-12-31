@@ -59,7 +59,7 @@ JSON-encoded in ASCII.
 | # | Trips when | Reason |
 |---|---|---|
 | 1 | rounds in this window `>= max_rounds`, and more than medium findings loop | `max_rounds reached (N/M)` |
-| 2 | the same high-stakes fingerprint in rounds N-1 and N after a fix attempt: an entry of `verification/ledger.json` with `status: open` whose `rounds` holds both | `repeat open fingerprint "<fp>" in rounds N-1 and N` |
+| 2 | the same high-stakes fingerprint in rounds N-2, N-1 and N: an entry of `verification/ledger.json` with `status: open` whose `rounds` holds all three. After the second time the spec decides whether the claim can be promised (`spec-format.md`, "When a promise does not hold"); it broke again after that | `repeat open fingerprint "<fp>" in rounds N-2, N-1 and N` |
 | 3 | a `### F-` line of `nurse/ci-findings.md` in a `# CI findings round R` section with R = N-1 or N whose `repeat-of:` is set and not `none` (a line before any such heading belongs to no round and is ignored) | `repeat CI finding "<fp>" in round R` |
 | 4 | rounds N-1 and N are both `BLOCKED`, or both `INVALID` | `two consecutive BLOCKED rounds (N-1, N)` |
 | 5 | a builder report of round N has a line under `## Decisions needed` that is not blank or `none` | `builder reported decisions needed` |

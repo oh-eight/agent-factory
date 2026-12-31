@@ -201,7 +201,8 @@ A claim that rounds N-2 and N-1 both sent back (`repeat_claims` in the
 output of `report.py finish`, the `## Premise checks` section of
 `report.py loop-findings --round N-1`) gets one more line under the
 delta: `premise: C<n> — <what the last change assumed>; test: <one
-command that shows whether it holds>`. The spec-writer and the builder
+command that shows whether it holds>; asked: <the words of the ticket that ask
+for the failing case, or "not asked">`. The spec-writer and the builder
 start from that line instead of from the last patch.
 
 Append a `## Round N delta` section in the shape given in the template:

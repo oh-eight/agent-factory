@@ -3221,17 +3221,20 @@ class ClockTest(Base):
         self.assertEqual((dec["action"], dec["valve_tripped"]), ("escalate", True))
         self.assertTrue(any("max_rounds" in b for b in dec["blockers"]))
 
-        # 3. Consecutive open fingerprint in ledger.json ([1, 2]).
-        self.write_status(stage="verify", round=2)
+        # 3. A fingerprint open in three rounds; after two the spec decides about its claim first.
         self.write_verdict(1, "FINDINGS")
-        self.write_verdict(2, "FINDINGS")
-        write(os.path.join(self.v, "ledger.json"), json.dumps({
-            "c2-word-accepted": {"claim": "C2", "rounds": [1, 2], "status": "open", "ticket": None},
-        }))
-        dec = self.clock("decide")
-        self.assertEqual((dec["action"], dec["valve_tripped"]), ("escalate", True))
-        self.assertTrue(any("c2-word-accepted" in b for b in dec["blockers"]))
+        for n in (2, 3):
+            self.write_status(stage="verify", round=n)
+            self.write_verdict(n, "FINDINGS")
+            write(os.path.join(self.v, "ledger.json"), json.dumps({
+                "c2-word-accepted": {"claim": "C2", "rounds": list(range(1, n + 1)), "status": "open", "ticket": None},
+            }))
+            dec = self.clock("decide")
+            self.assertEqual((dec["action"], any("c2-word-accepted" in b for b in dec["blockers"])),
+                             ("escalate", True) if n == 3 else ("next_round", False))
         os.remove(os.path.join(self.v, "ledger.json"))
+        os.remove(os.path.join(self.v, "round-3.md"))
+        self.write_status(stage="verify", round=2)
 
         # 4. Two consecutive BLOCKED rounds.
         self.write_verdict(1, "BLOCKED")
@@ -9120,13 +9123,14 @@ class ValveTest(Base):
 
     def test_a_repeat_in_the_ledger(self):
         self.put("verification/ledger.json", {
-            "z": {"rounds": [2, 1], "status": "open"}, "b": {"rounds": [1, 2], "status": "open"},
-            "old": {"rounds": [1], "status": "open"}})
-        self.assertEqual(self.blockers(), ['repeat open fingerprint "b" in rounds 1 and 2',
-                                           'repeat open fingerprint "z" in rounds 1 and 2'])
-        self.put("verification/ledger.json", {"x\n\x1b[31m\x7f\u202e": {"rounds": [1, 2], "status": "open"}})
+            "z": {"rounds": [3, 2, 1], "status": "open"}, "b": {"rounds": [1, 2, 3], "status": "open"},
+            "twice": {"rounds": [2, 3], "status": "open"}, "old": {"rounds": [1], "status": "open"}})
+        self.verdicts("FINDINGS", "FINDINGS", "FINDINGS")
+        self.assertEqual(self.blockers(round=3), ['repeat open fingerprint "b" in rounds 1, 2 and 3',
+                                                  'repeat open fingerprint "z" in rounds 1, 2 and 3'])
+        self.put("verification/ledger.json", {"x\n\x1b[31m\x7f\u202e": {"rounds": [1, 2, 3], "status": "open"}})
         self.assertEqual(self.blockers(),
-                         ['repeat open fingerprint "x\\n\\u001b[31m\\u007f\\u202e" in rounds 1 and 2'])
+                         ['repeat open fingerprint "x\\n\\u001b[31m\\u007f\\u202e" in rounds 1, 2 and 3'])
 
     def test_a_repeat_in_the_ci_findings(self):
         line = "### F-2-1 fingerprint: ci-x repeat-of: %s\n"
@@ -9186,8 +9190,9 @@ class ValveTest(Base):
     def test_every_condition_is_listed_in_order(self):
         self.verdicts("BLOCKED", "BLOCKED")
         self.configure({"budget": {"max_rounds": 2, "max_agent_spawns": 1, "max_wall_minutes": 1}})
-        self.put("verification/ledger.json", {"b": {"rounds": [1, 2], "status": "open"}})
-        self.assertEqual([b.split()[0] for b in self.blockers()], ["max_rounds", "repeat", "two", "spawns", "wall_minutes"])
+        self.verdicts("FINDINGS", "BLOCKED", "BLOCKED")
+        self.put("verification/ledger.json", {"b": {"rounds": [1, 2, 3], "status": "open"}})
+        self.assertEqual([b.split()[0] for b in self.blockers(round=3)], ["max_rounds", "repeat", "two", "spawns", "wall_minutes"])
 
     def test_an_input_it_cannot_evaluate_escalates(self):
         def bad(want, **fields):

@@ -162,8 +162,8 @@ new. `mode: respec` is exempt: a re-spec starts the promise over.
 
 `bounds:` says how far a claim reaches, so that verifying it can finish. A
 verifier attacks inside the bound. A break outside it is reported with
-`scope: out-of-bound`, does not fail the claim, and becomes a follow-up or
-a reason to widen the bound (`adversarial-review/references/triage.md`).
+`scope: out-of-bound`, does not fail the claim, and becomes a follow-up. It
+never widens the bound (`adversarial-review/references/triage.md`).
 Without a bound every round finds a new edge input and the run never
 converges.
 
@@ -176,13 +176,55 @@ converges.
   2^31-1, up to 1,000 arguments; out: floats, arguments over 1 MB`, not
   `reasonable input`.
 - Take the narrowest bound that still covers what the ticket asks.
+- **Promise only what the software can know.** When two inputs can look the
+  same and need different answers, no code gets both right: leave the case
+  out. A file without a header does not say which column is the description,
+  so nothing that depends on the description can be promised for it.
+- **Outside the bound it never guesses.** For each case after `out:` that a
+  person could enter without noticing, say what the software does there:
+  refuse it, ask, or warn, and make that part of a claim's `expect`: `out:
+  files without a header (it asks which column is which)`. A wrong answer that
+  looks like a right one is a failure wherever the bound ends.
+- State each bound in full. `any of the layouts of C13` also promises
+  every case C13 gains later. A `hostile inputs` line promises nothing.
 - An absolute rule ("nobody without permission can read X") stays absolute:
   its bound names who and which boundary, `out:` names other boundaries,
   and it carries no numeric limit. What a flood or a huge input does to
   memory or speed is a resource promise, never part of a security claim.
 - A `negative` claim's bound is the set of inputs that must be rejected.
-- Widening or narrowing a bound is a spec change: a Changelog line and a
-  `source:`.
+- A bound grows only when the ticket asks for the case, never because a finding
+  lies outside it.
+- Every change of a bound is a spec change: a Changelog line, a `source:`, and
+  a decision on `bounds` a person can review (next section).
+
+## When a promise does not hold
+
+A claim that breaks again in the round after its fix, or for which a builder
+reports a limit, is decided before anything else is fixed on it. Ask what the
+failing case needs that the input does not carry. The first row that fits:
+
+| The failing case | Then |
+|---|---|
+| the ticket asks for it, and the input shows the right answer | keep the promise; `why` names what in the input shows it |
+| the ticket does not ask for it | make the promise smaller: the case goes after `out:`, the software refuses, asks or warns there, and `expect` says so |
+| the ticket asks for it, and it cannot be known or kept | a person decides: the run stops with the question |
+
+An absolute rule about access, and a claim whose failure loses data or money,
+become smaller only where the software then refuses or asks.
+
+Each answer is logged, also when the promise is kept:
+
+```bash
+decide --topic bounds --ref C14 --question "What does C14 promise?" \
+  --choice "files with a header; without one it asks which column is which" \
+  --alt "files without a header too" --why "nothing in such a file says which column is the text"
+```
+
+`report.py promises --run "$RUN" --round N` prints a `PROMISE` line for each
+changed bound, dropped claim, repeated failure and reported limit without
+such a decision in this round. What is still unexplained when verification
+starts is recorded as such. The pull request lists them all under "Promises to
+check", and the dashboard shows each with the command that changes it.
 
 ## Setup command
 

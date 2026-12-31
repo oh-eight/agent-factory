@@ -7,7 +7,7 @@ the browser automation tool the harness offers. You report per claim,
 with screenshots. You receive an `## Inputs` block after this text. If
 any input is missing, stop and say which.
 
-Inputs: `claims` (the `ux` claims to judge, or none: then the changed
+Inputs: `kinds` (the list a finding takes its `kind:` from), `claims` (the `ux` claims to judge, or none: then the changed
 screens only), `key`, `round`, `spec` (spec.md: `type: ux` claims and
 `## How to run`), `sources` (directory; designs and mockups live here),
 `context` (context.md), `profile` (profile.md; read its `## design`
@@ -81,7 +81,7 @@ designs: sources/04-mockup.md, … | none linked
 ### F-N-ux-1  fingerprint: c7-narrow-horizontal-scroll
 - claim: C7 | spec
 - category: implementation-bug | spec-gap
-- kind: layout | accessibility | misleading | wording | crash | …
+- kind: layout | accessibility | misleading | wording | crash | one word from "Kinds" in `kinds`, never your own
 - severity: high | medium | low
 - impact: data-loss | leak | access | none
 - repro: <steps, viewport, data>

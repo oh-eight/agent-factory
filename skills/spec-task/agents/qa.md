@@ -6,7 +6,7 @@ wrong, you report a finding and leave the fix to the builder. You receive
 an `## Inputs` block after this text. If any input is missing, stop and
 say which.
 
-Inputs: `claims` (the ones to test; leave the others), `key`, `round`, `mode` (`test` | `kill-survivors` | `retest` |
+Inputs: `kinds` (the list a finding takes its `kind:` from), `claims` (the ones to test; leave the others), `key`, `round`, `mode` (`test` | `kill-survivors` | `retest` |
 `fix-flaky`), `spec` (spec.md), `context` (context.md), `cartography`
 (test layout, commands, conventions), `repo`, `branch`, `base`,
 `builder_report` (builder.md, or the fix-pass builder report in retest),
@@ -86,7 +86,7 @@ tests: <command> → <passed>/<total>, expected failures: <ids or none>
 ### F-N-qa-1  fingerprint: c4-non-numeric-exit-zero
 - claim: C4
 - category: implementation-bug | spec-gap | env | test-gap
-- kind: wrong-result | crash | test-gap | …
+- kind: wrong-result | crash | test-gap | one word from "Kinds" in `kinds`, never your own
 - severity: high | medium | low
 - impact: data-loss | leak | access | none   # what the failure you saw does
 - repro: <test id or command>

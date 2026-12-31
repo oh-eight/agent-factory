@@ -22,8 +22,14 @@ repository's own rule before the general one, and the first row that fits decide
 | `ignore` | `ignored`: in `deferred-findings.md`, not in the PR; the report itself says `note` |
 | no rule for the kind, or no kind | the table below |
 
-What a rule changed is in `verification/rules-round-N.json`, never in a report:
-those who look for problems do not know the rules.
+The rules apply here, after everybody has looked and before anything is fixed,
+and nowhere else. What a rule changed is in `verification/rules-round-N.json`,
+never in a report or in `build/round-N/findings.json`: those who look for
+problems, in this round or a later one, do not know the rules. So never name
+a rule in a prompt either.
+
+Every finding needs a `kind:`, or no rule can sort it. `triage` refuses a
+reviewer's finding without one from the list (`R12`, `report-template.md`, "Kinds").
 
 ## The table
 
@@ -54,6 +60,9 @@ The first row that matches decides:
 | 10 | on a medium claim, below `config.triage.defer_below` (default `medium`) | `deferred` |
 | 11 | anything else: a real problem that is not high priority | `open` |
 
+Rows 1, 4 and 5 on an out-of-bound finding: it may be fixed, and the bound
+stays as it is (`spec-format.md`, "Bounds").
+
 A run has one fix round for everything below high priority
 (`stakes.medium_fix_rounds`), counted since the last `go`: the first round that
 sends one back uses it. After it, what is found below high goes in the PR, also
@@ -74,6 +83,13 @@ Every block that does not loop is kept in
 `verification/deferred-findings.md`; the ledger records its status. A FAIL
 whose findings are all settled keeps its verdict line, is carried in later
 rounds and does not hold up the run.
+
+## A claim that breaks again
+
+A claim sent back in two rounds running (`repeat_claims` of `finish`; thin
+tests and out-of-bound findings do not count) goes to lane `spec`, also when
+all its findings are code bugs. Before a third attempt somebody decides whether
+it can be promised at all (`spec-format.md`, "When a promise does not hold").
 
 ## Deferred
 
@@ -120,9 +136,9 @@ created that round.
 ## `ledger.json`
 
 One object, fingerprint → record, at `verification/ledger.json`. It is the
-memory the valve reads: a fingerprint whose `rounds` end in two consecutive
-numbers with `status: open` is a break that survived a fix, which trips the
-valve in `pipeline` when its stakes are high.
+memory the valve reads: a fingerprint whose `rounds` end in three consecutive
+numbers with `status: open` is a break that survived a fix and the decision
+about its promise, which trips the valve in `pipeline` when its stakes are high.
 
 Schema:
 
@@ -166,4 +182,5 @@ deferred a cosmetic one:
 }
 ```
 
-Here `c7`, still `open` in rounds 1 and 2, is what the valve trips on.
+Here `c7`, still `open` in rounds 1 and 2, sends its claim to the spec-writer;
+open in round 3 as well, it trips the valve.
