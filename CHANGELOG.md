@@ -8,7 +8,29 @@ version (see "Releases" in the README); a patch release never does.
 The top section is the next release's notes: `.github/workflows/release.yml`
 publishes the section whose heading matches the pushed tag.
 
+## [0.4.1] - 2026-12-31
+
+Fixes a crash in the dashboard and brings the docs up to date with 0.4. Runs
+started on 0.4.0 carry on.
+
+### Fixed
+
+- `dashboard.py` stopped with a `TypeError`, for every run, while any run had
+  a package building and none ready to start. It now lists the running
+  packages.
+- The README said `rigor: auto` picks `strict` for large or security-flagged
+  work. It picks it for size L or XL with a security claim.
+
+### Changed
+
+- The README explains the 0.4 features by what they do and how to turn them
+  on; the internals stay in each skill's `references/`.
+- Corrected examples and defaults in the dashboard, governor and learner docs.
+
 ## [0.4.0] - 2026-12-31
+
+The dashboard crashes while packages of a ticket build in parallel; 0.4.1
+fixes it.
 
 The steps a model used to decide by reading instructions are now decided by
 Python scripts: what stage comes next, when to escalate, how to split work
@@ -125,6 +147,7 @@ First public version: the factory skills (intake-oss front door, pipeline,
 prepare, spec-task, adversarial-review, nurses, sentinel, learner), the
 installer, the toy repo, the lints, and the explainer site.
 
+[0.4.1]: https://github.com/oh-eight/agent-factory/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/oh-eight/agent-factory/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/oh-eight/agent-factory/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/oh-eight/agent-factory/compare/v0.2.0...v0.2.1
