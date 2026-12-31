@@ -42,7 +42,8 @@ otherwise.
 - A run has 40, 60, 90 or 120 active minutes by size (S, M, L, XL) instead of
   240. When they are used up the pull request opens with the open problems at
   the top. It stops for you only while something with high stakes fails or
-  nothing was verified yet. A `budget.max_wall_minutes` you set still wins.
+  nothing was verified yet, and only past twice the time until the first check
+  and one round of fixes are done. A `budget.max_wall_minutes` you set still wins.
 - QA, security, UX and mutation testing now look at the same commit as the
   independent verifiers, at the same time, and everything found is fixed in one
   batch. Later rounds repeat only what the fixes touched.

@@ -26,7 +26,7 @@ No `scope:` line counts as `in-bound`. The first row that matches decides:
 
 A medium claim has two fix rounds (`stakes.medium_fix_rounds`), counted since
 the last `go`; none is left either when the run's rounds, time or agents are
-used up. High is not capped here: at the budget the valve stops the run for a
+used up (time counts double beside a high finding of the first round). High is not capped here: at the budget the valve stops the run for a
 person (`../../pipeline/references/governor.md`).
 
 - `loop`: fixed in the next round, in one batch with everything else.

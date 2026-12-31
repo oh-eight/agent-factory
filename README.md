@@ -220,8 +220,10 @@ A run has 5 rounds, 60 agents, 3 fix passes in one round, and active minutes by
 size: 40 for S, 60 for M, 90 for L, 120 for XL. Time spent waiting for you
 doesn't count. When the rounds, agents or minutes are used up, the PR opens with
 what is still wrong at the top; it stops for you instead while something with
-high stakes fails or nothing was verified yet. All limits are under `budget`,
-and a value you set wins for every size. `budget.max_cost_usd` adds a spend limit in dollars; it is off
+high stakes fails or nothing was verified yet. What was built is always checked
+once, and a high-stakes problem found there gets one round of fixes, even past
+the minutes, up to twice as many. All limits are under `budget`, and a value you
+set wins for every size. `budget.max_cost_usd` adds a spend limit in dollars; it is off
 by default, and counts only the cost your harness reports for its agents.
 
 `/factory <KEY> go` on an escalated run gives it a fresh budget and keeps the

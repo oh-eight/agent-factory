@@ -268,8 +268,13 @@ def lifetime_totals(run, rows, costs_obj):
     return spawns, wall, cost_usd
 
 
-def spent(run, round_n, status=None, config=None):
-    """The limits after which no fix round starts for less than a high-stakes finding: rounds, time, agents."""
+FIRST_FIX = 2  # times the minutes a run may use until its first verification, and the fix of a high finding there
+
+
+def spent(run, round_n, status=None, config=None, minutes=1):
+    """The limits after which no fix round starts for less than a high-stakes finding: rounds, time, agents.
+
+    `minutes` multiplies the time limit."""
     status = load(os.path.join(run, "status.json"), {}) if status is None else status
     config = load(os.path.join(find_factory_home(run), "config.json"), {}) if config is None else config
     budget, c = effective_budget(status, config), status.get("costs") or {}
@@ -278,7 +283,7 @@ def spent(run, round_n, status=None, config=None):
     out = []
     for name, used, limit in (
             ("rounds", round_n - int(c.get("baseline_rounds") or 0), budget["max_rounds"]),
-            ("minutes", wall - int(c.get("baseline_wall_minutes") or 0), budget["max_wall_minutes"]),
+            ("minutes", wall - int(c.get("baseline_wall_minutes") or 0), budget["max_wall_minutes"] * minutes),
             ("agents", spawns - int(c.get("baseline_spawns") or 0), budget["max_agent_spawns"])):
         if used >= limit:
             out.append("%s %d/%d" % (name, used, limit))

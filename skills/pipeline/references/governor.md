@@ -38,8 +38,9 @@ depends on what is still failing:
 - Only medium ones → no more fix rounds. Triage leaves them `open`, the
   verdict is OPEN, and the PR opens with them on top, waiting at the `merge`
   gate. Such a PR is never called clean.
-- Nothing yet verified → what was built is still verified once, up to twice
-  the time budget.
+- Nothing yet verified → what was built is still verified once, and a high
+  finding of that first round gets one fix round with everything else found
+  beside it, up to twice the time budget. After that the plain limit holds.
 
 `max_inner_passes` and `max_cost_usd` always stop the run.
 

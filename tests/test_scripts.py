@@ -982,6 +982,20 @@ class StakesTest(Base):
         self.status(costs={"wall_minutes": 61})
         self.assertNotEqual(self.clock()["action"], "escalate")
 
+    def test_a_high_finding_of_the_first_round_gets_one_fix_round_past_the_time(self):
+        both = [("C2", "c2-hole", {}), ("C1", "c1-wrong", {})]
+        done = self.play(1, both, costs={"wall_minutes": 100})
+        self.assertEqual((done["verdict"], done["loop"]), ("FINDINGS", ["F-1-1", "F-1-2"]), "the medium one goes along")
+        self.assertEqual(self.clock()["action"], "next_round")
+        self.status(costs={"wall_minutes": 121})
+        self.assertIn("wall_minutes 121 > 120", self.clock()["reason"])
+        done = self.play(1, both, costs={"wall_minutes": 121})
+        self.assertEqual((done["loop"], done["open"]), (["F-1-1"], ["F-1-2"]))
+        # Only once: after the second round the plain limit holds again.
+        done = self.play(2, [("C2", "c2-hole-2", {}), ("C1", "c1-wrong-2", {})], costs={"wall_minutes": 100})
+        self.assertEqual((done["loop"], done["open"]), (["F-2-1"], ["F-2-2"]))
+        self.assertIn("wall_minutes 100 > 60", self.clock()["reason"])
+
     def test_what_was_built_is_verified_once_whatever_the_time(self):
         self.status(costs={"wall_minutes": 100})
         self.assertEqual(self.clock()["action"], "run_verify")
@@ -1173,6 +1187,18 @@ class SuiteTest(Base):
         self.assertIsNone(suitelib.missing(self.run_dir, 2), "the same commit counts for the new round")
         self.suite("run", "--none", "docs only")
         self.assertIsNone(suitelib.missing(self.run_dir, 2))
+
+    def test_a_pass_before_a_failing_commit_does_not_count(self):
+        import suite as suitelib
+        self.suite("run", "--cmd", self.cmd)
+        self.assertIsNone(suitelib.missing(self.run_dir, 1))
+        write(os.path.join(self.repo, "a.txt"), "b\n")
+        git(self.repo, "commit", "-qam", "two")
+        self.suite()
+        self.assertIn("passing full suite", suitelib.missing(self.run_dir, 1))
+        git(self.repo, "checkout", "-q", "HEAD~1")
+        self.suite()
+        self.assertIsNone(suitelib.missing(self.run_dir, 1), "a recorded pass checked again is the newest one")
 
     def test_clock_names_the_missing_suite_and_the_untested_seam(self):
         import clock as clocklib

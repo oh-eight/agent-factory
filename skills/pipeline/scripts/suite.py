@@ -55,7 +55,7 @@ def missing(run_dir, round_n):
     got = [r for r in load(run_dir)["results"].values() if isinstance(r, dict) and r.get("round") == round_n]
     if not got:
         return "full suite result (suite.py run)"
-    if not any(r.get("exit") == 0 or r.get("known") for r in got):
+    if not (got[-1].get("exit") == 0 or got[-1].get("known")):  # the newest one: an earlier pass is another commit's
         return "passing full suite (suite.py run, or known for a failure that was there before)"
     return None
 
@@ -113,6 +113,7 @@ def main(argv=None):
             doc.update(cmd=cmd, runs=doc["runs"] + 1)
     if a.cmd_name != "show":
         status = speclib.load_json(os.path.join(a.run, "status.json"), {})
+        doc["results"].pop(sha, None)  # the last entry is the newest result
         doc["results"][sha] = dict(res, round=status.get("round"))
         speclib.write_whole(path_of(a.run), json.dumps(doc, indent=1) + "\n")
     print(line(sha, res, how))

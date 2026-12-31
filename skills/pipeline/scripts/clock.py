@@ -1390,9 +1390,12 @@ def _valve_reasons(run_dir, status, config, round_n, verdict):
 
     if stops and eff_spawns > budget["max_agent_spawns"]:
         reasons.append("spawns %d > %d" % (eff_spawns, budget["max_agent_spawns"]))
-    # What was built is always verified once: before a round only twice the time stops the run.
-    if stops and eff_wall > budget["max_wall_minutes"] * (2 if verdict is None else 1):
-        reasons.append("wall_minutes %d > %d" % (eff_wall, budget["max_wall_minutes"] * (2 if verdict is None else 1)))
+    # What was built is always verified once, and a high finding of that first round always gets one fix round:
+    # until then only twice the time stops the run.
+    first = verdict is None or (verdict == "FINDINGS" and eff_rounds <= 1)
+    minutes = budget["max_wall_minutes"] * (costslib.FIRST_FIX if first else 1)
+    if stops and eff_wall > minutes:
+        reasons.append("wall_minutes %d > %d" % (eff_wall, minutes))
     if inner > budget["max_inner_passes"]:
         reasons.append("inner_passes %d > %d" % (inner, budget["max_inner_passes"]))
     max_cost = float(budget["max_cost_usd"])

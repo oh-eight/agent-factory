@@ -1147,6 +1147,9 @@ class Judge:
         self.most = int((cfg.get("stakes") or {}).get("medium_fix_rounds", FIX_ROUNDS))
         self.spent = costslib.spent(run.dir, run.n, status, cfg)
         first = int((status.get("costs") or {}).get("baseline_rounds") or 0) + 1
+        # A high finding of the first round is fixed past the time limit too; what else was found goes along.
+        self.spent_beside_high = self.spent if run.n > first else \
+            costslib.spent(run.dir, run.n, status, cfg, minutes=costslib.FIRST_FIX)
         self.used = [sent_back_in(run, n) for n in range(first, run.n)]
 
     def __call__(self, fields, blocks=()):
@@ -1217,6 +1220,10 @@ def cmd_triage(run, a):
             blocked.setdefault(i, []).append(c)
     judge = Judge(run, a.defer_below)
     fields = {f["id"]: f["fields"] for f in rep["findings"]}
+    found = [(f["fields"], blocked.get(f["id"], ())) for f in rep["findings"]] + \
+        [(f["fields"], ()) for f in read_build_findings(run)]
+    if any(judge(*f) == ("loop", "high") for f in found):
+        judge.spent = judge.spent_beside_high
 
     dpath = os.path.join(run.v, "deferred-findings.md")
     old = speclib.read(dpath).split("\n") if os.path.exists(dpath) else ["# Deferred findings: " + run.key, ""]
