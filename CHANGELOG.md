@@ -8,6 +8,32 @@ version (see "Releases" in the README); a patch release never does.
 The top section is the next release's notes: `.github/workflows/release.yml`
 publishes the section whose heading matches the pushed tag.
 
+## [0.4.2] - 2026-12-31
+
+You can now see what a run decided for you, and change it. Runs started on
+0.4.0 or 0.4.1 carry on; they are not asked for decisions they never logged.
+
+### Added
+
+- A decision ledger per run (`decisions.jsonl`) and one for the factory's
+  defaults: what was decided, by whom, why, what was not chosen, and how to
+  change it. Scripts log what they decide themselves, and ask each stage of a
+  code run once for what it owes. What is still missing then shows as "not
+  logged"; it never stops a run.
+- The dashboard lists the decisions of each run and stage, and marks defaults
+  and assumptions with the command that changes them.
+- `dashboard.py --watch --open` keeps the page current while runs go on. The
+  factory prints the command when a run starts.
+
+### Changed
+
+- The dashboard has a new look and one large graph per run that you can zoom
+  and move, with mouse, keyboard or touch. It keeps its place across reloads.
+- "Needs you" lists only what blocks. A question whose default was taken is
+  under "Factory defaults" instead.
+- `config.json` `pending_questions[]` has one documented shape. The dashboard
+  still reads the older ones.
+
 ## [0.4.1] - 2026-12-31
 
 Fixes a crash in the dashboard and brings the docs up to date with 0.4. Runs

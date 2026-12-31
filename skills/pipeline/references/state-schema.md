@@ -12,6 +12,8 @@ $FACTORY_HOME/
   decisions.jsonl             # what bootstrap and `config` decided (see "Decisions")
   _dashboard.md               # rendered atomically by `scripts/dashboard.py`
   _dashboard.html             # zero-token run graph and decision ledger rendered by `scripts/dashboard.py`
+  _dashboard.rev.js           # tells an open page that a newer one was written
+  _dashboard.watch.lock       # held while `dashboard.py --watch` runs; safe to delete when it does not
   _heartbeat.json             # {last_tick, loop: started|manual|none, idle_since}
   _repos/<owner>-<repo>.md    # cartography cache, one file per repository
   _epics/<KEY>/               # epic-intake output
@@ -244,7 +246,7 @@ or removed.
 | `question`, `choice` | what had to be decided, and what was; one sentence each, both required |
 | `alternatives` | the options not taken, `[]` when there were none |
 | `why` | the reason, or null |
-| `change` | the command that changes it; null means the dashboard offers `<front door> KEY "<text>"` while the run is open |
+| `change` | the command that changes it; when null, the dashboard offers `<front door> KEY "<id>: <text>"` for a default or an assumption of an open run |
 | `assumed` | true for a guess nobody confirmed |
 | `ref` | what it is about: a config key, claim, package or slice id, or gate name; or null |
 | `supersedes` | the id this line replaces, or null |
@@ -395,7 +397,8 @@ Stage evaluation and state updates run through `scripts/clock.py`:
 
 ## Zero-token dashboard (`scripts/dashboard.py`)
 
-- `dashboard.py [--home "$FACTORY_HOME"] [--md <path>] [--html <path>] [--json] [--now <ISO>]`
+- `dashboard.py [--home "$FACTORY_HOME"] [--md <path>] [--html <path>] [--json] [--now <ISO>]`,
+  or `--watch [SECONDS] [--open] [--idle MINUTES]` to keep both current (`dashboard.md`),
   reads `$FACTORY_HOME` (`config.json`, `profile.md`, `_heartbeat.json`,
   `_factory/shift.json`, `_epics/*/`, `_lessons/`, and every `<KEY>/`),
   enriches each run via `clock.py`, `costs.py`, `waves.py`, `spec.py` and

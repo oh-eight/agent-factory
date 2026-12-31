@@ -15,6 +15,7 @@ python3 scripts/dashboard.py --home "$FACTORY_HOME" --json   # writes both files
 ```markdown
 # Factory — <iso time>   profile: <name>   heartbeat: <last tick, loop state>
 lattice: `$HOME/.factory/_dashboard.html`
+live: `python3 "<path>/dashboard.py" --home "$HOME/.factory" --watch --open`
 
 ## Needs you
 | Key | Waiting on | Question | Resume |
@@ -36,9 +37,15 @@ lattice: `$HOME/.factory/_dashboard.html`
 | Epic | Done | Ready | Running | Blocked | Gated |
 |---|---|---|---|---|---|
 
+## Defaults and assumptions
+| Key | Kind | Decision | Change |
+|---|---|---|---|
+| factory | default | Allow unattended merge? no | `/factory config auto_merge yes` |
+| CORE-7 | assumption | What happens to jobs in flight? they finish | `/factory CORE-7 "D2: <what you want instead>"` |
+| CORE-7 | not logged | nothing logged on deviations in spec round 1 | – |
+
 ## Gaps
 - obs: none -> deploy-sentinel skipped (ABC-12, ABC-9)
-- unanswered: default_project (set with `/factory config default project ABC`)
 - profile.md is 34 days old (refresh with `/factory config rediscover`)
 
 ## Learned since last view
@@ -55,43 +62,81 @@ ready (`waves 1/3 done (running: P2,P3)`). Spend reads `$<used>/$<max>` when
 `budget.max_cost_usd` is set.
 
 Omit empty sections. `Needs you` always comes first, and every row in it
-carries a copy-pasteable `<front_door>` command (including `pending_questions`
-from `config.json` and gated containers under `_epics/`).
+carries a copy-pasteable `<front_door>` command. It holds only what blocks:
+gates, escalations, incidents, gated containers under `_epics/`, and
+`pending_questions` with no default taken. Defaults and assumptions of open
+runs, and of the factory, are listed under their own heading, 12 at most.
 
-## Interactive State Lattice (`_dashboard.html`)
+## The page (`_dashboard.html`)
 
-`scripts/dashboard.py` writes `$FACTORY_HOME/_dashboard.html` alongside
-`_dashboard.md`: a self-contained dark/light HTML5 + inline SVG + vanilla JS
-view with no external network requests.
+One self-contained file: inline SVG, CSS and JavaScript, dark and light, no
+network request and no font file. It opens from disk and reads without its
+script; the script adds zoom, the drawer, filters and live reload.
+`lattice.py` renders it, `lattice_assets.py` holds its style and script.
 
-- Header strip: KPI cards (`Needs You`, `Running`, `Waiting on CI/Review`,
-  `Done`, `Fleet USD Spend`, `Heartbeat Loop`), fleet spend bar, dark/light
-  theme switch (`prefers-color-scheme` + `aria-pressed` toggle), status filter
-  tabs (`All`, `Needs You`, `Active`, `Done`), and per-run selector pills.
-- Sheared SVG plates (`PLAN`, `BUILD & VERIFY`, `SHIP`):
-  - `PLAN`: `intake` -> `refine` -> `prepare` (showing effective `rigor` and
-    ticket size).
-  - `BUILD & VERIFY`: `spec` -> in-run wave columns (`W0`, `W1`, ... with
-    `P1..Pn` package nodes and dependency edges from `waves.json`) -> `verify`
-    (with round feedback loop arc `lane: fix|spec|verify` and `gated` /
-    `escalated` spur).
-  - `SHIP`: `pr` -> stacked PR lanes (`S1..Sn` from `slices.json`, or single
-    `nurse` node, with SVG progress rings for CI, sanity verdict, and
-    approvals) -> `merge` -> `sentinel` (with soak progress ring from
-    `verification/soak.json` or multi-environment rollout progress from
-    `status.sentinel`) -> `learn` -> `done`.
-- Live budget bars: per-run progress bars for USD spend (rebased window vs
-  lifetime total), isolated spawns (`subagent`, `subsession`, `same-session`),
-  active wall minutes, and rounds.
-- Node detail drawer: clicking or pressing Enter/Space on any focusable SVG
-  node (`tabindex="0"`, `role="button"`) displays the `clock.py decide` output,
-  live spec claims (`C1..Cn`), findings and `ledger.json` status, staged
-  rollout environment progress (`dev: healthy -> staging: soak -> prod:
-  release`), `pain_points.json` retrospector gate and recurring fingerprints,
-  wave or stacked slice files and reviewers, state artifact paths, any
-  escalation question, and a copyable resume command. Run JSON is embedded inside
-  `<script id="factory-lattice-data" type="application/json">` with `<`, `>`,
-  and `&` escaped as `\u003c`, `\u003e`, and `\u0026`.
+- Top: totals, then `Needs you` with a copy button per command. Below, the
+  run filters (`All`, `Needs you`, `Active`, `Done`) and one button per run.
+  The page opens on a run that needs somebody, else on an active one.
+- Graph of the chosen run, in three lanes:
+  - `PLAN`: `intake` -> `refine` -> `prepare`.
+  - `BUILD & VERIFY`: `spec` -> `build`, or the packages of `waves.json` in
+    wave columns with their dependencies -> `verify` -> gate or escalation.
+    From round 2 a dashed arrow shows where the findings went back to.
+  - `SHIP`: `pr` -> `nurse`, or the stacked pull requests of `slices.json`,
+    with rings for CI, sanity and review -> `merge` -> `sentinel` with its
+    watch or rollout progress -> `learn` -> `done`.
+- Every node says its state with an icon and a word (done, running, needs you,
+  failed, pending, skipped) as well as a colour. The number in its corner
+  counts its standing decisions; the mark is yellow when one is a default, an
+  assumption or not logged.
+- Zoom and move: buttons, drag, arrow keys, `+`, `-`, `0` to fit, pinch. The
+  wheel scrolls the page until the graph was clicked, and zooms with Ctrl or
+  Cmd at any time. On touch, one finger moves sideways and scrolls the page,
+  two fingers move and zoom.
+- Click or Enter on a node opens a drawer over the graph with what belongs to
+  it: decisions, the next step and resume command, claims, verifier findings,
+  package or pull request files, rollout, pain points. Esc closes it.
+- Under the graph: `Decisions`, the budget, and foldable lists. "Verifier
+  findings" are the defects of the latest report and `ledger.json`; they are
+  not decisions.
+- Under all runs: `Factory defaults`, epics, gaps, lessons.
+
+Zoom, position, run, open node, open lists, filters and scroll position
+survive a reload (`sessionStorage`), the theme survives longer
+(`localStorage`). The whole state is embedded as JSON in
+`<script id="factory-lattice-data">` with `<`, `>` and `&` escaped.
+
+## Decisions
+
+`Decisions` lists the run's `decisions.jsonl` (`state-schema.md`) in the order
+things were decided, with filters per stage and `To review`: defaults and
+assumptions that still stand, each with the command that changes it, and
+topics marked `not logged`. A superseded decision stays, struck through, and
+names the one that replaced it. For runs from before 0.4.2 it shows what
+`status.json` (size, light or full, instructions) and `intake.md`
+(`## Assumptions`) hold, marked with the file it came from.
+
+`Factory defaults` lists `$FACTORY_HOME/decisions.jsonl` and the defaults in
+`pending_questions[]`.
+
+## Live page (`--watch`)
+
+```bash
+python3 scripts/dashboard.py --home "$FACTORY_HOME" --watch [SECONDS] [--open] [--idle MINUTES]
+```
+
+A person runs this in a terminal of their own; `version.py check` prints the
+command when a run starts. Never start it from a session: it runs until
+Ctrl-C. It looks for changed state every 2 seconds, renders when what is shown
+changed, and stops after 60 minutes without a change in the home. It writes
+only `_dashboard.*` (never `last_view` or `last_tick`), waits for a
+half-written `status.json` or `config.json`, keeps the last good page when
+something fails, and does nothing when the page is already being watched.
+
+An open page loads `_dashboard.rev.js` every 3 seconds and reloads when its
+revision is newer, but not while the reader drags, zooms or selects text;
+then an "Update ready" button appears. Next to the theme switch it says
+`Live`, `Stale` when a watcher stopped without saying so, or `Not live`.
 
 ## Resume step
 

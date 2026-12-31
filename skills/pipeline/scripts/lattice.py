@@ -231,8 +231,8 @@ def render_graph(r, live=True):
     build_h = body + 2 * PAD + (22 if columns else 0) + (40 if loops else 0)
     mid = top + PAD + (22 if columns else 0) + body / 2.0
     g.lane(top, build_h, "BUILD & VERIFY", "round %d" % r["round"], width)
-    slack = (width - GUTTER - PAD - 8 - build_w) / float(len(columns or [1]) + 2)
-    gap = GAP + max(0.0, slack)
+    spare = (width - GUTTER - PAD - 8 - build_w) / float(len(columns or [1]) + 2)
+    gap = GAP + max(0.0, spare)
     x = GUTTER
     spec = stage_state("spec", r)
     live_claims = sum(1 for c in r["claims"] if c.get("live"))
