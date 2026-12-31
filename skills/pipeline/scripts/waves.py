@@ -23,6 +23,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import decisions as decisionlib  # noqa: E402
 import spec as speclib  # noqa: E402
 
 VALID_STATUSES = ("pending", "running", "done", "skipped", "failed")
@@ -1722,6 +1723,20 @@ def consolidate_waves(
         "removed_worktrees": removed_wts,
     }
 
+def record_packages(run_dir, raw_data, doc, group_count):
+    """Log the spec-writer's split with the `why` it left in waves.raw.json; only in a run directory."""
+    if not os.path.isfile(os.path.join(run_dir, "status.json")):
+        return
+    why = raw_data.get("why") if isinstance(raw_data, dict) else None
+    n = len(doc["packages"])
+    decisionlib.log(
+        run_dir, "spec", "agent", role="spec-writer", ref="packages", replace=True,
+        round_n=decisionlib.load_status(run_dir).get("round"), question="One package or several?",
+        choice="one package" if n == 1 else "%d packages in %d wave%s: %s" % (
+            n, group_count, "" if group_count == 1 else "s", ", ".join(p["id"] for p in doc["packages"])),
+        alternatives=["several packages" if n == 1 else "one package"], why=why if isinstance(why, str) else None)
+
+
 def cmd_normalise(a):
     in_path = expand_path(a.in_file)
     out_path = os.path.abspath(expand_path(a.out))
@@ -1750,6 +1765,7 @@ def cmd_normalise(a):
 
     write_whole(out_path, json.dumps(doc, indent=2) + "\n")
     groups = sorted({p["parallel_group"] for p in doc["packages"]})
+    record_packages(os.path.dirname(out_path), raw_data, doc, len(groups))
     print(json.dumps({
         "ok": True,
         "packages": len(doc["packages"]),
@@ -1876,7 +1892,7 @@ RESERVED_BARE_STATE_FILES = frozenset((
     "summary.md", "qa.md", "qa-kill.md", "qa-flaky.md", "builder.md",
     "security.md", "ux.md", "mutation.md", "burn-in.md", "deferred.md",
     "deferred-findings.md", "profile.md", "pain_points.json",
-    "split-plan.json", "slices.json", "train.json", "checks.json",
+    "split-plan.json", "slices.json", "train.json", "checks.json", "decisions.jsonl",
     "red.json", "soak.json", "consolidation-conflicts.json",
 ))
 

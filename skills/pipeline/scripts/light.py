@@ -14,8 +14,8 @@ standard or strict is never light. Switching to full never escalates; the valve 
     light.py decide --run <run dir> [--changed-lines N]
 
 Prints `light`, or `full: <reason>` (`full` alone once a run is full), and
-writes status.json.light (true or false) with a history[] entry when it
-changes. Exit 0; exit 2 when an input cannot be read (stdout empty).
+writes status.json.light (true or false) with a history[] entry and a line in
+decisions.jsonl when it changes. Exit 0; exit 2 when an input cannot be read (stdout empty).
 Shapes: pipeline/references/config-schema.md ("light.*") and state-schema.md.
 """
 import argparse
@@ -26,6 +26,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import decisions as decisionlib  # noqa: E402
 import spec as speclib  # noqa: E402
 
 LIMITS = {"mode": "auto", "max_changed_lines": 150, "max_unclean_rounds": 2,
@@ -137,6 +138,17 @@ def decide(run, status, changed_lines=None):
     return ("light" if reason is None else "full: " + reason), changed
 
 
+def record(run, status, line):
+    """Put a changed decision in the ledger; the caller has written status.json. Never raises."""
+    full = line.startswith("full")
+    size = ((status.get("ticket") or {}).get("size") or "").upper()
+    decisionlib.log(
+        run, status.get("stage") or "prepare", "script", role="light.py", ref="light", replace=True,
+        round_n=status.get("round"), question="Light or full run?", choice="full" if full else "light",
+        alternatives=["light" if full else "full"],
+        why=line.partition(": ")[2] if full else "size %s and nothing found that needs a full run" % size)
+
+
 def cmd_decide(a):
     with open(os.path.join(a.run, "status.json"), encoding="utf-8") as fh:
         status = json.load(fh)
@@ -158,6 +170,7 @@ def main(argv=None):
         return 2
     if changed:
         speclib.write_whole(os.path.join(a.run, "status.json"), json.dumps(status, indent=2) + "\n")
+        record(a.run, status, line)
     print(line)
     return 0
 

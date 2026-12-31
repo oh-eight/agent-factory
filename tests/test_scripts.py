@@ -14,6 +14,7 @@ SCRIPTS = os.path.join(ROOT, "skills", "pipeline", "scripts")
 sys.dont_write_bytecode = True
 sys.path.insert(0, SCRIPTS)
 import dashboard  # noqa: E402
+import decisions  # noqa: E402
 import mutate  # noqa: E402
 import pain_points  # noqa: E402
 import report  # noqa: E402
@@ -3864,6 +3865,163 @@ class SplitPrTest(unittest.TestCase):
         self.assertEqual(self.clock_json("decide")["action"], "merge")
         write(os.path.join(self.run_dir, "status.json"), json.dumps(s2_nurse))
         self.assertEqual(self.clock_json("decide")["action"], "merge")
+
+
+class DecisionsTest(unittest.TestCase):
+    """decisions.py, and the scripts that record what they decide."""
+
+    def setUp(self):
+        self.fhome = tempfile.mkdtemp(prefix="factory-decisions-")
+        self.addCleanup(shutil.rmtree, self.fhome, ignore_errors=True)
+        self.run_dir = os.path.join(self.fhome, "T-1")
+        self.status(stage="spec", round=2, ticket={"size": "S"})
+        self.ledger = os.path.join(self.run_dir, "decisions.jsonl")
+
+    def status(self, **fields):
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(dict({"key": "T-1", "mode": "code"}, **fields)))
+
+    def add(self, *args):
+        return run_script("decisions.py", "add", "--run", self.run_dir, *args)
+
+    def rows(self):
+        rows, problems = decisions.read(self.run_dir)
+        self.assertEqual(problems, [])
+        return rows
+
+    def test_add_fills_stage_and_round_and_repeats_nothing(self):
+        args = ("--by", "agent", "--role", "builder", "--question", "Which lock?", "--choice", "flock",
+                "--alt", "a pid file", "--alt", "none", "--why", "freed on kill", "--ref", "C3")
+        self.assertEqual(self.add(*args), (0, "D1\n", ""))
+        self.assertEqual(self.add(*args), (0, "D1 (already recorded)\n", ""))
+        row, = self.rows()
+        self.assertEqual((row["stage"], row["round"], row["role"], row["ref"]), ("spec", 2, "builder", "C3"))
+        self.assertEqual(row["alternatives"], ["a pid file", "none"])
+        self.assertEqual(self.add("--by", "human", "--question", "Which lock?", "--choice", "flock")[1], "D2\n",
+                         "a person confirming an agent's choice is a decision of its own")
+
+    def test_a_reversal_is_a_new_line_and_the_old_one_is_untouched(self):
+        self.add("--by", "default", "--question", "Port?", "--choice", "8080")
+        before = read(self.ledger)
+        self.assertEqual(self.add("--by", "human", "--question", "Port?", "--choice", "9090", "--supersedes", "D1")[:2], (0, "D2\n"))
+        self.assertTrue(read(self.ledger).startswith(before))
+        old, new = self.rows()
+        self.assertEqual((old["superseded_by"], new["superseded_by"]), ("D2", None))
+        code, out, _ = run_script("decisions.py", "list", "--run", self.run_dir, "--active", "--json")
+        self.assertEqual((code, [r["id"] for r in json.loads(out)]), (0, ["D2"]))
+        code, _, err = self.add("--by", "human", "--question", "Port?", "--choice", "1", "--supersedes", "D1")
+        self.assertEqual(code, 2)
+        self.assertIn("already superseded by D2", err)
+
+    def test_bad_input_is_refused_with_a_reason_and_writes_nothing(self):
+        for args, want in (
+            (("--by", "agent", "--question", "q", "--choice", "c"), "needs a role"),
+            (("--by", "human", "--question", " ", "--choice", "c"), "question is empty"),
+            (("--by", "human", "--question", "q", "--choice", "c" * 1001), "limit 1000"),
+            (("--by", "human", "--question", "q", "--choice", "c", "--round", "0"), "round must be 1"),
+            (("--by", "robot", "--question", "q", "--choice", "c"), "invalid choice"),
+            (("--by", "human", "--question", "q", "--choice", "c", "--supersedes", "D9"), "no such decision"),
+        ):
+            code, out, err = self.add(*args)
+            self.assertEqual((code, out), (2, ""), args)
+            self.assertIn(want, err)
+        self.assertEqual(self.rows(), [])
+        code, _, err = run_script("decisions.py", "add", "--run", self.run_dir + "-typo", "--by", "human",
+                                  "--question", "q", "--choice", "c")
+        self.assertEqual(code, 2)
+        self.assertIn("no such directory", err)
+
+    def test_reading_skips_damaged_lines_and_appending_after_one_keeps_both(self):
+        good = {"id": "D1", "ts": "2026-12-17T10:00:00Z", "stage": "spec", "round": 1, "by": "human",
+                "question": "a\u2028b?", "choice": "yes"}
+        write(self.ledger, json.dumps(good, ensure_ascii=False) + "\nnot json\n[1]\n{\"id\": \"D7\", \"question\": \"cut o")
+        self.assertEqual(self.add("--by", "human", "--question", "next", "--choice", "ok")[1], "D8\n")
+        rows, problems = decisions.read(self.run_dir)
+        self.assertEqual([r["id"] for r in rows], ["D1", "D8"])
+        self.assertEqual(len(problems), 3)
+        code, out, _ = run_script("decisions.py", "validate", "--run", self.run_dir)
+        self.assertEqual((code, len(out.splitlines())), (1, 3))
+        self.assertIn("line 2: not JSON", out)
+
+    def test_parallel_builders_lose_no_line_and_share_no_id(self):
+        cmd = [sys.executable, "-B", os.path.join(SCRIPTS, "decisions.py"), "add", "--run", self.run_dir,
+               "--by", "agent", "--role", "builder", "--choice", "x" * 900, "--question"]
+        for batch in range(6):
+            procs = [subprocess.Popen(cmd + ["q%d-%d" % (batch, i)], stdout=subprocess.DEVNULL) for i in range(4)]
+            self.assertEqual([p.wait() for p in procs], [0] * 4)
+        self.assertEqual(sorted(int(r["id"][1:]) for r in self.rows()), list(range(1, 25)))
+
+    def test_appends_from_many_handles_at_once(self):
+        import threading
+        ts = [threading.Thread(target=lambda n=n: [decisions.append(self.run_dir, "spec", "human", "q%d-%d" % (n, i), "c")
+                                                   for i in range(10)]) for n in range(4)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(len({r["id"] for r in self.rows()}), 40)
+
+    def test_light_is_recorded_once_and_again_when_it_turns_full(self):
+        self.status(stage="prepare", round=1, ticket={"size": "S"})
+        for _ in range(2):
+            self.assertEqual(run_script("light.py", "decide", "--run", self.run_dir)[1], "light\n")
+        self.assertEqual([(r["choice"], r["role"]) for r in self.rows()], [("light", "light.py")])
+        run_script("light.py", "decide", "--run", self.run_dir, "--changed-lines", "900")
+        run_script("light.py", "decide", "--run", self.run_dir, "--changed-lines", "900")
+        light, full = self.rows()
+        self.assertEqual((full["choice"], full["why"], light["superseded_by"]), ("full", "diff 900 lines > 150", "D2"))
+
+    def test_a_ledger_that_cannot_be_written_stops_nothing(self):
+        os.mkdir(self.ledger)
+        code, out, err = run_script("light.py", "decide", "--run", self.run_dir)
+        self.assertEqual((code, out), (0, "light\n"))
+        self.assertIn("not recorded", err)
+
+    def test_clock_records_escalation_and_the_answer_only_when_it_applies(self):
+        self.status(stage="verify", round=5, ticket={"size": "M"}, light=False)
+        write(os.path.join(self.run_dir, "verification", "round-5.md"), "# Verification\nverdict: FINDINGS\n")
+        write(os.path.join(self.run_dir, "build", "round-5", "summary.md"), "outcome: complete\n")
+        for f in ("intent-gaps.md", "spec-critique.md", "builder.md"):
+            write(os.path.join(self.run_dir, "build", "round-5", f), "x\n")
+        out = json.loads(run_script("clock.py", "burst", "--run", self.run_dir)[1])
+        self.assertEqual(out["stopped_on"], "escalate")
+        self.assertEqual(self.rows(), [], "a dry run records nothing")
+        for _ in range(2):
+            run_script("clock.py", "burst", "--run", self.run_dir, "--apply")
+        row, = self.rows()
+        self.assertEqual((row["stage"], row["by"], row["choice"]), ("verify", "script", "no, escalate"))
+        self.assertIn("max_rounds reached (5/5)", row["why"])
+
+        run_script("clock.py", "transition", "--run", self.run_dir, "--to", "escalated", "--event", "escalated: max_rounds")
+        st = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        st["instructions"] = ["answer: accept C4 as it is"]
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(st))
+        run_script("clock.py", "burst", "--run", self.run_dir, "--apply")
+        run_script("clock.py", "go", "--run", self.run_dir)
+        self.assertEqual([(r["by"], r["choice"]) for r in self.rows()[1:]], [("human", "answer: accept C4 as it is")])
+
+    def test_clock_records_gate_answers(self):
+        self.status(stage="pr", round=1, pr={"number": 7})
+        run_script("clock.py", "transition", "--run", self.run_dir, "--to", "gated", "--pending-gate", "merge")
+        run_script("clock.py", "go", "--run", self.run_dir)
+        row, = self.rows()
+        self.assertEqual((row["by"], row["stage"], row["ref"], row["choice"]), ("human", "merge", "gate:merge", "go"))
+        self.assertIn("PR #7", row["question"])
+        run_script("clock.py", "transition", "--run", self.run_dir, "--to", "gated", "--pending-gate", "spec")
+        run_script("clock.py", "transition", "--run", self.run_dir, "--to", "stopped")
+        self.assertEqual(self.rows()[1]["choice"], "stop")
+
+    def test_waves_normalise_records_the_split_with_its_reason(self):
+        raw = {"why": "the parser and the CLI share no file", "packages": [
+            {"id": "P1", "files": ["a.py"], "parallel_group": 0}, {"id": "P2", "files": ["b.py"], "parallel_group": 0}]}
+        write(os.path.join(self.run_dir, "waves.raw.json"), json.dumps(raw))
+        args = ("normalise", "--in", os.path.join(self.run_dir, "waves.raw.json"), "--out", os.path.join(self.run_dir, "waves.json"))
+        for _ in range(2):
+            self.assertEqual(run_script("waves.py", *args)[0], 0)
+        row, = self.rows()
+        self.assertEqual((row["choice"], row["why"], row["ref"]),
+                         ("2 packages in 1 wave: P1, P2", "the parser and the CLI share no file", "packages"))
+
+    def test_the_verifier_check_catches_an_opened_ledger(self):
+        self.assertEqual(report.builder_only(["- /h/T-1/decisions.jsonl", "`/h/T-1/spec-impl-notes.md`", "/h/T-1/spec.md"]),
+                         {"/h/T-1/decisions.jsonl", "/h/T-1/spec-impl-notes.md"})
 
 
 class DashboardTest(unittest.TestCase):

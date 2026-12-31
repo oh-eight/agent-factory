@@ -16,6 +16,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import costs as costslib  # noqa: E402
+import decisions as decisionlib  # noqa: E402
 import light as lightlib  # noqa: E402
 import spec as speclib  # noqa: E402
 
@@ -2299,6 +2300,49 @@ def persist_transition(run_dir, status, prev_stage, to_stage, ts, ev):
                 write_whole(soak_path, json.dumps(soak_data, indent=2) + "\n")
 
 
+def human_answer(status):
+    """decisions.log() arguments for the person's answer a gated or escalated run resumes on, else None.
+
+    Read it before the transition: that drops the cursors the answer is found by.
+    """
+    try:
+        return _human_answer(status)
+    except (AttributeError, TypeError, ValueError):  # a malformed status.json; the transition reports it
+        return None
+
+
+def _human_answer(status):
+    stage = status.get("stage")
+    round_n = max(1, _safe_int(status.get("round"), 1))
+    if stage == "gated":
+        gate = status.get("pending_gate") or last_opened_gate(round_history_slice(status.get("history") or [], round_n))
+        if not gate:
+            return None
+        given = unapplied_instructions_since(status, status.get("gate_instruction_cursor") or 0)
+        said = [t for t in given if not is_gate_control_instruction(t, gate)]
+        choice = "one PR" if gate == "split" and any(map(is_split_decline_instruction, given)) else "go"
+        pr_n = as_dict(status.get("pr")).get("number")
+        return {"stage": GATE_STAGE.get(gate, "gated"), "by": "human", "round_n": round_n, "ref": "gate:%s" % gate,
+                "question": "Gate %s%s, round %d: go on?" % (gate, " (PR #%s)" % pr_n if pr_n else "", round_n),
+                "choice": choice + (": " + "; ".join(said) if said else ""), "alternatives": ["stop"]}
+    if stage == "escalated":
+        said = [t for t in unapplied_instructions_since(status, status.get("escalation_instruction_cursor") or 0)
+                if not is_gate_control_instruction(t)]
+        return {"stage": "escalated", "by": "human", "round_n": round_n, "ref": "escalation",
+                "question": "How to go on after round %d escalated?" % round_n,
+                "choice": "; ".join(said) or "go on with a fresh budget"}
+    return None
+
+
+def record_escalation(run_dir, status, dec):
+    """The clock stopped the run for a person: say so in the ledger, with every reason."""
+    round_n = max(1, _safe_int(status.get("round"), 1))
+    decisionlib.log(
+        run_dir, dec["stage"], "script", role="clock.py", round_n=round_n, ref="escalation",
+        question="Can round %d go on without a person?" % round_n, choice="no, escalate",
+        why="; ".join(dec.get("blockers") or []) or dec["reason"])
+
+
 def cmd_decide(a):
     run_dir = os.path.abspath(a.run)
     spath = os.path.join(run_dir, "status.json")
@@ -2327,6 +2371,7 @@ def cmd_transition(a):
         return 1
     status = load_json(spath, {})
     ts = now_iso(a.now)
+    answer = human_answer(status) if a.to == "stopped" and status.get("stage") == "gated" else None
     prev_stage, ev = apply_transition_in_memory(
         status, a.to, ts,
         event=a.event,
@@ -2335,6 +2380,9 @@ def cmd_transition(a):
         round_arg=a.round,
     )
     persist_transition(run_dir, status, prev_stage, a.to, ts, ev)
+    if answer:
+        answer.update(choice="stop", alternatives=["go"])
+        decisionlib.log(run_dir, ts=ts, **answer)
     print(json.dumps({
         "stage": status["stage"],
         "round": max(1, _safe_int(status.get("round"), 1)),
@@ -2608,12 +2656,15 @@ def cmd_burst(a):
             new_round = max(1, _safe_int(status.get("round"), 1))
             lane_arg = None
             ev = "%s: %s -> %s" % (act, prev_stage, to_stage)
+            answer = human_answer(status) if act == "resume" and a.apply else None
+            light_line = None
 
             if act == "next_round":
                 new_round += 1
                 if status.get("light") is True:
                     # Two rounds that were not clean, or past the light limits: full from here on.
-                    lightlib.decide(run_dir, status)
+                    line, light_changed = lightlib.decide(run_dir, status)
+                    light_line = line if light_changed else None
                 if dec.get("lane") == "verify":
                     lane_arg = "none"
                     ev = "next_round %d (verify): %s -> %s" % (new_round, prev_stage, to_stage)
@@ -2686,6 +2737,10 @@ def cmd_burst(a):
             )
             if a.apply:
                 persist_transition(run_dir, status, prev_stage, to_stage, ts, ev)
+                if light_line:
+                    lightlib.record(run_dir, dict(status, stage=prev_stage), light_line)
+                if answer:
+                    decisionlib.log(run_dir, ts=ts, **answer)
 
             steps.append({
                 "kind": "transition",
@@ -2711,6 +2766,12 @@ def cmd_burst(a):
                 )
                 if nxt_esc is not None:
                     write_whole(spath, json.dumps(status, indent=2) + "\n")
+            if a.apply and act == "escalate":
+                record_escalation(run_dir, status, dec)
+            elif a.apply and act == "resume_from_escalation":
+                answer = human_answer(status)
+                if answer:
+                    decisionlib.log(run_dir, ts=ts, **answer)
             next_handler = ACTION_HANDLERS.get(act, act)
             next_command = format_next_command(act, key, status, dec)
             steps.append({
@@ -2792,6 +2853,7 @@ def cmd_go(a):
     ts = now_iso(a.now)
     stage = status.get("stage") or "prepare"
     cur_round = max(1, _safe_int(status.get("round"), 1))
+    answer = human_answer(status)
 
     if stage == "gated":
         hslice = round_history_slice(status.get("history") or [], cur_round)
@@ -2858,6 +2920,8 @@ def cmd_go(a):
         persist_transition(run_dir, status, prev_stage, reopen_to, ts, ev_out)
     else:
         ev_out = "go noop (stage %s)" % stage
+    if answer:
+        decisionlib.log(run_dir, ts=ts, **answer)
 
     print(json.dumps({
         "previous_stage": stage,
