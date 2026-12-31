@@ -3,6 +3,10 @@
 # two versions of the factory side by side, then save the results to
 # benchmark/results/<date>-<name>/ and remove the worktrees.
 #
+# [ticket] is the text itself, or a directory (benchmark/tickets/toy-db) with a
+# ticket.md and a seed.sh that builds the starting repository; its name is then
+# the default [name].
+#
 # Each side first runs a config bootstrap (offline true, not counted), then the
 # ticket. Budgets: BENCH_BOOT_BUDGET (default 15) and BENCH_RUN_BUDGET
 # (default 100) US dollars per session.
@@ -10,6 +14,11 @@ set -uo pipefail
 before="$1"; after="$2"
 ticket="${3:-add a sum command that adds its integer arguments}"
 name="${4:-sum-command}"
+if [ -f "$ticket/ticket.md" ]; then
+  dir="$(cd "$ticket" && pwd -P)"
+  name="${4:-$(basename "$dir")}"; ticket="$(cat "$dir/ticket.md")"
+  export BENCH_SEED="$dir/seed.sh"
+fi
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"; REPO="$(dirname "$HERE")"
 WORK="${BENCH_WORK:-${TMPDIR:-/tmp}/factory-bench}"; export BENCH_WORK="$WORK"
 out="$HERE/results/$(date -u +%Y-%m-%d)-$name"
