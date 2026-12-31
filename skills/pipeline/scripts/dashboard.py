@@ -13,6 +13,7 @@ lattice.py turns the collected state into the HTML page.
 import argparse
 import datetime
 import http.server
+import ipaddress
 import json
 import math
 import os
@@ -22,6 +23,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import webbrowser
 from pathlib import Path
 
@@ -1878,6 +1880,20 @@ def watch(home_dir, md_path, html_path, every, idle_minutes, open_page):
     return 0
 
 
+def local_host(header, bound):
+    """Whether a Host header names this server. A web page can point a name of its own at 127.0.0.1 (DNS rebinding), never an address."""
+    try:
+        name = urllib.parse.urlsplit("//" + (header or "")).hostname or ""
+    except ValueError:
+        return False
+    if name and name in ("localhost", bound.lower()):
+        return True
+    try:
+        return bool(ipaddress.ip_address(name))
+    except ValueError:
+        return False
+
+
 def serve(home_dir, md_path, html_path, host, port, poll_ms, idle_minutes, open_page, start_demo):
     """Serve live interactive dashboard over HTTP + Server-Sent Events (`/events`)."""
     def tell(text):
@@ -1947,6 +1963,10 @@ def serve(home_dir, md_path, html_path, host, port, poll_ms, idle_minutes, open_
         daemon_threads = True
         allow_reuse_address = True
 
+        def handle_error(self, request, client_address):
+            if not isinstance(sys.exc_info()[1], ConnectionError):  # a closed page is no error
+                super().handle_error(request, client_address)
+
     class _Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -1962,7 +1982,16 @@ def serve(home_dir, md_path, html_path, host, port, poll_ms, idle_minutes, open_
             self.end_headers()
             self.wfile.write(body)
 
+        def _refused(self):
+            asked, origin = self.headers.get("Host"), self.headers.get("Origin")
+            if local_host(asked, host) and origin in (None, "http://%s" % asked):
+                return False
+            self._send_bytes(403, "text/plain; charset=utf-8", b"open the dashboard at its own address\n")
+            return True
+
         def do_GET(self):
+            if self._refused():
+                return
             path_only = self.path.split("?", 1)[0]
             if path_only in ("/", "/index.html"):
                 with hub.cond:
@@ -2024,6 +2053,8 @@ def serve(home_dir, md_path, html_path, host, port, poll_ms, idle_minutes, open_
             self._send_bytes(404, "text/plain; charset=utf-8", b"not found\n")
 
         def do_POST(self):
+            if self._refused():
+                return
             path_only = self.path.split("?", 1)[0]
             if path_only != "/api/control":
                 self._send_bytes(404, "text/plain; charset=utf-8", b"not found\n")
@@ -2166,8 +2197,9 @@ def main(argv=None):
         os.environ.get("HOME") or os.path.expanduser("~"), ".factory"
     )
     home_dir = os.path.abspath(clock.expand_path(a.home) if a.home else default_home)
-    md_path = os.path.abspath(clock.expand_path(a.md) if a.md else os.path.join(home_dir, "_dashboard.md"))
-    html_path = os.path.abspath(clock.expand_path(a.html) if a.html else os.path.join(home_dir, "_dashboard.html"))
+    page = "_dashboard.demo" if a.demo and not a.serve else "_dashboard"  # examples never replace the real page
+    md_path = os.path.abspath(clock.expand_path(a.md) if a.md else os.path.join(home_dir, page + ".md"))
+    html_path = os.path.abspath(clock.expand_path(a.html) if a.html else os.path.join(home_dir, page + ".html"))
 
     if a.serve:
         return serve(home_dir, md_path, html_path, a.host, a.port, a.poll_ms, a.idle, a.open, a.demo)

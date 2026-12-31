@@ -136,13 +136,16 @@ python3 scripts/dashboard.py --home "$FACTORY_HOME" --watch [SECONDS] [--open] [
 ```
 
 `--serve` binds `127.0.0.1` (default port `8765`, `--port 0` picks a free port,
-forwards cleanly over SSH from remote devboxes) and streams Server-Sent Events
+forwards cleanly over SSH from remote devboxes). It answers only requests
+addressed to `localhost`, an IP address or the `--host` name, so no website can
+read it through a name of its own. It streams Server-Sent Events
 from `/events` every `250 ms` by default (`--poll-ms`). The open page patches
 its panels in place without reloading, flashes the cadence pill on each synced
 file, lets the reader cycle `250ms` / `100ms` / `1s` / `Paused` (`p`), force a
 rescan (`r`), toggle built-in `--demo` fixtures (`d`), or cycle the 7 dark and
 light themes (`t`). Neither `--serve` nor `--watch` updates `last_view` or
-`last_tick`.
+`last_tick`. `--demo` without `--serve` writes `_dashboard.demo.md` and
+`_dashboard.demo.html`, never the real pages.
 
 `--watch` is the file-only fallback when no port is wanted. A person runs it in
 a terminal of their own; `version.py check` prints the command when a run

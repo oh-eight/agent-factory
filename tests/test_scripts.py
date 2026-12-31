@@ -5889,10 +5889,67 @@ class DashboardLiveServeAndAnalyticsTest(unittest.TestCase):
         self.assertEqual(proc.wait(10), 0)
         self.assertEqual(read(hb_path), '{"last_view": "2026-12-17T10:00:00Z"}\n')
 
+    def serving(self):
+        """A running --serve of the test home: (process, port)."""
+        proc = subprocess.Popen([sys.executable, "-B", os.path.join(SCRIPTS, "dashboard.py"), "--home", self.fhome,
+                                 "--serve", "--port", "0"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (proc.poll() is None and proc.kill(), proc.communicate()))
+        m = re.search(r"127\.0\.0\.1:(\d+)", proc.stderr.readline())
+        self.assertIsNotNone(m, "server did not announce its port")
+        return proc, int(m.group(1))
+
+    def test_serve_answers_only_this_machine_s_own_pages(self):
+        import http.client
+        _, port = self.serving()
+
+        def status(method, path, **headers):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            try:
+                conn.request(method, path, body="{}" if method == "POST" else None, headers=headers)
+                return conn.getresponse().status
+            finally:
+                conn.close()
+        here = "127.0.0.1:%d" % port
+        for host in (here, "localhost:%d" % port, "LOCALHOST", "[::1]:%d" % port):
+            self.assertEqual(status("GET", "/api/state", Host=host), 200, host)
+        for host in ("evil.example", "evil.example:%d" % port, "127.0.0.1.evil.example", "localhost.evil.example", ""):
+            for path in ("/", "/api/state", "/events"):
+                self.assertEqual(status("GET", path, Host=host), 403, (host, path))
+            self.assertEqual(status("POST", "/api/control", Host=host), 403, host)
+        self.assertEqual(status("POST", "/api/control", Host=here, Origin="http://" + here), 200)
+        for origin in ("http://evil.example", "null", "http://127.0.0.1:1"):
+            self.assertEqual(status("POST", "/api/control", Host=here, Origin=origin), 403, origin)
+
+    def test_serve_says_nothing_when_a_page_is_closed(self):
+        import signal
+        import socket
+        import struct
+        import time
+        proc, port = self.serving()
+        for sent in (b"", b"GET / HTTP/1.1\r\n", b"GET /events HTTP/1.1\r\nHost: localhost\r\n\r\n"):
+            sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+            sock.sendall(sent)
+            time.sleep(0.2)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))  # close with a reset
+            sock.close()
+        time.sleep(0.3)
+        proc.send_signal(signal.SIGINT)
+        self.assertEqual(proc.wait(10), 0)
+        self.assertEqual(proc.stderr.read(), "dashboard.py: stopped\n")
+
+    def test_the_demo_leaves_the_real_dashboard_alone(self):
+        for name in ("_dashboard.html", "_dashboard.md"):
+            write(os.path.join(self.fhome, name), "real")
+        code, _, err = run_script("dashboard.py", "--home", self.fhome, "--demo")
+        self.assertEqual(code, 0, err)
+        for name in ("_dashboard.html", "_dashboard.md"):
+            self.assertEqual(read(os.path.join(self.fhome, name)), "real")
+        self.assertIn("RENDER-204", read(os.path.join(self.fhome, "_dashboard.demo.html")))
+
     def test_html_renders_7_themes_horizontal_blueprint_lattice_sparklines_and_telemetry_charts(self):
         code, _, err = run_script("dashboard.py", "--home", self.fhome, "--demo", "--now", "2026-12-31T04:00:00Z")
         self.assertEqual(code, 0, err)
-        page = read(os.path.join(self.fhome, "_dashboard.html"))
+        page = read(os.path.join(self.fhome, "_dashboard.demo.html"))
 
         # 7 theme presets in selector
         self.assertIn('id="theme-select"', page)
