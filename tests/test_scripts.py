@@ -5154,6 +5154,199 @@ class DashboardDecisionsTest(unittest.TestCase):
         self.assertEqual(os.listdir(self.fhome), [])
 
 
+class DashboardLiveServeAndAnalyticsTest(unittest.TestCase):
+    def setUp(self):
+        self.fhome = tempfile.mkdtemp(prefix="factory-servesse-")
+        self.addCleanup(shutil.rmtree, self.fhome, ignore_errors=True)
+
+    def test_analytics_extracts_active_wall_union_timeline_roles_rounds_and_persona_reports(self):
+        import dashboard
+
+        run_dir = os.path.join(self.fhome, "FIN-1")
+        write(os.path.join(run_dir, "status.json"), json.dumps({
+            "key": "FIN-1",
+            "mode": "code",
+            "stage": "verify",
+            "round": 2,
+            "ticket": {"summary": "Personal finance ledger", "size": "XL"},
+            "costs": {"spawns": 4, "wall_minutes": 0},
+        }))
+        write(os.path.join(run_dir, "spec.md"), (
+            "## Claims\n"
+            "### C1: Startup honours PORT and DATA_DIR\n"
+            "- type: functional\n- stakes: medium\n- origin: ticket (AC-1)\n- status: pass-r1\n\n"
+            "### C2: Journal entries always balance to zero\n"
+            "- type: functional\n- stakes: high\n- origin: ticket (AC-2)\n- status: open\n\n"
+            "### C3: CSV import deduplicates disguised rows\n"
+            "- type: security\n- stakes: high\n- origin: ticket (AC-3)\n- status: open\n\n"
+            "### C4: Retired v0 endpoint\n"
+            "- type: compat\n- stakes: low\n- origin: ticket (AC-4)\n- status: removed-r2\n"
+        ))
+        write(os.path.join(run_dir, "costs.json"), json.dumps([
+            {"stage": "spec", "role": "builder:P1", "isolation": "subagent",
+             "started": "2026-12-31T06:00:00Z", "ended": "2026-12-31T06:10:00Z"},
+            {"stage": "spec", "role": "builder:P2", "isolation": "subagent",
+             "started": "2026-12-31T06:00:00Z", "ended": "2026-12-31T06:12:00Z"},
+            {"stage": "verify", "role": "verifier:attacker", "isolation": "subagent",
+             "started": "2026-12-31T06:32:00Z", "ended": "2026-12-31T06:40:00Z"},
+            {"stage": "verify", "role": "verifier:fuzzer", "isolation": "subagent",
+             "started": "2026-12-31T06:32:00Z", "ended": "2026-12-31T06:42:00Z"},
+        ]))
+        write(os.path.join(run_dir, "run.log"), (
+            "2026-12-31T06:12:00Z verify round 1 FINDINGS fail=2 loop=2 lane=spec\n"
+            "2026-12-31T06:12:00Z checkpoint round=1 spawns=2/60 wall=12/120min round_wall=12/60min\n"
+            "2026-12-31T06:32:00Z verify round 2 start\n"
+        ))
+        write(os.path.join(run_dir, "verification", "round-1.md"), (
+            "# Verification round 1\nverdict: FINDINGS\n\n"
+            "## Coverage\nclaims: 3  pass: 1  fail: 2  unverifiable: 0  attempts: 12  deferred: 0\n"
+        ))
+        write(os.path.join(run_dir, "verification", "round-2-attacker.md"), (
+            "# Verification round 2 — FIN-1\nverdict: CLEAN\npersonas: attacker\n\n"
+            "## Claims\n### C1 — PASS\n- held\n\n### C2 — PASS\n- held\n\n"
+            "## Findings\nnone\n\n"
+            "## Coverage\nclaims: 2  pass: 2  fail: 0  unverifiable: 0  attempts: 8  deferred: 0\n"
+        ))
+        write(os.path.join(run_dir, "verification", "round-2-fuzzer.md"), (
+            "# Verification round 2 — FIN-1\nverdict: FINDINGS\npersonas: fuzzer\n\n"
+            "## Claims\n### C2 — PASS\n- held\n\n### C3 — FAIL\n- broke on semicolon CSV\n\n"
+            "## Findings\n### F-2-1 fingerprint: fp-csv-dup personas: fuzzer\n"
+            "- claim: C3\n- severity: high\n- category: import\n- triage: loop\n"
+            "- observed: semicolon CSV imported twice\n\n"
+            "## Coverage\nclaims: 2  pass: 1  fail: 1  unverifiable: 0  attempts: 14  deferred: 0\n"
+        ))
+
+        code, _, err = run_script("dashboard.py", "--home", self.fhome, "--now", "2026-12-31T06:43:00Z")
+        self.assertEqual(code, 0, err)
+        page = read(os.path.join(self.fhome, "_dashboard.html"))
+        payload = json.loads(re.search(
+            r'<script id="factory-lattice-data" type="application/json">(.*?)</script>', page, re.S
+        ).group(1))
+        r = payload["runs"][0]
+        an = r["analytics"]
+
+        self.assertEqual(r["decision"]["action"], "run_verify")
+        self.assertAlmostEqual(an["active_wall_min"], 22.0, delta=0.5)
+        self.assertEqual(an["peak_concurrency"], 2)
+        self.assertGreaterEqual(len(an["timeline"]), 10)
+        self.assertEqual({e["role"] for e in an["role_efforts"]}, {"builder", "verifier"})
+        self.assertEqual([rm["round"] for rm in an["rounds"]], [1, 2])
+        self.assertEqual((an["rounds"][1]["pass_count"], an["rounds"][1]["fail_count"]), (2, 1))
+
+        by_id = {c["id"]: c["status"] for c in r["claims"]}
+        self.assertEqual((by_id["C1"], by_id["C2"], by_id["C3"]), ("pass-r1", "pass", "fail"))
+        self.assertEqual([f["fingerprint"] for f in r["findings"]], ["fp-csv-dup"])
+
+        # fingerprint() skips _tools/ and verification/wt-* while catching persona reports
+        fp0 = dashboard.fingerprint(self.fhome)
+        write(os.path.join(self.fhome, "_tools", "cnt.py"), "x = 1\n")
+        write(os.path.join(run_dir, "verification", "wt-round-2-stranger", "server.py"), "y = 2\n")
+        self.assertEqual(dashboard.fingerprint(self.fhome), fp0)
+        write(os.path.join(run_dir, "verification", "round-2-stranger.md"), "# Verification round 2\nverdict: CLEAN\n")
+        self.assertNotEqual(dashboard.fingerprint(self.fhome), fp0)
+
+    def test_demo_mode_renders_rich_multi_run_fixtures_without_mutating_runs(self):
+        code, out, err = run_script("dashboard.py", "--home", self.fhome, "--demo", "--json", "--now", "2026-12-31T04:00:00Z")
+        self.assertEqual(code, 0, out + err)
+        doc = json.loads(out)
+        self.assertIn("RENDER-204", doc["runs"])
+        self.assertIn("CORE-412", doc["runs"])
+        self.assertIn("AUTH-89", doc["runs"])
+        self.assertGreaterEqual(doc["kpis"]["needs_you"], 2)
+        self.assertGreaterEqual(doc["kpis"]["running"], 2)
+        self.assertFalse(os.path.exists(os.path.join(self.fhome, "RENDER-204")))
+
+    def test_serve_streams_sse_snapshots_and_controls_over_loopback(self):
+        import http.client
+        import signal
+        import time
+
+        run_dir = os.path.join(self.fhome, "LIVE-1")
+        write(os.path.join(run_dir, "status.json"), json.dumps({
+            "key": "LIVE-1", "mode": "code", "stage": "spec", "round": 1,
+            "ticket": {"summary": "Stream SSE state", "size": "M"},
+            "costs": {"spawns": 1, "wall_minutes": 2, "cost_usd": 0.40},
+        }))
+        hb_path = os.path.join(self.fhome, "_heartbeat.json")
+        write(hb_path, '{"last_view": "2026-12-17T10:00:00Z"}\n')
+
+        proc = subprocess.Popen(
+            [sys.executable, "-B", os.path.join(SCRIPTS, "dashboard.py"),
+             "--home", self.fhome, "--serve", "--port", "0", "--poll-ms", "80"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        self.addCleanup(lambda: (proc.poll() is None and proc.kill(), proc.communicate()))
+
+        port = None
+        deadline = time.time() + 10.0
+        while time.time() < deadline and port is None:
+            line = proc.stderr.readline()
+            m = re.search(r"127\.0\.0\.1:(\d+)", line)
+            if m:
+                port = int(m.group(1))
+        self.assertIsNotNone(port, "server did not announce bound port on stderr")
+
+        # 1. Root page serves HTML with live serve attributes
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        self.addCleanup(conn.close)
+        conn.request("GET", "/")
+        resp = conn.getresponse()
+        body = resp.read().decode("utf-8")
+        self.assertEqual(resp.status, 200)
+        self.assertIn('data-serve="1"', body)
+        self.assertIn("LIVE-1", body)
+
+        # 2. SSE /events pushes initial snapshot and streams live file updates within ~300ms
+        sse_conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        self.addCleanup(sse_conn.close)
+        sse_conn.request("GET", "/events")
+        sse_resp = sse_conn.getresponse()
+        self.assertEqual(sse_resp.status, 200)
+
+        def read_sse_event():
+            data_lines = []
+            while True:
+                raw = sse_resp.fp.readline().decode("utf-8")
+                if not raw or raw in ("\n", "\r\n"):
+                    if data_lines:
+                        return json.loads("".join(data_lines))
+                    if not raw:
+                        return None
+                    continue
+                if raw.startswith("data:"):
+                    data_lines.append(raw[5:].strip())
+
+        snap1 = read_sse_event()
+        self.assertEqual(snap1["state"]["runs"][0]["costs"]["spawns"], 1)
+
+        write(os.path.join(run_dir, "costs.json"), json.dumps([
+            {"stage": "prepare", "role": "cartographer", "isolation": "subagent",
+             "started": "2026-12-31T06:00:00Z", "ended": "2026-12-31T06:02:00Z", "cost_usd": 0.40},
+            {"stage": "spec", "role": "builder", "isolation": "subagent",
+             "started": "2026-12-31T06:02:00Z", "ended": "2026-12-31T06:08:00Z", "cost_usd": 1.10},
+        ]))
+        snap2 = read_sse_event()
+        self.assertNotEqual(snap2["rev"], snap1["rev"])
+        self.assertEqual(snap2["state"]["runs"][0]["costs"]["spawns"], 2)
+        self.assertIn("costs.json", snap2.get("changed") or "")
+
+        # 3. POST /api/control toggles demo fixtures without mutating disk
+        ctrl_conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        self.addCleanup(ctrl_conn.close)
+        ctrl_conn.request("POST", "/api/control", body=json.dumps({"action": "toggle_demo"}),
+                          headers={"Content-Type": "application/json"})
+        ctrl_resp = ctrl_conn.getresponse()
+        ctrl_doc = json.loads(ctrl_resp.read().decode("utf-8"))
+        self.assertEqual(ctrl_resp.status, 200)
+        self.assertTrue(ctrl_doc["demo"])
+        self.assertIn("RENDER-204", [r["key"] for r in ctrl_doc["state"]["runs"]])
+        self.assertFalse(os.path.exists(os.path.join(self.fhome, "RENDER-204")))
+
+        proc.send_signal(signal.SIGINT)
+        self.assertEqual(proc.wait(10), 0)
+        self.assertEqual(read(hb_path), '{"last_view": "2026-12-17T10:00:00Z"}\n')
+
+
 class AuditEdgeCaseTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="factory-audit-")

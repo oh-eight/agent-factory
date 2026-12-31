@@ -585,7 +585,33 @@ def _home(state):
     return '<div class="home">%s</div>' % "".join(out) if any(out) else ""
 
 
-def render_html(state, rev="", sidecar="", watch=""):
+def render_live_fragments(state, rev=""):
+    """Pre-rendered HTML fragments pushed over SSE so an open page updates in place without reloading."""
+    k, runs = state["kpis"], state["runs"]
+    pills = "".join(
+        '<button type="button" class="pill run-pill" data-select-run="%s" data-category="%s" title="%s" aria-pressed="false">%s</button>' % (
+            esc(r["key"]), _category(r), esc(r["summary"]), _badge(run_state(r)[0], r["key"])) for r in runs)
+    kpis = (("Needs you", k["needs_you"], "is-needs" if k["needs_you"] else ""), ("Running", k["running"], ""),
+            ("Waiting on CI or review", k["waiting"], ""), ("Done", k["done"], ""),
+            ("Lifetime spend", "$%.2f" % k["fleet_cost_usd"], ""), ("Agent spawns", k["fleet_spawns"], ""))
+    n_needs = sum(r["needs_human"] for r in runs)
+    n_done = sum(_category(r) == "done" for r in runs)
+    filters = (("all", "All", len(runs)), ("needs-you", "Needs you", n_needs), ("active", "Active", len(runs) - n_needs - n_done),
+               ("done", "Done", n_done))
+    return {
+        "rev": rev,
+        "kpis_html": "".join('<div class="kpi %s"><b>%s</b><span>%s</span></div>' % (c, esc(v), esc(t)) for t, v, c in kpis),
+        "needs_html": _needs(state),
+        "picks_html": ('<div class="chips" role="group" aria-label="Filter runs">%s</div>'
+                       '<div class="chips" role="group" aria-label="Choose a run">%s</div>') % (
+            "".join('<button type="button" class="pill" data-filter="%s" aria-pressed="%s">%s <b>%d</b></button>' % (
+                f, "true" if f == "all" else "false", t, n) for f, t, n in filters), pills) if runs else "",
+        "runs_html": "".join(map(_run_section, runs)) or _nothing(state["front_door"]),
+        "home_html": _home(state),
+    }
+
+
+def render_html(state, rev="", sidecar="", watch="", serve_cfg=None):
     """The page. `rev` and `sidecar` let an open page find out that a newer one was written."""
     k, hb, runs = state["kpis"], state["heartbeat"], state["runs"]
     pills = "".join(
@@ -598,8 +624,13 @@ def render_html(state, rev="", sidecar="", watch=""):
     n_done = sum(_category(r) == "done" for r in runs)
     filters = (("all", "All", len(runs)), ("needs-you", "Needs you", n_needs), ("active", "Active", len(runs) - n_needs - n_done),
                ("done", "Done", n_done))
+    serve_attrs = ""
+    if serve_cfg:
+        serve_attrs = ' data-serve="1" data-poll-ms="%d" data-demo="%s"' % (
+            int(serve_cfg.get("poll_ms") or 250), "1" if serve_cfg.get("demo") else "0")
     return "".join((
-        '<!doctype html>\n<html lang="en" data-rev="%s" data-sidecar="%s">\n<head>\n<meta charset="utf-8">\n' % (esc(rev), esc(sidecar)),
+        '<!doctype html>\n<html lang="en" data-rev="%s" data-sidecar="%s"%s>\n<head>\n<meta charset="utf-8">\n' % (
+            esc(rev), esc(sidecar), serve_attrs),
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>Factory: %s</title>\n' % esc(state["profile"]),
         "<style>%s</style>\n<script>%s</script>\n</head>\n<body>\n" % (PAGE_CSS, THEME_JS),
         '<header class="top"><div><h1>Factory</h1><p class="meta">profile %s · %s · heartbeat %s, loop %s</p></div>' % (
