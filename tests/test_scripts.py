@@ -1570,6 +1570,12 @@ class CalibrateTest(Rounds):
         self.run_ok("answer", "--home", self.home, "--kind", "layout", "--say", "no")
         self.assertNotIn("calibrate yes", self.dashboard()[1])
 
+    def test_a_missing_test_is_not_something_broken(self):
+        gap = {"category": "test-gap", "severity": "medium", "claim": "C1"}
+        self.assertEqual([report.decide(gap, "high", tries_left=False, rule=r)[0] for r in ("list", "ignore")], ["limit", "ignored"])
+        broken = {"category": "implementation-bug", "kind": "layout", "severity": "medium", "claim": "C1"}
+        self.assertEqual(report.decide(broken, "high", rule="ignore")[0], "open")
+
     def test_a_reviewer_finding_without_a_kind_does_not_stop_the_next_round(self):
         self.play(1, [("C1", "c1-off", {"kind": "layout"})],
                   reviews={"ux.md": "### F-1-ux-1  fingerprint: c1-focus\n- claim: C1  category: spec-gap  severity: low\n- repro: x\n"})

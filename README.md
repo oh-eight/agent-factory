@@ -24,7 +24,7 @@ machine has. `/factory` writes that profile by discovery on first run.
 ```bash
 git clone <this repo> ~/projects/agent-factory
 cd ~/projects/agent-factory
-git checkout v0.5.0     # optional: pin a release (see Releases below)
+git checkout v0.6.0     # optional: pin a release (see Releases below)
 ./install.sh            # symlinks skills/* into every harness found
 ./install.sh --check    # version, and what is linked where
 ./install.sh --version
@@ -78,6 +78,9 @@ drops a tool family or MCP server and reruns it.
 | `/factory <KEY> <instruction>` | leave an instruction the next stage reads, then resume |
 | `/factory <KEY> drop C7` | drop a claim, such as one an agent added |
 | `/factory <KEY> stakes C7 low` | change how much a claim matters |
+| `/factory calibrate` | ask what matters to you, from problems of your past runs |
+| `/factory calibrate rules` | show your rules |
+| `/factory calibrate yes\|no layout` | answer a rule the factory proposed |
 | `/factory tick` | one heartbeat pass |
 | `/factory config [<text>]` | show config, or edit one key from a sentence |
 | `/factory refine <input…>` | interview you about the brief or ticket before anything runs |
@@ -146,6 +149,34 @@ memory, time, size or load that the ticket doesn't state. With nobody to ask it
 promises nothing and says so in the PR. Details:
 `skills/pipeline/references/spec-format.md`.
 
+### What matters to you
+
+A security engineer and a designer don't agree on which problem is worth
+another round, so the factory asks. `/factory calibrate` shows you up to eight
+problems from your own past runs (or examples, before you have any), one at a
+time: fix it, list it in the PR, or ignore it. It says back what it understood
+and saves only what you confirm, in `$FACTORY_HOME/priorities.md`, which you can
+edit:
+
+```
+- layout: list
+- security: fix
+- layout: fix-once owner/repo only
+```
+
+From then on a problem of that kind follows your rule instead of the table
+above. Reviewers never see your rules, so they still look for everything and
+report what they find. No rule reaches data loss, leaks, open access or a
+security problem of high severity: those are always fixed. A problem of
+medium severity or more with a high-stakes claim is never hidden either: if you
+don't want it fixed, the PR says it first.
+
+When you overrule the factory (you drop a claim, change its stakes, ask for a
+listed problem to be fixed, or a reviewer asks for a change) it takes note.
+After two such corrections that agree, from different runs, the final report
+proposes one rule, and nothing changes until you say yes. The dashboard shows
+your rules and what each one changed in a run.
+
 Small tickets take a light path. When `prepare` sizes a code ticket S,
 the security review runs at light depth (the diff and one call around it,
 on a faster model), and the run leaves out the spec critic, the ux
@@ -175,6 +206,7 @@ every run:
 | `directives.py` | gives each role its rules before it starts, and stops it from running the full suite again |
 | `mutate.py` | breaks the added lines on purpose to see whether the tests notice |
 | `report.py` | plans each verification round, merges the verifiers' reports and writes the verdict |
+| `calibrate.py` | keeps your rules on which problems matter, and proposes one when your corrections agree |
 | `split_pr.py` | splits a large diff into stacked pull requests |
 | `costs.py` | records agents, minutes and spend, and compares them with the budget |
 | `pain_points.py` | decides whether a finished run has anything to learn from |
@@ -340,7 +372,7 @@ Releases are git tags (`v0.2.0`) with a GitHub release, its notes taken from
 your clone, so the checked-out commit is the installed version:
 
 ```bash
-git fetch --tags && git checkout v0.5.0 && ./install.sh   # pin or upgrade
+git fetch --tags && git checkout v0.6.0 && ./install.sh   # pin or upgrade
 git checkout main && ./install.sh                          # follow main
 ```
 

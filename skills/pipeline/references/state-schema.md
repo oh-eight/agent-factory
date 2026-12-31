@@ -10,6 +10,9 @@ $FACTORY_HOME/
   config.json                 # see config-schema.md
   profile.md                  # see profile-schema.md
   decisions.jsonl             # what bootstrap and `config` decided (see "Decisions")
+  priorities.md               # what each kind of problem costs for this person (see "Calibration")
+  signals.jsonl               # append-only: where a person overruled the factory
+  proposals.json              # rules proposed from the signals, and what the person said
   _dashboard.md               # rendered atomically by `scripts/dashboard.py`
   _dashboard.html             # zero-token run graph and decision ledger rendered by `scripts/dashboard.py`
   _dashboard.rev.js           # tells an open page that a newer one was written
@@ -63,6 +66,7 @@ $FACTORY_HOME/
       plan-round-N.json       # scripts/report.py plan: scope, head, rigor, steps, stakes, targets, carried, settled and scripted claims, findings to recheck, personas and their claims, attempts, reviewers and why the others do not run, preflight when setup failed
       red.json                # scripts/baseline.py --red-at: each claim's check as run at the base commit; "red": true means it was seen failing
       soak.json               # {wait_minutes, started_at, settled, settled_at}; mechanical post-merge soak timer settled by scripts/clock.py
+      rules-round-N.json      # what the person's rules changed: [{id, claim, rule}]; never shown to a verifier
       clusters-round-N.json   # fingerprints judged to be the same break (optional)
       scratch-round-N-<persona>/
     escalation.md
@@ -288,6 +292,23 @@ or removed.
   print the same on demand. Runs started before 0.4.2 owe nothing.
 - It holds implementation details. Verifiers and the intent-verifier never
   get it; `report.py` lists it as `R5` when one opened it.
+
+## Calibration (`priorities.md`, `signals.jsonl`, `proposals.json`)
+
+All three sit directly under `$FACTORY_HOME`, are written by
+`scripts/calibrate.py`, and never leave the machine. Without them problems are
+sorted as if nobody had been asked.
+
+- `priorities.md`: one rule per line, `- <kind>: <action>`, then optionally
+  `<owner>/<repo> only` and where it came from in brackets. Kinds and actions are
+  those of `calibrate.py`. A repository's own rule goes before the general one. A
+  person may edit it; a line that is no rule is named and left alone.
+- `signals.jsonl`: `{ts, run, repo, did, ref, kind, wants}`, one line each time a
+  person overruled the factory. `did` is `drop`, `stakes`, `fix` or `review`, `ref`
+  the claim or finding, `wants` the action it speaks for. A damaged line is
+  skipped.
+- `proposals.json`: `[{kind, repo, action, now, evidence, run, state}]`, `state`
+  being `open`, `yes` or `no`. At most one is open, and a run makes at most one.
 
 ## Lock
 

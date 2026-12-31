@@ -17,7 +17,7 @@ repository's own rule before the general one, and the first row that fits decide
 | `data-loss`, `leak`, `access`, a `high` security finding, category `env` or `spec-gap`, or it kept a claim from being verified | no rule applies: the table below |
 | `fix` | `loop`, as high |
 | `fix-once` | `loop` while the run's one round is left, else `open` |
-| `list` or `ignore`, on a high claim, severity medium or more | `open`: it costs no round, and the PR says it first |
+| `list` or `ignore`, on a high claim, severity medium or more, not a `test-gap` | `open`: it costs no round, and the PR says it first |
 | `list` | `limit` |
 | `ignore` | `ignored`: in `deferred-findings.md`, not in the PR |
 | no rule for the kind, or no kind | the table below |

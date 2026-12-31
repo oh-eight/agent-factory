@@ -1155,7 +1155,7 @@ def decide(fields, stakes, blocks_a_claim=False, defer_below="medium", tries_lef
     if rule == "fix-once":
         return "loop" if tries_left else "open", stakes
     if rule:
-        if stakes == "high" and sev >= SEV["medium"]:
+        if stakes == "high" and sev >= SEV["medium"] and category != "test-gap":
             return "open", stakes  # what matters most is broken: the person who merges is told
         return {"list": "limit", "ignore": "ignored"}[rule], stakes
     level = rank(fields, stakes, blocks_a_claim)

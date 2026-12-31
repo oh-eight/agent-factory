@@ -2,11 +2,42 @@
 
 Versions follow [semantic versioning](https://semver.org). Before 1.0, a
 minor release may change the layout of `config.json`, `status.json` or a run
-directory, so a run started on 0.4 stops on 0.5 until you accept the new
+directory, so a run started on 0.5 stops on 0.6 until you accept the new
 version (see "Releases" in the README); a patch release never does.
 
 The top section is the next release's notes: `.github/workflows/release.yml`
 publishes the section whose heading matches the pushed tag.
+
+## [0.6.0] - 2027-01-01
+
+The factory now learns what matters to you. A misplaced button can be worth
+another round to a designer and nothing to a security engineer, so it asks,
+from problems of your own past runs, and sorts what it finds by your answers.
+
+A run started on 0.5 stops until you accept the new version. Without rules,
+problems are sorted as before.
+
+### Added
+
+- `/factory calibrate` asks about up to eight past problems, one at a time, says
+  back what it understood and saves what you confirm in
+  `$FACTORY_HOME/priorities.md`: per kind of problem, for everything or for one
+  repository, fix until clean, fix in the one round, list in the pull request,
+  or ignore. Data loss, leaks, open access and security problems of high
+  severity are always fixed.
+- When you overrule the factory twice in the same direction, in different runs,
+  the final report proposes one rule. `/factory calibrate yes layout` accepts it.
+- The dashboard shows your rules, a line it could not read, the open proposal
+  and which problems a rule changed.
+- `benchmark/replay_rules.py` shows what a finished run would have sent back
+  under other rules, and how many of your corrections disagree with them.
+
+### Changed
+
+- Each problem a reviewer reports names its kind, one of thirteen (`layout`,
+  `wrong-result`, `crash`, ...).
+- The spec-writer and the spec-critic get your rules, so claims start with stakes
+  that fit you. Verifiers and reviewers never get them.
 
 ## [0.5.0] - 2027-01-01
 
@@ -235,6 +266,7 @@ First public version: the factory skills (intake-oss front door, pipeline,
 prepare, spec-task, adversarial-review, nurses, sentinel, learner), the
 installer, the toy repo, the lints, and the explainer site.
 
+[0.6.0]: https://github.com/oh-eight/agent-factory/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/oh-eight/agent-factory/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/oh-eight/agent-factory/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/oh-eight/agent-factory/compare/v0.4.0...v0.4.1
