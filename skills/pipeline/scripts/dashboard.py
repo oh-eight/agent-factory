@@ -655,6 +655,7 @@ def _finish_decision(row, change=None):
     """Add what the dashboard shows about a decision: a mark and the command that changes it."""
     row.setdefault("derived", False)
     row["mark"] = ("gap" if row["kind"] == "gap" else "none" if row["kind"] == "none"
+                   else "promise" if row["topic"] == "bounds" and row["by"] != "human"
                    else "assumption" if row["assumed"] else "default" if row["by"] == "default" else "")
     if row["kind"] != "decision" or row["superseded_by"]:
         row["change"] = None
@@ -737,7 +738,7 @@ def collect_home_decisions(home_dir, pending, front_door):
 
 def to_review(rows):
     """Standing defaults, assumptions and gaps: what a person may want to look at."""
-    return [r for r in rows if r["mark"] in ("default", "assumption", "gap") and not r["superseded_by"]]
+    return [r for r in rows if r["mark"] in ("default", "assumption", "gap", "promise") and not r["superseded_by"]]
 
 
 def collect_epics(home_dir, runs_by_key, front_door):

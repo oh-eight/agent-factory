@@ -51,6 +51,7 @@ TOPICS = OrderedDict((
     ("packages", "one package or several, and why"),
     ("deviations", "each place the build departs from the spec or its notes"),
     ("resources", "each limit on memory, time, size or load the ticket does not state, and that it is not promised"),
+    ("bounds", "each promise made smaller, dropped or kept after it broke (--ref C<n>), and what the software does outside it"),
     ("stakes", None), ("added", None), ("light", None), ("split", None), ("gate", None), ("escalation", None), ("budget", None), ("config", None),
 ))
 # Topics a full run owes per stage in round 1; a light run owes LIGHT's. Later rounds owe only deviations.

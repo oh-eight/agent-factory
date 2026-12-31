@@ -324,7 +324,7 @@ summary b { font: 500 11px/1 var(--mono); color: var(--softer); background: var(
 .ledger, .drawer .ledger { list-style: none; margin: 12px 0 0; padding: 0; }
 .block .decision, .drawer .decision { position: relative; padding: 0 0 14px 20px; margin: 0; border-left: 1.5px solid var(--rule-2); }
 .decision::before { content: ""; position: absolute; left: -5.5px; top: 4px; width: 9px; height: 9px; border-radius: 50%; background: var(--panel); border: 2px solid var(--rule-2); }
-.decision.m-assumption::before, .decision.m-default::before { background: var(--needs); border-color: var(--needs); transform: rotate(45deg); border-radius: 0; }
+.decision.m-assumption::before, .decision.m-promise::before, .decision.m-default::before { background: var(--needs); border-color: var(--needs); transform: rotate(45deg); border-radius: 0; }
 .decision.m-gap::before { border-color: var(--failed); border-style: dashed; }
 .decision:last-child { border-color: transparent; padding-bottom: 2px; }
 .d-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 11.5px; color: var(--softer); }
@@ -333,7 +333,7 @@ summary b { font: 500 11px/1 var(--mono); color: var(--softer); background: var(
 .d-c { font-weight: 600; font-size: 13.5px; color: var(--ink); }
 .d-w { color: var(--softer); font-size: 12.2px; }
 .chip { border: 1px solid var(--rule-2); border-radius: 5px; padding: 1px 6px; font-size: 11px; color: var(--softer); }
-.c-assumption, .c-default { background: var(--needs-soft); border-color: var(--needs); color: var(--needs); font-weight: 600; }
+.c-assumption, .c-promise, .c-default { background: var(--needs-soft); border-color: var(--needs); color: var(--needs); font-weight: 600; }
 .c-gap { border: 1px dashed var(--failed); color: var(--failed); }
 .is-old .chip { background: none; border-color: var(--rule-2); color: var(--softer); font-weight: 400; }
 .decision.is-old::before { background: var(--rule-2); border-color: var(--rule-2); }
