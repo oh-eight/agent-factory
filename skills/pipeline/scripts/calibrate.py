@@ -3,6 +3,13 @@
 
     calibrate.py rules --home <factory home> [--repo owner/repo]
     calibrate.py set --home <factory home> --kind <kind> --action <action> [--repo owner/repo] [--source <text>]
+    calibrate.py sample --home <factory home>
+    calibrate.py understand --answers <file>
+    calibrate.py save --home <factory home> --rules <file>
+
+`sample` prints up to eight problems to ask about, from past runs and then from
+the examples; `understand` turns the answers ([{kind, answer: fix|list|ignore,
+high}]) into rules without saving them; `save` writes rules the person agreed to.
 
 A rule says what a kind of problem costs: `fix` (until clean), `fix-once` (in
 the run's one round), `list` (in the PR, as a known limit) or `ignore`
@@ -12,7 +19,10 @@ loses data, leaks or lets someone in is always fixed: it takes no rule.
 report.py applies the rules (../../adversarial-review/references/triage.md).
 """
 import argparse
+import collections
 import datetime
+import glob
+import json
 import os
 import re
 import sys
@@ -31,6 +41,10 @@ One line per kind of problem: `fix` until clean, `fix-once` in the run's one
 round, `list` in the PR, or `ignore`. Edit it here, or run `/factory calibrate`.
 
 """
+
+EXAMPLES = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "references", "calibration-examples.json")
+MOST = 8  # questions in one session
+MEANS = {"fix": "fix until clean", "fix-once": "fix, one round", "list": "list it in the PR", "ignore": "ignore it"}
 
 home_of = speclib.home_of
 
@@ -108,6 +122,109 @@ def warn(problems):
         print("calibrate.py: ignored " + p, file=sys.stderr)
 
 
+def found_in(run_dir):
+    """(when, problems) of one run, its newest round first; what no rule can cover is left out."""
+    import report  # it imports this module
+    key, status = os.path.basename(run_dir), speclib.load_json(os.path.join(run_dir, "status.json"), {})
+    out, seen, when = [], set(), 0
+    rounds = [int(m.group(1)) for m in (re.match(r"round-(\d+)\.md$", os.path.basename(p))
+                                        for p in glob.glob(os.path.join(glob.escape(run_dir), "verification", "round-*.md"))) if m]
+    for n in sorted(rounds, reverse=True):
+        run = report.at(run_dir, n)
+        titles = {c["id"]: c["title"] for c in run.claims}
+        when = max(when, os.path.getmtime(run.merged()))
+        rows = [(f["id"], f["fp"], f["fields"]) for f in report.parse_report(speclib.read(run.merged()))["findings"]]
+        for f in report.build_findings(run, n):
+            said = {k: v.group(1) for k in ("observed", "expected", "repro")
+                    for v in [re.search(r"\b%s:\s*(.*?)(?=\s{2,}\w+:|\n- |\Z)" % k, f["block"], re.S)] if v}
+            rows.append((f["id"], f["fingerprint"], dict({k: v for k, v in f.items() if isinstance(v, str)}, **said)))
+        for fid, fp, fields in rows:
+            if fp in seen or fields.get("category", "").strip() in report.NO_KIND or report.always_fixed(fields):
+                continue
+            seen.add(fp)
+            out.append({"id": "%s/%s" % (key, fid), "from": key, "kind": report.kind_of(fields),
+                        "observed": report.squash(fields.get("observed", "")),
+                        "expected": report.squash(fields.get("expected", "")),
+                        "repro": report.squash(fields.get("repro", "")),
+                        "claim": titles.get(fields.get("claim", "").strip(), ""),
+                        "high": report.rank(fields, fields.get("stakes", "medium").strip()) == "high",
+                        "repo": speclib.repo_name(status)})
+    return when, out
+
+
+def run_dirs(home):
+    paths = glob.glob(os.path.join(glob.escape(home), "*", "status.json")) + \
+        glob.glob(os.path.join(glob.escape(home), "_epics", "*", "status.json"))
+    return sorted(os.path.dirname(p) for p in paths)
+
+
+def sample(home, most=MOST):
+    """Problems to ask about: one of each kind, then more of them, newest first, then examples of other kinds."""
+    rules, runs = load(home)[0], []
+    for d in run_dirs(home):
+        try:
+            runs.append(found_in(d))
+        except Exception as e:  # one broken run must not cost the person the session
+            print("calibrate.py: skipped %s: %s" % (os.path.basename(d), e), file=sys.stderr)
+    found = [f for _, fs in sorted(runs, key=lambda r: -r[0]) for f in fs if not rule_for(rules, f["kind"], f["repo"])]
+    first, more, kinds = [], [], set()
+    for f in found:
+        f.pop("repo")
+        (more if f["kind"] in kinds else first).append(f)
+        kinds.add(f["kind"])
+    out = (first + more)[:most]
+    for i, e in enumerate(speclib.load_json(EXAMPLES, []), 1):
+        if len(out) < most and e["kind"] not in kinds and not rule_for(rules, e["kind"]):
+            out.append(dict(e, **{"id": "example-%d" % i, "from": None}))
+    return out
+
+
+def listed(path, *keys):
+    """A JSON list of objects that all have these keys."""
+    rows = json.loads(speclib.read(path))
+    if not isinstance(rows, list) or not all(isinstance(r, dict) and all(isinstance(r.get(k), str) for k in keys) for r in rows):
+        raise ValueError("%s: not a list of {%s}" % (path, ", ".join(keys)))
+    return rows
+
+
+def understood(answers):
+    """[{kind, action, answers}]: what most answers for a kind say, the stronger one when they are even."""
+    votes = collections.OrderedDict()
+    for a in answers:
+        action = ("fix" if a.get("high") else "fix-once") if a["answer"] == "fix" else a["answer"]
+        why = wrong(a["kind"], action)
+        if why:
+            raise ValueError(why)
+        votes.setdefault(a["kind"], []).append(action)
+    return [{"kind": k, "action": max(ACTIONS, key=lambda x: (v.count(x), ACTIONS.index(x))), "answers": len(v)}
+            for k, v in votes.items()]
+
+
+def cmd_sample(a):
+    got = sample(a.home)
+    print(json.dumps({"questions": got, "examples": not any(q["from"] for q in got)}, indent=1))
+    return 0
+
+
+def cmd_understand(a):
+    rules = understood(listed(a.answers, "kind", "answer"))
+    text = "\n".join(["From your answers:"] + ["  %-24s%s" % (r["kind"], MEANS[r["action"]]) for r in rules])
+    print(json.dumps({"rules": rules, "text": text}, indent=1))
+    return 0
+
+
+def cmd_save(a):
+    rules = listed(a.rules, "kind", "action")
+    for r in rules:
+        why = wrong(r["kind"], r["action"])
+        if why:
+            raise ValueError(why + "; nothing was saved")
+    for r in rules:
+        save(a.home, r["kind"], r["action"], "calibrated " + today(), r.get("repo"))
+        print("%s: %s" % (r["kind"], r["action"]))
+    return 0
+
+
 def cmd_rules(a):
     rules, problems = load(a.home)
     warn(problems)
@@ -137,10 +254,20 @@ def main(argv=None):
     p.add_argument("--repo")
     p.add_argument("--source")
     p.set_defaults(fn=cmd_set)
+    p = sub.add_parser("sample")
+    p.add_argument("--home", required=True)
+    p.set_defaults(fn=cmd_sample)
+    p = sub.add_parser("understand")
+    p.add_argument("--answers", required=True)
+    p.set_defaults(fn=cmd_understand)
+    p = sub.add_parser("save")
+    p.add_argument("--home", required=True)
+    p.add_argument("--rules", required=True)
+    p.set_defaults(fn=cmd_save)
     a = ap.parse_args(argv)
     try:
         return a.fn(a)
-    except ValueError as e:
+    except (ValueError, OSError) as e:
         print("calibrate.py: %s" % e, file=sys.stderr)
         return 2
 

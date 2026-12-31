@@ -1319,6 +1319,83 @@ class CalibrateTest(Rounds):
         got = report.parse_report(read(os.path.join(self.v, "round-1.md")))["findings"]
         self.assertEqual(next(f for f in got if f["fp"] == "c2-word-accepted")["fields"]["kind"], "wrong-result")
 
+    def calibrate(self, *args):
+        code, out, err = run_script("calibrate.py", *args)
+        self.assertEqual(code, 0, out + err)
+        return json.loads(out)
+
+    def test_a_new_person_gets_eight_examples(self):
+        for home in (os.path.join(self.tmp, "nowhere"), self.home):
+            got = self.calibrate("sample", "--home", home)
+            self.assertTrue(got["examples"])
+            self.assertEqual(len(got["questions"]), 8)
+            kinds = {q["kind"] for q in got["questions"]}
+            self.assertEqual(len(kinds), 8)
+            self.assertFalse(kinds & set(calibrate.FLOOR))
+            for q in got["questions"]:
+                self.assertTrue(q["observed"] and q["effect"] and q["id"], q)
+
+    def test_real_problems_come_first_one_of_each_kind(self):
+        self.play(1, [("C1", "c1-a", {"kind": "layout"}), ("C1", "c1-b", {"kind": "layout"}),
+                      ("C2", "c2-a", {"kind": "leak", "impact": "leak"}), ("C3", "c3-a", {"kind": "wording"}),
+                      ("C5", "c5-a", {"category": "env"})])
+        got = self.calibrate("sample", "--home", self.home)["questions"]
+        self.assertEqual([(q["id"], q["kind"]) for q in got[:3]],
+                         [("TOY-1/F-1-1", "layout"), ("TOY-1/F-1-4", "wording"), ("TOY-1/F-1-2", "layout")])
+        self.assertEqual((got[0]["from"], got[0]["claim"], got[0]["observed"]), ("TOY-1", "adds integers", "c1-a seen"))
+        self.assertEqual(len(got), 8)
+        self.assertNotIn("leak", [q["kind"] for q in got])
+
+    def test_the_newest_problems_win_and_repeats_are_asked_once(self):
+        self.play(1, [("C1", "c1-old", {"kind": "layout"}), ("C1", "c1-same", {"kind": "docs"})])
+        self.play(2, [("C1", "c1-new", {"kind": "layout"}), ("C1", "c1-same", {"kind": "docs"})])
+        got = [q["id"] for q in self.calibrate("sample", "--home", self.home)["questions"] if q["from"]]
+        self.assertEqual(got, ["TOY-1/F-2-1", "TOY-1/F-2-2", "TOY-1/F-1-1"])
+
+    def test_what_has_a_rule_is_not_asked_again(self):
+        self.rule("layout", "list")
+        self.play(1, [("C1", "c1-a", {"kind": "layout"}), ("C3", "c3-a", {"kind": "wording"})])
+        self.assertNotIn("layout", [q["kind"] for q in self.calibrate("sample", "--home", self.home)["questions"]])
+
+    def test_problems_from_before_kinds_existed_are_still_asked(self):
+        self.play(1, [("C1", "c1-a", {})])
+        got = self.calibrate("sample", "--home", self.home)["questions"]
+        self.assertEqual((got[0]["id"], got[0]["kind"]), ("TOY-1/F-1-1", None))
+
+    def test_a_run_that_cannot_be_read_is_skipped(self):
+        self.play(1, [("C1", "c1-a", {"kind": "layout"})])
+        write(os.path.join(self.home, "TOY-0", "status.json"), "{")
+        write(os.path.join(self.home, "TOY-0", "verification", "round-1.md"), "garbage")
+        self.assertEqual(self.calibrate("sample", "--home", self.home)["questions"][0]["id"], "TOY-1/F-1-1")
+
+    def test_answers_become_rules(self):
+        a = lambda kind, answer, high=False: {"kind": kind, "answer": answer, "high": high}
+        answers = [a("layout", "list"), a("layout", "list"), a("layout", "fix"), a("test-gap", "fix"),
+                   a("wrong-result", "fix", True), a("docs", "ignore"), a("docs", "list")]
+        got = calibrate.understood(answers)
+        self.assertEqual({r["kind"]: r["action"] for r in got},
+                         {"layout": "list", "test-gap": "fix-once", "wrong-result": "fix", "docs": "list"})
+        path = os.path.join(self.tmp, "answers.json")
+        write(path, json.dumps(answers))
+        got = self.calibrate("understand", "--answers", path)
+        self.assertIn("test-gap", got["text"])
+        self.assertIn("fix, one round", got["text"])
+        self.assertIn("fix until clean", got["text"])
+        write(path, json.dumps(got["rules"]))
+        self.assertEqual(run_script("calibrate.py", "save", "--home", self.home, "--rules", path)[0], 0)
+        rules = calibrate.load(self.home)[0]
+        self.assertEqual({r["kind"]: r["action"] for r in rules}, {r["kind"]: r["action"] for r in got["rules"]})
+        self.assertTrue(all(re.match(r"calibrated \d{4}-\d\d-\d\d$", r["source"]) for r in rules))
+
+    def test_an_answer_that_makes_no_sense_saves_nothing(self):
+        path = os.path.join(self.tmp, "answers.json")
+        for bad in ('[{"kind": "leak", "answer": "ignore"}]', '[{"kind": null, "answer": "fix"}]', '[{"kind": "docs"}]', "{", "3"):
+            write(path, bad)
+            self.assertEqual(run_script("calibrate.py", "understand", "--answers", path)[0], 2, bad)
+        write(path, '[{"kind": "docs", "action": "list"}, {"kind": "leak", "action": "list"}]')
+        self.assertEqual(run_script("calibrate.py", "save", "--home", self.home, "--rules", path)[0], 2)
+        self.assertFalse(os.path.exists(self.rules))
+
 
 class ClaimLintTest(Base):
     """What a claim may say about where it comes from and what it may promise."""
@@ -6213,7 +6290,7 @@ class EndToEndPipelineTest(unittest.TestCase):
             "- claim: C1\n- category: test-gap\n- severity: low\n"
             "- observed: `core/adder.py:2` docstring omitted.\n\n"
             "### F-1-qa-2  fingerprint: c3-sibling-guard  blocking: yes\n"
-            "- claim: C3\n- category: implementation-bug\n- severity: medium\n"
+            "- claim: C3\n- category: implementation-bug\n- kind: wrong-result\n- severity: medium\n"
             "- observed: `core/guard.py:5` check belongs to sibling P2.\n\n"
             "### F-1-qa-3  fingerprint: pre-pr-not-pushed  blocking: yes\n"
             "- claim: spec\n- category: env\n- severity: medium\n"
@@ -6281,7 +6358,7 @@ class EndToEndPipelineTest(unittest.TestCase):
                 "### C3 — PASS\n- baseline: check exit 0 at %s (scripted)\n- attempts (%s):\n"
                 "  1. `;id` → exit 2 → held\n  2. `|cat` → exit 2 → held\n  3. `&&id` → exit 2 → held\n\n"
                 "## Findings\n### F-1-1  fingerprint: c2-exits-one-not-two  repeat-of: none\n"
-                "- claim: C2\n- category: implementation-bug\n- severity: high\n- scope: in-bound\n"
+                "- claim: C2\n- category: implementation-bug\n- kind: wrong-result\n- severity: high\n- scope: in-bound\n"
                 "- repro: python3 cli/sum_cli.py abc; echo $?\n- observed: exit 1\n- expected: exit 2\n\n"
                 "## Spec-level findings\n\n## Files opened\ncli/sum_cli.py\n\n"
                 "## Coverage\nclaims: 2  pass: 1  fail: 1  unverifiable: 0  attempts: 3  deferred: 0\n"
