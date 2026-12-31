@@ -1620,7 +1620,11 @@ def decide_state(run_dir, status, config, repo_override=None, approvals=None,
                              lane=lane, gate=pgate, blockers=["waiting on gate " + str(pgate)])
 
     if stage == "escalated":
-        has_esc_answer = bool(pending_inst)
+        if "escalation_instruction_cursor" in status:
+            esc_inst = unapplied_instructions_since(status, status.get("escalation_instruction_cursor"))
+        else:
+            esc_inst = pending_inst
+        has_esc_answer = bool(esc_inst)
         if not has_esc_answer:
             last_esc = -1
             for idx, h in enumerate(history):
@@ -2065,9 +2069,15 @@ def apply_transition_in_memory(status, to_stage, ts, event=None, lane_arg=None,
     status["stage"] = to_stage
     status["pending_gate"] = pending_gate if to_stage == "gated" else None
     if to_stage == "gated":
-        status["gate_instruction_cursor"] = len(instruction_texts(status))
+        if prev_stage != "gated" or pending_gate != prev_gate:
+            status["gate_instruction_cursor"] = len(instruction_texts(status))
     else:
         status.pop("gate_instruction_cursor", None)
+    if to_stage == "escalated":
+        if prev_stage != "escalated":
+            status["escalation_instruction_cursor"] = len(instruction_texts(status))
+    else:
+        status.pop("escalation_instruction_cursor", None)
 
     if lane_arg is not None:
         status["lane"] = None if str(lane_arg).lower() in ("none", "null", "") else lane_arg

@@ -6882,6 +6882,14 @@ class WaveCRolloutMergeResilienceTest(Base):
         self.assertEqual(st_esc_after["slice"], "S2")
         self.assertEqual(st_esc_after["costs"]["baseline_spawns"], 42)
         self.assertEqual(clock.unapplied_instructions(st_esc_after), ["proceed with approach B"])
+        # A subsequent valve trip to `escalated` stamps `escalation_instruction_cursor` so the
+        # leftover unapplied directive does NOT auto-resume without a fresh human answer:
+        self.clock_json("transition", "--run", self.run_dir, "--to", "escalated", "--now", "2026-01-01T02:25:00Z")
+        self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "wait_human")
+        st_esc2 = json.loads(read(os.path.join(self.run_dir, "status.json")))
+        st_esc2["instructions"].append("use approach C")
+        write(os.path.join(self.run_dir, "status.json"), json.dumps(st_esc2, indent=2) + "\n")
+        self.assertEqual(self.clock_json("decide", "--run", self.run_dir)["action"], "resume_from_escalation")
         os.remove(os.path.join(self.run_dir, "slices.json"))
 
         # Final merge with no remaining slices advances even from a non-merge gate:
