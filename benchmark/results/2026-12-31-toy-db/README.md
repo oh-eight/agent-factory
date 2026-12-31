@@ -22,11 +22,14 @@ same in ordinary use.
 - **The skipped check** cuts the file at every byte of the last commit and
   assumes a file that only grows. 0.3.0's format also rewrites a header. The
   same test adapted to that format passes at all 93 cut points.
-- **Where 0.4.1's extra rounds went.** Its spec made a claim about memory use
-  (C14), which the ticket does not ask for. That claim failed in each of rounds
-  1 to 4, and it was settled partly by loosening the claim. Round 2 also found a
-  real bug that lost data: a file that begins with another database's header was
-  taken for an empty one.
+- **Where 0.4.1's extra rounds went.** Mostly one claim (C14) that no input
+  makes the program use unbounded memory. The ticket says nothing about memory.
+  Both specs have such a claim, because both versions ask for a security claim
+  wherever user input comes in. 0.3.0 had listed what may take memory in the
+  claim's bounds before it was verified, and it passed. 0.4.1 began with a wide
+  bound; verifiers broke it in each of rounds 1 to 4, and it was settled partly
+  by loosening it. Round 2 also found a real bug that lost data: a file that
+  begins with another database's header was taken for an empty one.
 - **What the extra work bought.** A file spliced together from two diverged
   copies of one database is refused by 0.4.1 and opened by 0.3.0. In a small
   load test (many commits, 60 kB overwrites with and without an old transaction
