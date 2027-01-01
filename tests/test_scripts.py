@@ -9433,5 +9433,101 @@ class ForgeTest(unittest.TestCase):
         self.assertIn("local", err)
 
 
+
+class DispatchTest(unittest.TestCase):
+    """benchmark/dispatch.py: one headless session per ticket, each in its own clone. `claude` is a stand-in here."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="factory-dispatch-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.w = os.path.join(self.tmp, "bench", "epic")
+        toy, origin = os.path.join(self.w, "toy"), os.path.join(self.w, "remote", "bench", "app.git")
+        os.makedirs(toy)
+        git(toy, "init", "-q")
+        git(toy, "symbolic-ref", "HEAD", "refs/heads/main")
+        write(os.path.join(toy, "README.md"), "app\n")
+        git(toy, "add", "-A")
+        git(toy, "commit", "-q", "-m", "start")
+        subprocess.run(["git", "clone", "-q", "--bare", toy, origin], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        git(toy, "remote", "add", "origin", origin)
+        write(os.path.join(self.w, "factory", "skills", "factory", "SKILL.md"), "front door\n")
+        os.makedirs(os.path.join(self.w, "home"))
+        self.settings(ticket_budget=5, total_budget=10, model="some-model")
+        self.seen = os.path.join(self.tmp, "seen")
+        self.claude = os.path.join(self.tmp, "claude")
+        write(self.claude, "#!/usr/bin/env bash\n"
+              "{ pwd -P; echo \"$FACTORY_HOME\"; printf '%s\\n' \"$@\"; } >> \"$SEEN\"\n"
+              "sleep \"${NAP:-0}\"\necho '{\"total_cost_usd\": 4}'\n")
+        os.chmod(self.claude, 0o755)
+
+    def settings(self, **kw):
+        write(os.path.join(self.w, "bench.json"), json.dumps(kw))
+
+    def stage(self, key, stage):
+        write(os.path.join(self.w, "home", key, "status.json"), json.dumps({"key": key, "stage": stage}))
+
+    def dispatch(self, *args, nap="0"):
+        r = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "benchmark", "dispatch.py"), "--work", self.w] + list(args),
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+                           env=dict(os.environ, BENCH_CLAUDE=self.claude, SEEN=self.seen, NAP=nap))
+        return r.returncode, r.stdout.strip(), r.stderr
+
+    def test_a_ticket_gets_its_own_clone_with_the_skills_and_one_session(self):
+        self.assertEqual(self.dispatch("spawn", "LOCAL-2", "/factory LOCAL-2")[:2], (0, "LOCAL-2"))
+        self.assertEqual(self.dispatch("wait", "--timeout", "20")[0], 0)
+        clone = os.path.join(self.w, "work", "LOCAL-2")
+        self.assertEqual(read(os.path.join(clone, ".claude", "skills", "factory", "SKILL.md")), "front door\n")
+        self.assertEqual(git_out(clone, "status", "--porcelain").strip(), "")
+        self.assertEqual(git_out(clone, "config", "user.email").strip(), "bench@example.invalid")
+        seen = read(self.seen).splitlines()
+        self.assertEqual(seen[:2], [os.path.realpath(clone), os.path.realpath(os.path.join(self.w, "home"))])
+        self.assertIn("/factory LOCAL-2", seen)
+        self.assertEqual(seen[seen.index("--model") + 1], "some-model")
+        self.assertEqual(seen[seen.index("--max-budget-usd") + 1], "5")
+        self.assertEqual(json.loads(read(os.path.join(self.w, "sessions", "LOCAL-2.json"))), {"total_cost_usd": 4})
+
+    def test_status_tells_a_waiting_run_from_one_that_stopped_early(self):
+        self.assertEqual(self.dispatch("status", "LOCAL-2")[1], "unknown: no session was started for LOCAL-2")
+        self.dispatch("spawn", "LOCAL-2", "/factory LOCAL-2", nap="2")
+        self.assertEqual(self.dispatch("status", "LOCAL-2")[1], "running")
+        self.assertEqual(self.dispatch("spawn", "LOCAL-2", "/factory LOCAL-2")[:2], (0, "LOCAL-2"))
+        self.dispatch("wait", "--timeout", "20")
+        self.assertEqual(sorted(f for f in os.listdir(os.path.join(self.w, "sessions")) if f.endswith(".json")), ["LOCAL-2.json"])
+        self.stage("LOCAL-2", "nurse")
+        self.assertTrue(self.dispatch("status", "LOCAL-2")[1].startswith("idle: "))
+        self.stage("LOCAL-2", "verify")
+        self.assertEqual(self.dispatch("status", "LOCAL-2")[1], "ended: the session stopped with the run at stage verify (exit 0)")
+        self.stage("LOCAL-2", "done")
+        self.assertEqual(self.dispatch("status", "LOCAL-2")[1], "ended: the run is done")
+
+    def test_a_second_session_for_a_ticket_keeps_the_first_result(self):
+        self.dispatch("spawn", "LOCAL-2", "/factory LOCAL-2")
+        self.dispatch("wait", "--timeout", "20")
+        write(os.path.join(self.w, "work", "LOCAL-2", "kept.txt"), "work in progress\n")
+        self.dispatch("spawn", "LOCAL-2", "/factory LOCAL-2 go")
+        self.dispatch("wait", "--timeout", "20")
+        names = sorted(f for f in os.listdir(os.path.join(self.w, "sessions")) if f.endswith(".json"))
+        self.assertEqual(names, ["LOCAL-2-2.json", "LOCAL-2.json"])
+        self.assertEqual(read(os.path.join(self.w, "work", "LOCAL-2", "kept.txt")), "work in progress\n")
+
+    def test_nothing_starts_once_the_money_is_spent(self):
+        for key in ("LOCAL-2", "LOCAL-3", "LOCAL-4"):
+            self.dispatch("spawn", key, "/factory " + key)
+            self.dispatch("wait", "--timeout", "20")
+        code, out, err = self.dispatch("spawn", "LOCAL-5", "/factory LOCAL-5")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("12.00 of 10", err)
+        self.assertFalse(os.path.exists(os.path.join(self.w, "work", "LOCAL-5")))
+
+    def test_stop_ends_a_running_session(self):
+        self.dispatch("spawn", "LOCAL-2", "/factory LOCAL-2", nap="60")
+        self.assertEqual(self.dispatch("stop", "LOCAL-2")[0], 0)
+        self.assertEqual(self.dispatch("wait", "--timeout", "10")[0], 0)
+        self.assertTrue(self.dispatch("status", "LOCAL-2")[1].startswith("ended: "))
+
+    def test_a_ticket_key_cannot_name_a_path(self):
+        self.assertEqual(self.dispatch("spawn", "../x", "/factory x")[0], 2)
+
+
 if __name__ == "__main__":
     unittest.main()
