@@ -41,10 +41,16 @@ label="${BENCH_LABEL:-epic}"
 WORK="${BENCH_WORK:-${TMPDIR:-/tmp}/factory-bench}"; export BENCH_WORK="$WORK"; W="$WORK/$label"
 model="${BENCH_MODEL:-}"
 out="${BENCH_RESULTS:-$HERE/results}/$(date -u +%Y-%m-%d)-$name${model:+-$model}"
-[ -e "$out" ] && { echo "epic.sh: $out exists" >&2; exit 2; }
+# A run that is taken up again writes over its own results; nothing else is ever overwritten.
+[ -e "$out" ] && [ "${BENCH_RESUME:-}" != 1 ] && { echo "epic.sh: $out exists" >&2; exit 2; }
+missing=""; for c in git python3 make rg; do command -v "$c" >/dev/null || missing="$missing $c"; done
+[ -z "$missing" ] || { echo "epic.sh: this machine needs:$missing" >&2; exit 2; }
 command -v "${BENCH_CLAUDE:-claude}" >/dev/null || { echo "epic.sh: no ${BENCH_CLAUDE:-claude} on PATH" >&2; exit 2; }
 say() { echo "$(date -u +%H:%M:%S) $*"; }
 state() { python3 -I "$HERE/collect_epic.py" state "$W" | tr ' ' '\n' | sed -n "s/^$1=//p"; }
+# Why a session could not start at all (no login, no such model); empty when it did some work.
+why() { python3 -I "$HERE/collect_epic.py" why "$W/sessions/$1.json"; }
+again="BENCH_LABEL=$label BENCH_RESUME=1 $0 $1 $2${3:+ $3}"
 
 if [ "${BENCH_RESUME:-}" = 1 ]; then
   [ -f "$W/bench.json" ] || { echo "epic.sh: nothing to go on with in $W" >&2; exit 2; }
@@ -114,6 +120,12 @@ if ! ls "$W"/home/_factory/shift*.json >/dev/null 2>&1; then
   say "planning the epic (model: ${model:-default}); the run is in $W"
   if [ -f "$W/home/tickets/LOCAL-1.md" ]; then ask="/factory LOCAL-1"; else ask="/factory \"$(cat "$dir/ticket.md")\""; fi
   "$HERE/run.sh" "$label" "${BENCH_PLAN_BUDGET:-40}" "$ask" "sessions/$plan" >/dev/null
+  reason="$(why "$plan")"
+  if [ -n "$reason" ]; then
+    echo "epic.sh: the planning session could not start: $reason" >&2
+    echo "epic.sh: nothing was done and no results were written. Put that right, then: $again" >&2
+    exit 1
+  fi
   say "planned: $(python3 -I "$HERE/collect_epic.py" state "$W"), spent \$$(python3 -I "$HERE/dispatch.py" --work "$W" spent)"
 fi
 
@@ -131,6 +143,8 @@ while [ -z "$end" ]; do
   if [ "$(state running)" = 0 ] && awk "BEGIN {exit !($(spent) >= $total)}"; then end=money; break; fi
   ticks=$((ticks + 1))
   BENCH_MODEL="${BENCH_TICK_MODEL:-$model}" "$HERE/run.sh" "$label" "${BENCH_TICK_BUDGET:-10}" "/factory tick" "sessions/tick-$ticks" >/dev/null
+  reason="$(why "tick-$ticks")"
+  if [ -n "$reason" ]; then end=failed; break; fi
   now="$(state fingerprint)"
   if [ "$now" != "$last" ]; then settled=0; same=0; else settled=1; [ "$(state running)" = 0 ] && same=$((same + 1)); fi
   last="$now"
@@ -147,3 +161,8 @@ python3 -I "$HERE/collect_epic.py" "$W" --out "$out" --ref "$(sed -n 's/.*"ref":
 say "ended: $end. Results in $out"
 say "The app: git clone $W/remote/bench/$name.git"
 say "The run stays in $W; when done with it: git -C $REPO worktree remove --force $W/factory"
+if [ "$end" = failed ]; then
+  echo "epic.sh: a heartbeat session could not start: $reason" >&2
+  echo "epic.sh: the run is kept as it is. Put that right, then go on with: $again" >&2
+  exit 1
+fi

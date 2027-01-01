@@ -89,6 +89,10 @@ that only shows that a machine can run an epic.
 - `git`, `python3`, `make`, `rg` and `bash`.
 - Claude Code (`claude`), logged in, with access to the models to compare.
   `BENCH_CLAUDE` names another command or a full path; an alias does not work.
+  The login has to last as long as the run. One made in a browser can run out
+  in the middle of a long run; for unattended jobs Claude Code itself points to
+  `claude setup-token` and `CLAUDE_CODE_OAUTH_TOKEN`. Check with
+  `claude -p "say ok"` before a run.
 - A checkout of this repository that holds the version to test (`git fetch --tags`).
 - Whatever the app should be built with. The agents choose the technology
   from what they find, so install the same tools on every machine that is
@@ -185,6 +189,11 @@ The last lines say how it ended and where things are:
 | `over` | No ticket can move any more: each is done, escalated or stopped |
 | `stalled` | Three heartbeats in a row changed nothing and no session was at work |
 | `time`, `money` | A limit was reached |
+| `failed` | A heartbeat session could not start at all, for example because the login ran out. The reason is printed, the run is kept, and `BENCH_RESUME=1` goes on with it |
+
+A planning session that cannot start ends the run at once, with the reason and
+without results. `epic.sh` also says so before it starts when `git`,
+`python3`, `make` or `rg` is missing.
 
 `collect_epic.py` writes the results to `results/<date>-<name>[-<model>]/`.
 They hold no transcript and no path, so they can be committed:

@@ -9657,7 +9657,10 @@ class EpicDriverTest(unittest.TestCase):
         git(self.repo, "commit", "-q", "-m", "start")
         self.seen = os.path.join(self.tmp, "seen")
         self.claude = os.path.join(self.tmp, "claude")
-        write(self.claude, "#!/usr/bin/env bash\nprintf '%s\\n' \"$2\" >> \"$SEEN\"\necho '{\"total_cost_usd\": 1}'\n")
+        write(self.claude, "#!/usr/bin/env bash\nprintf '%s\\n' \"$2\" >> \"$SEEN\"\n"
+              "if [ \"$(wc -l < \"$SEEN\")\" -ge \"${FAIL_FROM:-999}\" ]; then\n"
+              "  echo '{\"is_error\": true, \"total_cost_usd\": 0, \"result\": \"Failed to authenticate: the login ran out\"}'; exit 1\nfi\n"
+              "echo '{\"total_cost_usd\": 1}'\n")
         os.chmod(self.claude, 0o755)
         self.w = os.path.join(self.tmp, "work", "epic")
 
@@ -9750,6 +9753,29 @@ class EpicDriverTest(unittest.TestCase):
         code, out, err = self.smoke(BENCH_RESUME="1")
         self.assertEqual(code, 2)
         self.assertIn("nothing to go on with", err)
+
+    def test_a_planning_session_that_cannot_start_ends_the_run_with_its_reason_and_no_results(self):
+        code, out, err = self.smoke(FAIL_FROM="1")
+        self.assertEqual(code, 1)
+        self.assertIn("Failed to authenticate: the login ran out", err)
+        self.assertEqual(read(self.seen).strip().split("\n"), ["/factory LOCAL-1"])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "results")))
+
+    def test_a_heartbeat_that_cannot_start_ends_the_run_as_failed_and_keeps_what_there_is(self):
+        code, out, err = self.smoke(FAIL_FROM="3")
+        self.assertEqual(code, 1)
+        self.assertEqual(read(self.seen).strip().split("\n"), ["/factory LOCAL-1", "/factory tick", "/factory tick"])
+        self.assertIn("ended: failed", out)
+        self.assertIn("Failed to authenticate: the login ran out", err)
+        self.assertIn("BENCH_RESUME=1", err)
+        self.assertEqual(self.summary()["end"], "failed")
+
+    @unittest.skipIf(any(os.path.exists(os.path.join(d, "rg")) for d in ("/usr/bin", "/bin")), "rg is a system command here")
+    def test_a_machine_without_a_needed_command_is_told_before_anything_starts(self):
+        code, out, err = self.smoke(PATH="/usr/bin:/bin")
+        self.assertEqual(code, 2)
+        self.assertIn("rg", err)
+        self.assertFalse(os.path.exists(self.w))
 
     def test_a_results_directory_is_never_overwritten(self):
         self.smoke()

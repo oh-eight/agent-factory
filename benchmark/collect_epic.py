@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""collect_epic.py <side dir> [--out DIR --ref SHA --ticket NAME] | collect_epic.py state <side dir>
+"""collect_epic.py <side dir> [--out DIR --ref SHA --ticket NAME] | collect_epic.py state <side dir> | collect_epic.py why <session.json>
 
 What one epic run left behind (`epic.sh`), as numbers: the whole epic, each
 ticket and each session. <side dir> is $BENCH_WORK/<label>. With --out it
@@ -14,6 +14,9 @@ finished: no shift is open and no run can still move. running: sessions at
 work. heartbeat: runs that only `/factory tick` moves on (checks, merge,
 lessons). fingerprint changes when a ticket or a pull request does, and when a
 run reaches or leaves a stage that the heartbeat moves on.
+
+`why` prints the reason when a session could not start at all (no login, no
+such model), and nothing for a session that did some work.
 """
 import glob
 import hashlib
@@ -77,6 +80,16 @@ def state(w):
     return {"finished": int(bool(rs) and not live and not moving and not running), "running": running,
             "heartbeat": sum(1 for stage, _, _ in stages.values() if stage in HEARTBEAT),
             "fingerprint": hashlib.sha1(seen.encode()).hexdigest()[:12]}
+
+
+def why(path):
+    """Why a session could not start, or "" when it did some work: it ended in an error and cost nothing, or left no result."""
+    d = collect.load_json(path, None)
+    if not isinstance(d, dict):
+        return "it left no result; what it wrote is in %s.err" % path[:-5]
+    if d.get("is_error") and not d.get("total_cost_usd"):
+        return " ".join(str(d.get("result") or d.get("subtype") or "an error without a message").split())[:400]
+    return ""
 
 
 def times(w, name):
@@ -154,6 +167,9 @@ def main():
             print("usage: collect_epic.py state <side dir>", file=sys.stderr)
             return 2
         print(" ".join("%s=%s" % kv for kv in state(os.path.realpath(sys.argv[2])).items()))
+        return 0
+    if len(sys.argv) == 3 and sys.argv[1] == "why":
+        print(why(sys.argv[2]))
         return 0
     ap = argparse.ArgumentParser(prog="collect_epic.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("work")
