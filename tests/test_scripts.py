@@ -9293,5 +9293,145 @@ class VersionTest(Base):
         write(os.path.join(self.run_dir, "status.json"), "[]")
         self.assertEqual(self.check()[0], 2)
 
+
+class ForgeTest(unittest.TestCase):
+    """benchmark/forge.py: pull requests and a test check on a repository whose origin is a local directory."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="factory-forge-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.origin, self.repo = os.path.join(self.tmp, "bench", "app.git"), os.path.join(self.tmp, "work")
+        os.makedirs(self.repo)
+        git(self.repo, "init", "-q")
+        git(self.repo, "symbolic-ref", "HEAD", "refs/heads/main")
+        write(os.path.join(self.repo, "Makefile"), "test:\n\t@echo checking; test ! -f broken\n")
+        write(os.path.join(self.repo, "notes.txt"), "one\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "start")
+        subprocess.run(["git", "clone", "-q", "--bare", self.repo, self.origin], check=True)
+        git(self.repo, "remote", "add", "origin", self.origin)
+        self.assertEqual(self.forge("init")[0], 0)
+
+    def forge(self, *args):
+        r = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "benchmark", "forge.py"), "--repo", self.repo] + list(args),
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        return r.returncode, r.stdout, r.stderr
+
+    def json(self, *args):
+        code, out, err = self.forge(*args)
+        self.assertEqual(code, 0, err)
+        return json.loads(out)
+
+    def branch(self, name, files, push=True):
+        git(self.repo, "checkout", "-q", "-B", name, "origin/main" if self.has_remote_main() else "main")
+        for path, text in files.items():
+            write(os.path.join(self.repo, path), text)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "change on " + name)
+        if push:
+            git(self.repo, "push", "-q", "-f", "origin", name)
+
+    def has_remote_main(self):
+        git(self.repo, "fetch", "-q", "origin")
+        return True
+
+    def pr(self, head, title="A change", ready=True):
+        n = self.json("create", "--base", "main", "--head", head, "--title", title, "--body", "Why.", "--draft")["number"]
+        if ready:
+            self.json("ready", str(n))
+        return str(n)
+
+    def main_tip(self):
+        return git_out(self.origin, "rev-parse", "refs/heads/main").strip()
+
+    def test_a_pull_request_needs_a_pushed_branch_and_starts_as_a_draft(self):
+        self.branch("feature", {"a.txt": "a\n"}, push=False)
+        code, _, err = self.forge("create", "--base", "main", "--head", "feature", "--title", "Add a")
+        self.assertEqual(code, 1)
+        self.assertIn("push", err)
+        git(self.repo, "push", "-q", "origin", "feature")
+        made = self.json("create", "--base", "main", "--head", "feature", "--title", "Add a", "--body", "Why.", "--draft")
+        self.assertEqual((made["number"], made["state"], made["draft"]), (1, "open", True))
+        seen = self.json("view", "1")
+        self.assertEqual(seen["head_sha"], git_out(self.repo, "rev-parse", "feature").strip())
+        self.assertEqual((seen["base"], seen["head"], seen["mergeable"], seen["body"]), ("main", "feature", True, "Why."))
+        self.assertEqual(self.json("files", "1"), ["a.txt"])
+        self.assertIn("+a", self.forge("diff", "1")[1])
+        self.assertEqual(self.forge("create", "--base", "main", "--head", "feature", "--title", "Again")[0], 1)
+        self.assertEqual([p["number"] for p in self.json("list", "--head", "feature")], [1])
+
+    def test_the_check_runs_the_tests_once_and_keeps_the_log(self):
+        self.branch("good", {"a.txt": "a\n"})
+        self.branch("bad", {"broken": "x\n"})
+        good, bad = self.pr("good"), self.pr("bad")
+        first = self.json("checks", good)
+        self.assertEqual([(c["name"], c["state"]) for c in first], [("make test", "success")])
+        self.assertEqual(self.json("checks", good), first)
+        failed = self.json("checks", bad)
+        self.assertEqual(failed[0]["state"], "failure")
+        self.assertIn("checking", self.forge("logs", failed[0]["job"])[1])
+        self.assertEqual([j["name"] for j in self.json("failed-jobs", bad)], ["make test"])
+        self.assertEqual(self.json("failed-jobs", good), [])
+
+    def test_a_merge_needs_a_ready_pull_request_with_passing_tests(self):
+        self.branch("good", {"a.txt": "a\n"})
+        self.branch("bad", {"broken": "x\n"})
+        good, bad = self.pr("good", "Add a", ready=False), self.pr("bad")
+        before = self.main_tip()
+        code, _, err = self.forge("merge", good)
+        self.assertEqual(code, 1)
+        self.assertIn("draft", err)
+        code, _, err = self.forge("merge", bad)
+        self.assertEqual(code, 1)
+        self.assertIn("check", err)
+        self.assertEqual(self.main_tip(), before)
+        self.json("ready", good)
+        merged = self.json("merge", good)
+        self.assertEqual((merged["state"], merged["merged_sha"]), ("merged", self.main_tip()))
+        self.assertEqual(git_out(self.origin, "log", "--format=%s", "-1", "main").strip(), "Add a (#1)")
+        self.assertEqual(git_out(self.origin, "rev-list", "--count", before + "..main").strip(), "1")
+        self.assertEqual(git_out(self.origin, "show", "main:a.txt"), "a\n")
+        self.assertEqual(self.forge("merge", good)[0], 1)
+        self.assertEqual(self.json("checks", good)[0]["state"], "success")
+
+    def test_a_conflict_with_main_fails_the_check_and_the_merge(self):
+        self.branch("first", {"notes.txt": "first\n"})
+        self.branch("second", {"notes.txt": "second\n"})
+        first, second = self.pr("first"), self.pr("second")
+        old_job = self.json("checks", second)[0]["job"]
+        self.json("merge", first)
+        seen = self.json("view", second)
+        self.assertEqual((seen["state"], seen["mergeable"]), ("open", False))
+        now = self.json("checks", second)
+        self.assertEqual(now[0]["state"], "failure")
+        self.assertNotEqual(now[0]["job"], old_job)
+        self.assertIn("conflict", self.forge("logs", now[0]["job"])[1])
+        code, _, err = self.forge("merge", second)
+        self.assertEqual(code, 1)
+        self.assertIn("conflict", err)
+
+    def test_comments_edits_and_search(self):
+        self.branch("good", {"a.txt": "a\n"})
+        n = self.pr("good", "Add a")
+        self.assertEqual(self.json("comments", n), [])
+        self.assertEqual(self.json("reviews", n), [])
+        self.json("comment", n, "--body", "Looks fine.")
+        self.assertEqual([c["body"] for c in self.json("comments", n)], ["Looks fine."])
+        body = os.path.join(self.tmp, "body.md")
+        write(body, "A longer text.\n")
+        edited = self.json("edit", n, "--title", "Add the file a", "--body-file", body)
+        self.assertEqual((edited["title"], edited["body"]), ("Add the file a", "A longer text.\n"))
+        self.assertEqual([p["number"] for p in self.json("search", "file a")], [1])
+        self.assertEqual(self.json("search", "nothing like it"), [])
+        self.assertEqual(self.json("close", n)["state"], "closed")
+        self.assertEqual(self.json("list", "--state", "open"), [])
+
+    def test_a_remote_that_is_not_a_local_directory_is_refused(self):
+        git(self.repo, "remote", "set-url", "origin", "https://example.invalid/bench/app.git")
+        code, _, err = self.forge("list")
+        self.assertEqual(code, 2)
+        self.assertIn("local", err)
+
+
 if __name__ == "__main__":
     unittest.main()
