@@ -66,7 +66,7 @@ def replay(run_dir, kinds, rules):
         out = []
         for n in rounds:
             r = subprocess.run([sys.executable, "-B", os.path.join(SCRIPTS, "report.py"), "triage", "--run", run, "--round", str(n),
-                                "--offline"], stdout=subprocess.PIPE, check=True, universal_newlines=True)
+                                "--offline", "--without-kind"], stdout=subprocess.PIPE, check=True, universal_newlines=True)
             got = json.loads(r.stdout)
             out.append({"round": n, "loop": got["loop"], "open": got["open"], "limit": got["limit"], "ignored": got["ignored"],
                         "other": len(got["note"]) + len(got["deferred_new"]) + len(got["deferred_known"])})

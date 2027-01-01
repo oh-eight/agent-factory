@@ -823,12 +823,15 @@ def command(text, label="Copy"):
         esc(text), esc(text), esc(label))) if text else ""
 
 
-MARKS = {"assumption": "assumption", "default": "default taken", "gap": "not logged", "none": "nothing to decide"}
+MARKS = {"promise": "promise changed", "assumption": "assumption", "default": "default taken", "gap": "not logged", "none": "nothing to decide"}
+
+
+REVIEWED = ("promise", "assumption", "default", "gap")  # the marks a person should look at
 
 
 def decision_item(d):
     old = bool(d["superseded_by"])
-    review = bool(d["mark"] in ("assumption", "default", "gap") and not old)
+    review = bool(d["mark"] in REVIEWED and not old)
     who = {"human": "a person", "default": "nobody was asked"}.get(d["by"], d["role"] or d["by"])
     head = [t for t in (d["stage"], "round %d" % d["round"] if d["round"] else "", (d["ts"] or "")[:16].replace("T", " "), who) if t]
     if d["kind"] in ("gap", "none"):
@@ -865,7 +868,7 @@ def _ledger(r):
     for d in rows:
         if d["stage"] and d["stage"] not in stages:
             stages.append(d["stage"])
-        n_review += d["mark"] in ("assumption", "default", "gap") and not d["superseded_by"]
+        n_review += d["mark"] in REVIEWED and not d["superseded_by"]
     chips = [("all", "All", len(rows)), ("review", "To review", n_review)]
     chips += [(s, "PR" if s == "pr" else s.capitalize(), sum(d["stage"] == s for d in rows)) for s in stages]
     if not rows:

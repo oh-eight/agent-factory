@@ -237,6 +237,9 @@ spec-level or `env` finding has none.
    with at least one numbered rerun. `report.py finish` refuses the round
    while this rule fails, unless it is recorded `--invalid`.
 
+`R12`: every finding but a spec-level or `env` one has a `kind:` from "Kinds".
+`triage` asks the same of the build reviewers.
+
 Each verifier runs rules 1 to 5 and 9 on its own file before it returns
 (`report.py selfcheck --persona <persona>`) and does the missing work
 then, so the lint of the merged file is a second check, not the first.

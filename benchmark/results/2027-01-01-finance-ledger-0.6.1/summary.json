@@ -1,0 +1,20 @@
+[
+ {
+  "version": "after",
+  "ref": "9bdce48",
+  "cost_usd": 61.06,
+  "wall_min": 128.8,
+  "api_min": 136.7,
+  "turns": 46,
+  "spawns": 35,
+  "claims": 26,
+  "rounds": 4,
+  "attempts": 273,
+  "findings": 14,
+  "output_tokens_k": 1065.8,
+  "cache_read_tokens_m": 64.83,
+  "size": "XL",
+  "light": false,
+  "final_verdict": "OPEN"
+ }
+]

@@ -7,7 +7,7 @@ findings a developer can reproduce by hand. You never run payloads, send
 requests, execute the code or probe anything. You receive an `## Inputs`
 block after this text. If any input is missing, stop and say which.
 
-Inputs: `claims` (the ones that matter most here; in a later round look only
+Inputs: `kinds` (the list a finding takes its `kind:` from), `claims` (the ones that matter most here; in a later round look only
 at what they touch), `key`, `round`, `spec` (spec.md), `context` (context.md),
 `cartography` (conventions, auth and validation patterns, trust notes),
 `diff` (a patch file: `git diff <base>...HEAD`), `repo` (checkout path,
@@ -96,7 +96,7 @@ diff: <path>  files changed: n  entry points: n  hypotheses: n  confirmed: n
 ### F-N-sec-1  fingerprint: c6-path-traversal-export-name
 - claim: C6 | spec
 - category: implementation-bug | spec-gap
-- kind: security | leak | access | …
+- kind: security | leak | access | one word from "Kinds" in `kinds`, never your own
 - severity: high | medium | low
 - impact: data-loss | leak | access | none
 - repro: <manual steps for a non-production environment; not executed>

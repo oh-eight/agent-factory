@@ -11,7 +11,7 @@ Prompts are `../../spec-task/agents/<role>.md` with the shell rules
 `$D/build/round-$N`. A verifier never sees any of it: not the reports, not
 their findings, not that they ran.
 
-| Role | When | Inputs beside `key`, `round`, `spec`, `cartography`, `repo`, `base`, `claims` (the plan's list), `output` |
+| Role | When | Inputs beside `key`, `round`, `spec`, `cartography`, `repo`, `base`, `claims` (the plan's list), `kinds`, `output` |
 |---|---|---|
 | `qa` → `qa.md` | with the verifiers | `mode` (the plan's: `test`, or `retest` with `findings: $B/fix-pass-1.md`), `context`, `branch`, `builder_report`, `previous_report` |
 | `security` → `security.md` | with the verifiers | `depth` (the plan's), `context`, `diff: $B/diff.patch` |
@@ -90,5 +90,7 @@ each report:
 python3 "$SCRIPTS/waves.py" filter-findings --run "$D" --in <report> --out <report> --log "$B/filtered-findings.json" --pre-pr
 ```
 
-`report.py triage` then routes what is left by the same table as the
+Each has a `kind:`, one word from "Kinds" in `report-template.md` (give the
+roles its path as `kinds`); a race or a replayed request that counts twice is
+`wrong-result`, a hang is `crash`. `report.py triage` then routes what is left by the same table as the
 verifiers' findings and writes `$B/findings.json`.

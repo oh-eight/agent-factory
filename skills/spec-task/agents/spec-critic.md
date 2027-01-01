@@ -37,6 +37,13 @@ spec-critique.md), and optional `waves` (path to `waves.json` or
      than the ticket asks (too wide, each extra case is verification
      time)? Is an absolute access rule weakened by a number or an `out:`
      input?
+   - Can it be kept: find two inputs inside `bounds` that look the same to
+     the software and need different answers. If there are any, the promise
+     cannot hold whatever the code does; the fix is a smaller bound.
+   - Outside the bound: which excluded case can a person enter without
+     noticing? If nothing says that the software refuses, asks or warns
+     there, it will guess. Does the bound take in cases by pointing at
+     another claim?
    - Origin: put the claim beside the criterion it cites. Anything it
      promises that the criterion does not say makes it `added`. Would the
      user miss an `added` claim? If not, propose dropping it.
@@ -77,6 +84,8 @@ spec-critique.md), and optional `waves` (path to `waves.json` or
    when two readings exist for an acceptance behaviour, when a validation
    has no negative claim, when a trust boundary has no security claim,
    when a bound is undecidable or leaves out what the ticket promises,
+   when a promise needs what the input does not carry, when an excluded case
+   a person can enter unnoticed is left to a guess,
    when origin or stakes are wrong, when a resource promise was not asked
    for, when a package waits only for an interface,
    when a check cannot fail, when owning tests or callers encoding old

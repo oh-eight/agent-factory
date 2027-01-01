@@ -114,7 +114,8 @@ list instead:
 - b printing nothing means the lane is stale: set `status.lane: spec`,
   `stage: prepare`, return `lane: spec — no looped findings`. Its file
   ends with `## Premise checks` when a claim was sent back two rounds
-  running (`agents/builder.md`, step 9).
+  running (`agents/builder.md`, step 9). `finish` sends such a claim to the
+  spec lane, so here it is the exception.
 - c: a non-empty `## Disputed` in a builder's report (the finding is the
   spec's fault or needs a decision) ends the lane: write `summary.md` with
   `outcome: rerouted`, move everything in `$B` into `$B/fix-lane/` (so the
@@ -205,13 +206,14 @@ Output: `$B/intent-checks.md`, `$B/intent-gaps.md`, `$B/spec-critique.md`.
 S="$RUN/spec.md"
 python3 "$SCRIPTS/spec.py" lint "$S" --run "$RUN"     # one line per problem, exit 1 when any
 python3 "$SCRIPTS/spec.py" freeze --run "$RUN" --round "$N"   # N > 1, not in mode respec
+python3 "$SCRIPTS/report.py" promises --run "$RUN" --round "$N"   # N > 1
 [ -f "$RUN/waves.raw.json" ] && python3 "$SCRIPTS/waves.py" normalise \
   --in "$RUN/waves.raw.json" --out "$RUN/waves.json" --spec "$S"
 ```
 
 Lines (`spec-format.md`, `references/waves.md`): `NO CLAIMS`, `INCOMPLETE …`,
 `DUPLICATE …`, `NO HOW TO RUN`, `SOURCE IN VERIFY <path>`, `STAKES …`, `ORIGIN …`,
-`RESOURCE …`, `FROZEN C12 source "…"`, or a `waves.py` rule. Any
+`RESOURCE …`, `FROZEN C12 source "…"`, `PROMISE C14 …` (input `promises`), or a `waves.py` rule. Any
 output → spawn `spec-writer` (`mode: revise`, `lint` input) once; still
 failing → fix mechanical formatting only (never invent a claim, bound or
 check; missing stakes are `high`, a cited criterion that does not say it makes
@@ -263,6 +265,20 @@ return `valve: decision needed — <one line>`. `## Not done` without a
 decision goes to a fix pass in step 6. `## Spec problems` that make
 a claim unbuildable as written go to `spec-writer` (`mode: revise`, input
 `builder_report`) before step 6; cosmetic ones wait for the next round.
+
+**Limits.** Rows under `## Limits`, in either lane, go to the same revise at once: the
+promise is made smaller now, not after another failed round. Then check, and
+take the snapshot again:
+
+```bash
+python3 "$SCRIPTS/report.py" promises --run "$RUN" --round "$N"   # exit 1: a promise changed or broke and nobody said why
+cp "$RUN/spec.md" "$RUN/history/spec-round-$N.md"
+```
+
+Lines → the spec-writer once more, `mode: revise` with them as `promises`.
+What is still open is recorded when verification starts. Where the software
+`guesses`, making it refuse, ask or warn is a fix pass in step 6. A
+`needs a person:` line from the spec-writer, here or in steps 1 to 3, is a decision needed: ask as above.
 
 Output: `$B/builder.md`.
 

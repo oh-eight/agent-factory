@@ -1,0 +1,54 @@
+[
+ {
+  "key": "after-1",
+  "version": "after",
+  "round": 1,
+  "verdict": "FINDINGS",
+  "scope": "full",
+  "claims": 26,
+  "fail": 3,
+  "attempts": 214,
+  "deferred": 1,
+  "findings": 9,
+  "personas": "fuzzer, fuzzer-2, attacker, attacker-2, stranger"
+ },
+ {
+  "key": "after-2",
+  "version": "after",
+  "round": 2,
+  "verdict": "FINDINGS",
+  "scope": "delta",
+  "claims": 26,
+  "fail": 1,
+  "attempts": 53,
+  "deferred": 0,
+  "findings": 2,
+  "personas": "retest, attacker"
+ },
+ {
+  "key": "after-3",
+  "version": "after",
+  "round": 3,
+  "verdict": "FINDINGS",
+  "scope": "delta",
+  "claims": 26,
+  "fail": 1,
+  "attempts": 4,
+  "deferred": 0,
+  "findings": 2,
+  "personas": "retest"
+ },
+ {
+  "key": "after-4",
+  "version": "after",
+  "round": 4,
+  "verdict": "OPEN",
+  "scope": "delta",
+  "claims": 26,
+  "fail": 1,
+  "attempts": 2,
+  "deferred": 0,
+  "findings": 1,
+  "personas": "retest"
+ }
+]

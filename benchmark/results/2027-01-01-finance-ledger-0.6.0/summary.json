@@ -1,0 +1,20 @@
+[
+ {
+  "version": "after",
+  "ref": "e31b661",
+  "cost_usd": 75.71,
+  "wall_min": 134.2,
+  "api_min": 178.0,
+  "turns": 62,
+  "spawns": 48,
+  "claims": 31,
+  "rounds": 4,
+  "attempts": 321,
+  "findings": 27,
+  "output_tokens_k": 1361.4,
+  "cache_read_tokens_m": 69.97,
+  "size": "XL",
+  "light": false,
+  "final_verdict": "FINDINGS"
+ }
+]

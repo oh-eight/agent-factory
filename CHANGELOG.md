@@ -8,6 +8,43 @@ version (see "Releases" in the README); a patch release never does.
 The top section is the next release's notes: `.github/workflows/release.yml`
 publishes the section whose heading matches the pushed tag.
 
+## [0.6.1] - 2027-01-01
+
+In a test run an agent promised that a finance app would recognise a payment it
+had already imported, even in a file without a header. Nothing in such a file
+says which column is the description, so every fix patched the examples and the
+next round broke it again. The factory now promises only what the software can
+know, and makes a promise smaller when it doesn't hold.
+
+### Changed
+
+- A claim may cover only cases where the input shows the right answer. Where it
+  doesn't, the software has to refuse, ask or warn, and the spec critic blocks a
+  spec that leaves it to a guess.
+- A claim that breaks again after its fix, or that a builder finds can't hold,
+  gets a decision before another fix: make it smaller, or keep it and say why.
+  The run asks you only when your ticket wants the case and nobody can make it
+  hold. The same high-stakes problem now stops a run at its third round
+  instead of its second.
+- A problem outside what a claim promises no longer makes the promise bigger.
+- Your rules are applied after everyone has looked and before anything is fixed.
+  Reviewers of a later round could read in `build/round-N/findings.json` what a
+  rule had changed; it is no longer there.
+
+### Added
+
+- Every promise made smaller, dropped or kept after it broke is a decision
+  (topic `bounds`) with its reason. The pull request lists them under "Promises
+  to check", each with its question, and the final report and the dashboard show
+  each with the command that changes it. A change nobody explained is recorded
+  as such.
+- `report.py promises` lists what still needs such a decision.
+
+### Fixed
+
+- Every finding has to say what kind of problem it is. Four findings of a test
+  run didn't, so no rule could sort them. A reviewer is asked once more.
+
 ## [0.6.0] - 2027-01-01
 
 The factory now learns what matters to you. A misplaced button can be worth

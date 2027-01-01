@@ -163,8 +163,8 @@ or the tracker), set only `stage: escalated` when `status.json` still parses,
 `chat.dm` with the resume command, release the lock and stop.
 
 Tripped → write `escalation.md` (why, quoting every reason; the open
-findings with repro; what each round tried; the one question that
-unblocks), `stage: escalated`, hygiene comment, `chat.dm` with the question and the resume command,
+findings with repro; what each round tried; what `report.py pr-notes` prints
+under "Promises to check"; the one question that unblocks), `stage: escalated`, hygiene comment, `chat.dm` with the question and the resume command,
 release the lock, stop. Resume path: `<front door> KEY <answer>` then
 `<front door> KEY go`. Running `go` on an `escalated` run calls
 `python3 scripts/costs.py rebase --run "<run dir>"` so the
@@ -340,7 +340,9 @@ decide. They ask once, then record the gap and the run goes on.
 ## Final report (printed, under one screen)
 
 Open problems first, when there are any. Key, mode, defaults and assumptions
-still standing (`decisions.py list --active`), rounds (with scope and lane of each), claims and attempts from
+still standing (`decisions.py list --active`), every promise made smaller, dropped
+or kept after it broke (topic `bounds`: claim, what it promises now, why, and
+`<front door> KEY "D<n>: <what you want instead>"`), rounds (with scope and lane of each), claims and attempts from
 the last merged report, known limits, findings deferred to follow-ups, notes left in
 `verification/deferred-findings.md`, PR url and merge sha, sentinel verdict,
 what `directives.py report --run <run dir>` prints (test runs per role, full

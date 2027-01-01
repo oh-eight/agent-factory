@@ -55,7 +55,7 @@ $FACTORY_HOME/
       intent-checks.md  intent-gaps.md  spec-critique.md
       builder.md  builder-<id>.md  builder-consolidate.md  consolidation-conflicts.json  integration.md
       qa.md  security.md  ux.md  mutation.md  burn-in.md
-      findings.json           # the reviewers' findings as report.py triage routed them
+      findings.json           # the reviewers' findings as report.py triage routed them; `note` where a rule of the person's hides one
       fix-files.json  fixers/X<k>.md  fixers/waves.json  builder-X<k>.md   # parallel fixers (spec-task/references/fixers.md)
       mutants/mutate.json  fix-pass-K.md  fix-lane/  diff.patch  changed-files.txt
       summary.md  shots/
@@ -66,7 +66,7 @@ $FACTORY_HOME/
       plan-round-N.json       # scripts/report.py plan: scope, head, rigor, steps, stakes, targets, carried, settled and scripted claims, findings to recheck, personas and their claims, attempts, reviewers and why the others do not run, preflight when setup failed
       red.json                # scripts/baseline.py --red-at: each claim's check as run at the base commit; "red": true means it was seen failing
       soak.json               # {wait_minutes, started_at, settled, settled_at}; mechanical post-merge soak timer settled by scripts/clock.py
-      rules-round-N.json      # what the person's rules changed: [{id, claim, rule, triage}]; never shown to a verifier
+      rules-round-N.json      # what the person's rules changed: [{id, claim, rule, triage}]; never shown to a verifier or reviewer
       clusters-round-N.json   # fingerprints judged to be the same break (optional)
       scratch-round-N-<persona>/
     escalation.md
@@ -250,14 +250,14 @@ or removed.
 | `id` | `D<n>`, unique in the file, given by the script |
 | `ts` | UTC time it was written |
 | `stage`, `round` | where the run was: a `status.json` stage, `refine`, or `config` (home level, `round` null) |
-| `topic` | `size`, `assumptions`, `resources`, `stakes`, `added`, `design`, `packages`, `deviations`, `light`, `split`, `gate`, `escalation`, `budget`, `config`; or null |
+| `topic` | `size`, `assumptions`, `resources`, `bounds`, `stakes`, `added`, `design`, `packages`, `deviations`, `light`, `split`, `gate`, `escalation`, `budget`, `config`; or null |
 | `kind` | `decision`; `none`: there was nothing to decide on `topic`, `why` says why; `asked`: a script asked for a missing one (hidden everywhere); `gap`: it stayed missing, shown as "not logged" |
 | `by` | `human` (a person said so), `default` (nobody was asked, the default was taken), `agent`, `script` |
 | `role` | the agent role or the script's name; required for `agent` and `script` |
 | `question`, `choice` | what had to be decided, and what was; one sentence each, both required |
 | `alternatives` | the options not taken, `[]` when there were none |
 | `why` | the reason, or null |
-| `change` | the command that changes it; when null, the dashboard offers `<front door> KEY "<id>: <text>"` for a default or an assumption of an open run |
+| `change` | the command that changes it; when null, the dashboard offers `<front door> KEY "<id>: <text>"` for a default, an assumption or a decision on `bounds` of an open run |
 | `assumed` | true for a guess nobody confirmed |
 | `ref` | what it is about: a config key, claim, package or slice id, or gate name; or null |
 | `supersedes` | the id this line replaces, or null |
@@ -271,6 +271,7 @@ or removed.
   and the answer to an escalation (`clock.py`), one PR or a stack
   (`split_pr.py`), several packages and why one waits (`waves.py normalise`),
   every claim's stakes and each claim nobody asked for (`spec.py lint --run`),
+  a changed promise nobody explained (`report.py plan`),
   and a person's `drop` or `stakes` (`clock.py burst`). Everything else is logged by the skill or role that
   decides it, because its prompt says so.
 - Each stage of a code run owes an entry, or a `none` with its reason, per

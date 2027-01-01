@@ -1243,7 +1243,9 @@ def _printable(text):
 
 
 def _repeat_in_ledger(run_dir, round_n):
-    """Open high-stakes fingerprints seen in rounds N-1 and N, sorted; a medium one has its own count of fix rounds."""
+    """Open high-stakes fingerprints seen in rounds N-2, N-1 and N, sorted; a medium one has its own count of fix rounds.
+
+    After the second time the spec decides whether the claim can be promised at all; a third time is for a person."""
     text = _valve_text(run_dir, os.path.join("verification", "ledger.json"))
     if text is None:
         return []
@@ -1262,7 +1264,8 @@ def _repeat_in_ledger(run_dir, round_n):
             raise ValveInputError("verification/ledger.json: rounds is not a list of integers")
         if not isinstance(entry.get("status"), str):
             raise ValveInputError("verification/ledger.json: status is not a string")
-        if entry["status"] == "open" and entry.get("stakes", "high") == "high" and round_n - 1 in rounds and round_n in rounds:
+        if entry["status"] == "open" and entry.get("stakes", "high") == "high" and all(
+                round_n - k in rounds for k in range(3)):
             hits.append(fp)
     return sorted(hits)
 
@@ -1376,7 +1379,7 @@ def _valve_reasons(run_dir, status, config, round_n, verdict):
         if stops and eff_rounds >= budget["max_rounds"]:
             reasons.append("max_rounds reached (%d/%d)" % (eff_rounds, budget["max_rounds"]))
         for fp in _repeat_in_ledger(run_dir, round_n):
-            reasons.append("repeat open fingerprint %s in rounds %d and %d" % (_printable(fp), round_n - 1, round_n))
+            reasons.append("repeat open fingerprint %s in rounds %d, %d and %d" % (_printable(fp), round_n - 2, round_n - 1, round_n))
         ci = _repeat_in_ci_findings(run_dir, round_n)
         if ci:
             reasons.append("repeat CI finding %s in round %d" % (_printable(ci[0]), ci[1]))

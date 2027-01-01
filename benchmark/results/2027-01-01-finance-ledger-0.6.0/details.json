@@ -1,0 +1,57 @@
+{
+ "ticket": "Build a simple finance ledger: a web app where one person keeps track of their money, with a backend that stores the data and a frontend to use it from a browser.",
+ "versions": {
+  "after": {
+   "ref": "e31b661",
+   "stage": "escalated",
+   "history": [
+    "created from /factory",
+    "transition in_progress (file ticket)",
+    "light off: size XL",
+    "verify round 1 FINDINGS scope=full fail=7 unverifiable=0 loop=16 open=0 deferred=1 notes=2 lane=spec",
+    "next_round 2 (spec): verify -> prepare",
+    "spec done round=2 claims=31 built=31 inner=2/3 lane=spec",
+    "verify round 2 FINDINGS scope=delta fail=3 unverifiable=0 loop=3 open=5 deferred=0 notes=1 lane=fix",
+    "next_round 3 (fix): verify -> spec",
+    "spec done round=3 claims=31 built=3 inner=1/3 lane=fix",
+    "verify round 3 FINDINGS scope=delta fail=2 unverifiable=0 loop=6 open=3 deferred=0 notes=0 lane=fix",
+    "next_round 4 (fix): verify -> spec",
+    "spec done round=4 claims=31 built=2 inner=1/3 lane=fix",
+    "verify round 4 FINDINGS scope=delta fail=2 loop=5 open=2 lane=spec",
+    "escalated: wall_minutes 132 > 120"
+   ],
+   "claims_by_type": {
+    "functional": 15,
+    "security": 3,
+    "negative": 4,
+    "ux": 9
+   },
+   "spawns_by_stage": {
+    "prepare": 3,
+    "spec": 17,
+    "verify": 28
+   },
+   "models": {
+    "claude-opus-5-6": {
+     "cost": 72.6578992,
+     "in": 5242,
+     "out": 1274956,
+     "cache_read": 63251006,
+     "cache_write": 6530775
+    },
+    "claude-sonnet-5-6": {
+     "cost": 3.0481503000000005,
+     "in": 146,
+     "out": 86442,
+     "cache_read": 6716708,
+     "cache_write": 604707
+    }
+   },
+   "session_ok": true,
+   "bootstrap": {
+    "cost_usd": 0.85,
+    "wall_min": 1.7
+   }
+  }
+ }
+}

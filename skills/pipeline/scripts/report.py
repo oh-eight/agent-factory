@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Verification round tools: plan, merge, selfcheck, lint, triage, ticket, finish, loop-findings,
-fix-groups, pr-notes.
+fix-groups, promises, pr-notes.
 
 Shapes and rules: adversarial-review/references/report-template.md and triage.md.
 Every command takes --run <state dir of the ticket> and --round N.
@@ -100,8 +100,11 @@ class Run:
     def build(self, n=None):
         return os.path.join(self.dir, "build", "round-%d" % (self.n if n is None else n))
 
-    def aux(self, name):
-        return os.path.join(self.v, "%s-round-%d.json" % (name, self.n))
+    def aux(self, name, n=None):
+        return os.path.join(self.v, "%s-round-%d.json" % (name, self.n if n is None else n))
+
+    def snapshot(self, n):
+        return os.path.join(self.dir, "history", "spec-round-%s.md" % n)
 
     def clusters(self):
         raw = load_json(self.aux("clusters"), {})
@@ -563,6 +566,7 @@ def review_plan(run, cfg, steps, rigor, snap):
 
 
 def cmd_plan(run, a):
+    record_promises(run)
     plan = {"round": run.n, "scope": "full", "reason": "", "previous": None, "targets": list(run.live),
             "baseline_only": [], "carried": {}, "settled": {}, "recheck": [], "scripted": [], "head": None}
     cfg = run.config()
@@ -584,7 +588,7 @@ def cmd_plan(run, a):
     setup = baseline.get("setup") or {}
     plan["head"] = baseline.get("head") or None
     k, prev, skipped = last_valid(run)
-    snap = os.path.join(run.dir, "history", "spec-round-%s.md" % k)
+    snap = run.snapshot(k)
     drift = [] if k is None or built_this_round(run) else product_files(run, prev["meta"].get("head"), plan["head"])
     red = red_checks(run)
     why = {}
@@ -1029,8 +1033,7 @@ def cmd_selfcheck(run, a):
         if have < need:
             out.append("R3 %s %s %d (needs %d)" % (c, a.persona, have, need))
     out += unfounded(rep)
-    out += ["R12 %s kind %s" % (f["id"], f["fields"].get("kind", "").strip() or "missing") for f in rep["findings"]
-            if f["fields"].get("category", "").strip() not in NO_KIND and not kind_of(f["fields"])]
+    out += kindless(rep["findings"])
     entry = "\n".join(speclib.sections(run.spec_text).get("Entry points", []))
     out += ["R5 " + f for f in sorted(source_paths(rep["files"]) | builder_only(rep["files"])) if f not in entry]
     if a.persona == "retest":
@@ -1106,6 +1109,8 @@ def cmd_lint(run, a):
                     out.append("R8 %s %s: %s reported repeat-of %s" % (f["id"], f["fp"], p, pf["repeat_of"]))
 
     out += recheck_gaps(run, rep)
+    out += kindless(rep["findings"], lambda f: who(lambda r: any(
+        clusters.get(pf["fp"], pf["fp"]) == f["fp"] and kindless([pf]) for pf in r["findings"])))
 
     for l in out:
         print(l)
@@ -1113,6 +1118,12 @@ def cmd_lint(run, a):
 
 
 # ---------------------------------------------------------------- triage
+
+def kindless(findings, where=lambda f: ""):
+    """R12 lines: findings that do not say what kind of problem they are, so no rule of the person's can sort them."""
+    return ["R12 %s kind %s%s" % (f["id"], f["fields"].get("kind", "").strip() or "missing", where(f)) for f in findings
+            if f["fields"].get("category", "").strip() not in NO_KIND and not kind_of(f["fields"])]
+
 
 def kind_of(fields):
     """The kind of a finding: what it did, else what the reviewer named, else None."""
@@ -1253,7 +1264,14 @@ class Judge:
 def build_findings(run, n):
     """Findings of the build reviewers in round n as triage left them, [] when it has not run."""
     got = load_json(os.path.join(run.build(n), "findings.json"), [])
-    return got if isinstance(got, list) else []
+    ids = ignored_ids(run, n)
+    return [dict(f, triage="ignored") if f.get("id") in ids else f for f in got] if isinstance(got, list) else []
+
+
+def ignored_ids(run, n):
+    """What the person's rules hid in round n. The reports say `note`: whoever looks for problems must not learn a rule."""
+    rows = load_json(run.aux("rules", n), [])
+    return {r.get("id") for r in rows if isinstance(r, dict) and r.get("triage") == "ignored"} if isinstance(rows, list) else set()
 
 
 def read_build_findings(run):
@@ -1284,22 +1302,30 @@ def read_build_findings(run):
 
 
 def triage_build(run, judge):
-    """Route the reviewers' findings by the same table and keep the result beside their reports."""
-    out = []
+    """Route the reviewers' findings by the same table and keep the result beside their reports, without the rules:
+    a reviewer of a later round opens it. Returns [(id, claim, triage, what the person's rule changed)]."""
+    out, got = [], []
     for f in read_build_findings(run):
         fl = f["fields"]
         verdict, stakes = judge(fl)
         out.append({"id": f["id"], "fingerprint": f["fingerprint"], "file": f["file"],
                     "claim": fl.get("claim", "spec"), "category": fl.get("category", ""),
                     "kind": kind_of(fl), "severity": fl.get("severity", ""), "impact": fl.get("impact", ""),
-                    "stakes": stakes, "triage": verdict, "rule": judge.changed(fl),
+                    "stakes": stakes, "triage": "note" if verdict == "ignored" else verdict,
                     "block": "\n".join(f["block"])})
+        got.append((f["id"], fl.get("claim", "spec"), verdict, judge.changed(fl)))
     if out or os.path.isdir(run.build()):
         speclib.write_whole(os.path.join(run.build(), "findings.json"), json.dumps(out, indent=1) + "\n")
-    return out
+    return got
 
 
 def cmd_triage(run, a):
+    unnamed = [] if a.without_kind else kindless(read_build_findings(run), lambda f: " (%s)" % f["file"])
+    if unnamed:
+        # The rules apply here and nowhere earlier, and they go by kind.
+        print("\n".join(unnamed + ["triage refused: ask the role named for a kind from the list, once; then --without-kind"]),
+              file=sys.stderr)
+        return 1
     path = run.merged()
     text = speclib.read(path)
     rep = parse_report(text)
@@ -1367,11 +1393,11 @@ def cmd_triage(run, a):
     for k in result:
         result[k].reverse()
     speclib.write_whole(path, "\n".join(lines))
-    for f in triage_build(run, judge):
-        if f["rule"]:
-            ruled.append({"id": f["id"], "claim": f["claim"], "rule": f["rule"], "triage": f["triage"]})
-        result[f["triage"] if f["triage"] in ("loop", "open", "ignored") else
-               "limit" if f["triage"] in ("limit", "deferred") else "note"].append(f["id"])
+    for fid, claim, verdict, changed in triage_build(run, judge):
+        if changed:
+            ruled.append({"id": fid, "claim": claim, "rule": changed, "triage": verdict})
+        result[verdict if verdict in ("loop", "open", "ignored") else
+               "limit" if verdict in ("limit", "deferred") else "note"].append(fid)
     # Beside the report, not in it: the retest verifier reads merged reports and must not see the person's rules.
     speclib.write_whole(run.aux("rules"), json.dumps(ruled, indent=1) + "\n")
     if judge.spent:
@@ -1411,8 +1437,7 @@ def cmd_ticket(run, a):
 
 def with_ignored(run, rep):
     """The report with `ignored` where it says `note` because of the person's rule."""
-    rows = load_json(run.aux("rules"), [])
-    ids = {r.get("id") for r in rows if isinstance(r, dict) and r.get("triage") == "ignored"} if isinstance(rows, list) else ()
+    ids = ignored_ids(run, run.n)
     for f in rep["findings"]:
         if f["id"] in ids:
             f["fields"]["triage"] = "ignored"
@@ -1531,8 +1556,89 @@ def cmd_pr_notes(run, a):
                 if r.get("topic") == "resources" and r.get("by") == "agent" and r.get("kind") == "decision" and not r.get("superseded_by")]
     if promised:
         out += ["### Not promised", ""] + ["- " + p for p in promised] + [""]
+    # "It adds the row" says nothing without its question; "What does C6 promise?" adds nothing to the claim's id.
+    asked = lambda r: "" if r["question"] == "What does %s promise?" % r["ref"] else r["question"] + " "
+    decided = ["%s%s%s%s" % (r["ref"] + ": " if r["ref"] else "", asked(r), r["choice"].rstrip("."), ". Why: " + r["why"] if r["why"] else "")
+               for r in rows if r["topic"] == "bounds" and r["by"] != "human" and r["kind"] == "decision" and not r["superseded_by"]]
+    if decided:
+        out += ["### Promises to check", ""] + ["- " + d for d in decided] + [""]
     print("\n".join(out).rstrip("\n"))
     return 0
+
+
+# ---------------------------------------------------------------- promises
+
+def cut_text(text, most=160):
+    text = squash(text)
+    return text if len(text) <= most else text[:most - 1].rstrip() + "…"
+
+
+def was_now(old, new):
+    """Two versions of a long line, from just before the place where they part."""
+    a, b = old.split(), new.split()
+    same = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    skip = max(0, same - 1) if len(old) > 160 or len(new) > 160 else 0
+    return tuple(("… " if skip else "") + cut_text(" ".join(t[skip:])) for t in (a, b))
+
+
+def builder_limits(run):
+    """[(claim, what cannot hold there, what the software does, report)] under `## Limits` in this round's builder reports."""
+    out = []
+    names = sorted(f for f in os.listdir(run.build()) if re.match(r"^builder.*\.md$", f)) if os.path.isdir(run.build()) else []
+    for name in names:
+        for l in speclib.sections(speclib.read(os.path.join(run.build(), name))).get("Limits", []):
+            m = re.match(r"^\s*(?:\|\s*|[-*]\s+)[*`]*(C\d+)\b[*`]*[\s:|—–-]*(.*)$", l)
+            if m:
+                cells = [c.strip() for c in m.group(2).strip().strip("|").split("|")]
+                out.append((m.group(1), cells[0], cells[1] if len(cells) > 1 else "", name))
+    return out
+
+
+def open_promises(run):
+    """What was done to a promise in this round, or has to be, and nobody gave a reason for: [(claim, line, what it says now)].
+
+    A bound that changed, a claim that was dropped, one that broke in both of the last two rounds, and a limit a
+    builder met. Each is answered by a decision on `bounds` in this round that names the claim (`ref`)."""
+    now, out = {c["id"]: c for c in run.claims}, OrderedDict()
+    bounds = lambda c: squash(c["fields"].get("bounds", ""))
+    for snap in (run.snapshot(run.n - 1), run.snapshot(run.n)):
+        for c in speclib.parse_claims(speclib.read(snap)) if os.path.exists(snap) else ():
+            new = now.get(c["id"])
+            if not c["live"] or c["id"] in out:
+                continue
+            if new is None or not new["live"]:
+                out[c["id"]] = ("dropped", "dropped")
+            elif bounds(c) and bounds(c) != bounds(new):
+                out[c["id"]] = ('bounds changed: was "%s", now "%s"' % was_now(bounds(c), bounds(new)), bounds(new))
+    if run.n > 2 and os.path.exists(run.merged(run.n - 1)):
+        last = at(run.dir, run.n - 1)
+        for c in repeat_claims(last, parse_report(speclib.read(last.merged()))):
+            if c in run.live and c not in out:
+                out[c] = ("failed in rounds %d and %d: make it smaller, or say why it can be kept" % (run.n - 2, run.n - 1),
+                          "kept as it is")
+    for c, what, does, name in builder_limits(run):
+        if c in run.live and c not in out:
+            out[c] = ("cannot hold: %s%s (%s)" % (cut_text(what), "; there it " + does if does else "", name), "kept as it is")
+    said = set()
+    for r in decisionlib.read(run.dir)[0]:
+        if r["kind"] == "decision" and not r["superseded_by"] and (
+                (r["topic"] == "bounds" and r["round"] == run.n) or (r["by"] == "human" and r["topic"] == "added")):
+            said.update(re.findall(r"\bC\d+\b", r["ref"] or ""))
+    return [(c, line, value) for c, (line, value) in out.items() if c not in said]
+
+
+def cmd_promises(run, a):
+    left = open_promises(run)
+    for c, line, _ in left:
+        print("PROMISE %s %s" % (c, line))
+    return 1 if left else 0
+
+
+def record_promises(run):
+    """The round starts: a promise somebody changed without a word is put in the ledger, so that a person sees it."""
+    for c, line, value in open_promises(run):
+        decisionlib.log(run.dir, "spec", "script", role="report.py", topic="bounds", round_n=run.n, ref=c,
+                        question="What does %s promise?" % c, choice=value, why="nobody gave a reason; %s" % line)
 
 
 def cmd_finish(run, a):
@@ -1569,12 +1675,13 @@ def cmd_finish(run, a):
         verdict = "OPEN" if left else "CLEAN"
     else:
         verdict = "FINDINGS"
-    lane = None
+    lane, again = None, repeat_claims(run, rep)
     if verdict == "FINDINGS":
         code_only = all(f["fields"].get("category", "").strip() in ("implementation-bug", "test-gap")
                         and f["fields"].get("scope", "in-bound").strip() != "out-of-bound"
                         and f["fields"].get("claim", "spec").strip() != "spec" for f in loops)
-        lane = "fix" if loops and code_only and not unsettled else "spec"
+        # The same claim broke again after a fix: whether it can be promised at all is decided before the next one.
+        lane = "fix" if loops and code_only and not unsettled and not again else "spec"
     elif verdict == "BLOCKED":
         lane = "spec"
     elif verdict == "INVALID":
@@ -1615,16 +1722,20 @@ def cmd_finish(run, a):
                       "notes": triage.count("note"),
                       "ignored": triage.count("ignored") + sum(1 for f in built if f["triage"] == "ignored"), "pending": triage.count("pending"),
                       "statuses_stamped": marked.get("marked", 0), "coverage": cov, "report": path,
-                      "repeat_claims": list(repeat_claims(run, rep))}, indent=1))
+                      "repeat_claims": list(again)}, indent=1))
     return 0
 
 
-def looped_by_claim(rep):
+def looped_by_claim(run, n, rep):
+    """claim -> what round n sent back because the claim did not hold: no thin tests, nothing outside its bounds."""
     out = OrderedDict()
-    for f in rep["findings"]:
-        claim = f["fields"].get("claim", "spec").strip()
-        if claim != "spec" and f["fields"].get("triage", "").strip() == "loop":
-            out.setdefault(claim, []).append("%s %s" % (f["id"], f["fp"]))
+    rows = [(f["id"], f["fp"], f["fields"]) for f in rep["findings"]]
+    rows += [(f["id"], f["fingerprint"], f) for f in build_findings(run, n)]
+    for fid, fp, f in rows:
+        claim = f.get("claim", "spec").strip()
+        if claim != "spec" and f.get("triage", "").strip() == "loop" and f.get("category", "").strip() not in ("test-gap", "env") \
+                and f.get("scope", "in-bound").strip() != "out-of-bound":
+            out.setdefault(claim, []).append("%s %s" % (fid, fp))
     return out
 
 
@@ -1633,7 +1744,7 @@ def repeat_claims(run, rep):
     prev_path = run.merged(run.n - 1)
     if run.n < 2 or not os.path.exists(prev_path):
         return OrderedDict()
-    before, after = looped_by_claim(parse_report(speclib.read(prev_path))), looped_by_claim(rep)
+    before, after = looped_by_claim(run, run.n - 1, parse_report(speclib.read(prev_path))), looped_by_claim(run, run.n, rep)
     return OrderedDict((c, (before[c], after[c])) for c in after if c in before)
 
 
@@ -1650,7 +1761,8 @@ def cmd_loop_findings(run, a):
     if repeats:
         print("## Premise checks")
         print("Each claim below was sent back by round %d and again by round %d, so the last fix rested on"
-              " something that is not true. Name that assumption and test it before changing anything else."
+              " something that is not true, or the promise asks for what cannot be known. Name that assumption and test"
+              " it before changing anything else."
               % (run.n - 1, run.n))
         for c, (before, after) in repeats.items():
             print("- %s: round %d %s; round %d %s" % (c, run.n - 1, ", ".join(before), run.n, ", ".join(after)))
@@ -1740,6 +1852,7 @@ def main(argv=None):
     p = cmd("triage", cmd_triage, "decide by stakes what loops, write triage lines and deferred-findings.md")
     p.add_argument("--defer-below", default="medium", choices=("low", "medium", "high"))
     p.add_argument("--offline", action="store_true")
+    p.add_argument("--without-kind", action="store_true", help="a reviewer was asked for a kind and gave none: sort it without a rule")
     p = cmd("ticket", cmd_ticket, "write a follow-up key onto a deferred finding")
     p.add_argument("--finding", required=True)
     p.add_argument("--key", required=True)
@@ -1749,7 +1862,8 @@ def main(argv=None):
     p = cmd("fix-groups", cmd_fix_groups, "split what the round sent back into batches that share no file, one builder each")
     p.add_argument("--files", required=True, help='JSON: {"F-1-2": ["src/a.py", "tests/test_a.py"], ...}')
     p.add_argument("--out", required=True, help="directory for X1.md, X2.md, ... and waves.json")
-    cmd("pr-notes", cmd_pr_notes, "what the PR body must open and close with: open problems, known limits, not promised")
+    cmd("promises", cmd_promises, "promises that changed, broke twice or cannot hold, and that no decision on `bounds` explains")
+    cmd("pr-notes", cmd_pr_notes, "what the PR body must open and close with: open problems, known limits, promises to check")
     a = ap.parse_args(argv)
     # An input that cannot be read is not a lint failure: exit 2 with nothing
     # on stdout, so a caller never re-prompts a persona or records INVALID for

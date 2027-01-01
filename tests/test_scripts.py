@@ -664,7 +664,7 @@ class RoundTest(Base):
         self.json("plan", 2)
         self.retest(passed("C1", "retest"), "- F-1-1 c1-float-crash: open\n",
                     "### F-2-1  fingerprint: c1-float-crash  repeat-of: F-1-1\n- claim: C1\n"
-                    "- category: implementation-bug\n- severity: high\n- scope: out-of-bound\n"
+                    "- category: implementation-bug\n- kind: crash\n- severity: high\n- scope: out-of-bound\n"
                     "- repro: python3 calc.py 1.5\n- observed: traceback\n- expected: a clean rejection\n")
         self.assertIn("- F-1-1 c1-float-crash: open → F-2-1\n", read(os.path.join(self.v, "round-2.md")))
         self.assertEqual(self.report("lint", 2), (0, "", ""))
@@ -885,7 +885,7 @@ class Rounds(Base):
             text = speclib.set_field(text, cid, "stakes", level + " (test)")
         write(path, text)
 
-    def play(self, n, findings=(), reviews=None, **status):
+    def play(self, n, findings=(), reviews=None, sort=(), **status):
         """Round n with one fuzzer report over every claim. findings: (claim, fingerprint, fields)."""
         self.status(round=n, stage="verify", **status)
         bad, blocks = {}, ""
@@ -893,7 +893,8 @@ class Rounds(Base):
             fields = dict({"category": "implementation-bug", "severity": "medium"}, **fields)
             more = "".join("- %s: %s\n" % kv for kv in fields.items() if kv[0] not in ("category", "severity"))
             blocks += FINDING.format(n=n, i=i, fp=fp, claim=claim, more=more, category=fields["category"],
-                                     severity=fields["severity"]) + "\n"
+                                     severity=fields["severity"]).replace(
+                "- scope: in-bound\n", "" if "scope" in fields else "- scope: in-bound\n") + "\n"
             bad.setdefault(claim, "F-%d-%d" % (n, i))
         body = "".join("### %s - FAIL → %s\n- baseline: ran it → wrong\n\n" % (c, bad[c]) if c in bad else passed(c, "fuzzer")
                        for c in ("C1", "C2", "C3", "C5", "C6"))
@@ -902,7 +903,7 @@ class Rounds(Base):
         for name, text in (reviews or {}).items():
             write(os.path.join(self.run_dir, "build", "round-%d" % n, name), text)
         self.json("merge", n, "--personas", "fuzzer")
-        self.last_triage = self.json("triage", n, "--offline")
+        self.last_triage = self.json("triage", n, "--offline", *sort)
         return self.json("finish", n)
 
     def clock(self, cmd="decide"):
@@ -1045,7 +1046,7 @@ class StakesTest(Rounds):
                          "a serious security finding that does not say what it exposes")
 
     def test_reviewers_findings_go_through_the_same_table(self):
-        block = "# QA\n## Findings\n### F-1-qa-1  fingerprint: %s  blocking: yes\n- claim: %s  category: implementation-bug  severity: %s\n- repro: x  observed: y\n"
+        block = "# QA\n## Findings\n### F-1-qa-1  fingerprint: %s  blocking: yes\n- claim: %s  category: implementation-bug  severity: %s\n- kind: wrong-result\n- repro: x  observed: y\n"
         done = self.play(1, reviews={"qa.md": block % ("c1-qa", "C1", "medium")})
         self.assertEqual((done["verdict"], done["lane"], done["loop"]), ("FINDINGS", "fix", ["F-1-qa-1"]))
         self.assertIn("F-1-qa-1", self.report("loop-findings", 1)[1])
@@ -1299,11 +1300,45 @@ class CalibrateTest(Rounds):
         block = ("### F-1-ux-%d  fingerprint: c1-%s\n- claim: C1  category: %s  severity: medium\n%s- repro: open it\n"
                  "- observed: off\n- expected: on\n\n")
         self.play(1, reviews={"ux.md": block % (1, "off", "implementation-bug", "- kind: layout\n") + block % (2, "thin", "test-gap", "")})
-        got = {f["id"]: (f["kind"], f["triage"], f["rule"])
-               for f in json.loads(read(os.path.join(self.run_dir, "build", "round-1", "findings.json")))}
-        self.assertEqual(got, {"F-1-ux-1": ("layout", "ignored", "layout: ignore (without it: loop)"),
-                               "F-1-ux-2": ("test-gap", "limit", "test-gap: list (without it: note)")})
+        path = os.path.join(self.run_dir, "build", "round-1", "findings.json")
+        self.assertEqual({f["id"]: (f["kind"], f["triage"]) for f in json.loads(read(path))},
+                         {"F-1-ux-1": ("layout", "note"), "F-1-ux-2": ("test-gap", "limit")})
         self.assertEqual(self.last_triage["ignored"], ["F-1-ux-1"])
+        self.assertEqual({r["id"]: r["rule"] for r in json.loads(read(os.path.join(self.v, "rules-round-1.json")))},
+                         {"F-1-ux-1": "layout: ignore (without it: loop)", "F-1-ux-2": "test-gap: list (without it: note)"})
+        self.assertEqual(self.ledger()["c1-off"]["status"], "ignored")
+
+    def test_nothing_a_later_reviewer_opens_tells_a_rule(self):
+        self.rule("layout", "ignore")
+        self.rule("wrong-result", "list")
+        block = ("### F-1-%s-1  fingerprint: c1-%s\n- claim: C1  category: implementation-bug  severity: medium\n- kind: %s\n"
+                 "- repro: open it\n- observed: off\n- expected: on\n\n")
+        self.play(1, [("C1", "c1-sum", {"kind": "wrong-result"})],
+                  reviews={"ux.md": block % ("ux", "off", "layout"), "qa.md": block % ("qa", "total", "wrong-result")})
+        for path in glob.glob(os.path.join(self.run_dir, "build", "**", "*"), recursive=True) + \
+                [os.path.join(self.v, "round-1.md")]:
+            if os.path.isfile(path):
+                for word in ("without it", '"rule"', "ignored"):
+                    self.assertNotIn(word, read(path), path)
+
+    def test_every_finding_names_its_kind_before_it_is_sorted(self):
+        block = ("### F-1-sec-1  fingerprint: c1-again\n- claim: C1  category: implementation-bug  severity: medium\n%s"
+                 "- repro: send it twice\n- observed: counted twice\n")
+        for line, said in (("", "missing"), ("- kind: replay\n", "replay")):
+            with self.assertRaises(AssertionError) as e:
+                self.play(1, reviews={"security.md": block % line})
+            self.assertIn("R12 F-1-sec-1 kind %s (security.md)" % said, str(e.exception))
+            self.assertFalse(os.path.exists(os.path.join(self.run_dir, "build", "round-1", "findings.json")))
+        # Asked again and still none: it is sorted as if nobody had a rule for it.
+        self.rule("wrong-result", "ignore")
+        self.assertEqual(self.json("triage", 1, "--offline", "--without-kind")["loop"], ["F-1-sec-1"])
+        self.play(1, reviews={"security.md": block % "- kind: wrong-result\n"})
+        self.assertEqual(self.last_triage["ignored"], ["F-1-sec-1"])
+
+    def test_the_lint_names_the_verifier_that_gave_no_kind(self):
+        for fields, said in (({"kind": "crash"}, ""), ({}, "R12 F-1-1 kind missing (fuzzer)")):
+            self.play(1, [("C1", "c1-sum", fields)])
+            self.assertEqual([l for l in self.report("lint", 1)[1].split("\n") if l.startswith("R12")], [said] if said else [])
 
     def test_a_reviewer_must_name_a_kind_from_the_list(self):
         for line, want in (("- kind: layot\n", "R12 F-1-1 kind layot"), ("", "R12 F-1-1 kind missing"), ("- kind: crash\n", "")):
@@ -1646,7 +1681,8 @@ class CalibrateTest(Rounds):
 
     def test_replaying_a_run_under_opposite_rules(self):
         self.play(1, [("C1", "c1-off", {"kind": "layout"}), ("C3", "c3-word", {}), ("C5", "c5-gone", {"impact": "data-loss"})],
-                  reviews={"ux.md": "### F-1-ux-1  fingerprint: c1-focus\n- claim: C1  category: implementation-bug  severity: low\n- repro: x\n"})
+                  reviews={"ux.md": "### F-1-ux-1  fingerprint: c1-focus\n- claim: C1  category: implementation-bug  severity: low\n- repro: x\n"},
+                  sort=("--without-kind",))
         self.play(2, [("C1", "c1-off-2", {"kind": "layout"})])
         self.given(("A-1", "layout", "list"), ("A-2", "wording", "list"))
         paths = []
@@ -1712,6 +1748,130 @@ class ClaimLintTest(Base):
         self.assertEqual(self.lint(expect="prints 6 and stays under 256 MiB of memory"), "")
         decisions.log(self.run_dir, "prepare", "agent", role="prepare", topic="resources", question="A time limit?", choice="not promised")
         self.assertIn("### Not promised\n\n- A time limit: not promised", self.report("pr-notes", 1)[1])
+
+
+class PromiseTest(Rounds):
+    """A promise that cannot be kept is made smaller, with a reason a person can read, instead of repaired for ever."""
+
+    def promises(self, n):
+        return self.report("promises", n)[:2]
+
+    def snapshot(self, n):
+        write(os.path.join(self.run_dir, "history", "spec-round-%d.md" % n), read(os.path.join(self.run_dir, "spec.md")))
+
+    def spec(self, claim, field, value):
+        path = os.path.join(self.run_dir, "spec.md")
+        write(path, speclib.set_field(read(path), claim, field, value))
+
+    def decide(self, n, ref, choice="only numbers", question=None, **kw):
+        return decisions.log(self.run_dir, "spec", "agent", role="spec-writer", topic="bounds", round_n=n, ref=ref,
+                             question=question or "What does %s promise?" % ref, choice=choice, **kw)
+
+    def test_a_changed_bound_needs_a_reason(self):
+        self.snapshot(1)
+        self.assertEqual(self.promises(2), (0, ""))
+        self.spec("C1", "bounds", "up to 10 integers; out: words, which are refused")
+        code, out = self.promises(2)
+        self.assertEqual(code, 1)
+        self.assertIn("PROMISE C1 bounds changed", out)
+        self.assertIn("up to 10 integers", out)
+        long = "any file of up to 5,000 rows " + "with every separator in use " * 9
+        self.spec("C1", "bounds", long + "and a header")
+        self.snapshot(1)
+        self.spec("C1", "bounds", long + "and no header")
+        self.assertIn('was "… and a header", now "… and no header"', self.promises(2)[1], "what differs is what is shown")
+        self.decide(1, "C1")
+        self.assertEqual(self.promises(2)[0], 1, "a reason given in an earlier round is about an earlier change")
+        self.decide(2, "C1", choice="up to 10 integers")
+        self.assertEqual(self.promises(2), (0, ""))
+
+    def test_a_bound_changed_after_the_build_of_round_one_counts_too(self):
+        self.assertEqual(self.promises(1), (0, ""), "before the snapshot the spec is still being written")
+        self.snapshot(1)
+        self.spec("C1", "bounds", "two integers; out: more")
+        self.assertIn("PROMISE C1 bounds changed", self.promises(1)[1])
+
+    def test_a_dropped_claim_needs_a_reason_unless_a_person_dropped_it(self):
+        self.snapshot(1)
+        path = os.path.join(self.run_dir, "spec.md")
+        before = read(path)
+        self.spec("C5", "status", "removed-r2")
+        self.assertIn("PROMISE C5 dropped", self.promises(2)[1])
+        write(path, before)
+        speclib.person_change(self.run_dir, "C5")
+        self.assertEqual(self.promises(2), (0, ""))
+
+    def test_a_claim_that_failed_twice_is_decided_not_only_fixed(self):
+        self.play(1, [("C2", "c2-hole", {})])
+        self.assertEqual((self.promises(2), self.json("finish", 1)["lane"]), ((0, ""), "fix"))
+        done = self.play(2, [("C2", "c2-other-hole", {})])
+        self.assertEqual((done["repeat_claims"], done["lane"]), (["C2"], "spec"))
+        self.snapshot(2)
+        code, out = self.promises(3)
+        self.assertEqual(code, 1)
+        self.assertIn("PROMISE C2 failed in rounds 1 and 2", out)
+        self.decide(3, "C2", choice="keep it: the ticket asks for it and the input shows it")
+        self.assertEqual(self.promises(3), (0, ""))
+
+    def test_what_counts_as_failing_twice(self):
+        qa = ("### F-%d-qa-1  fingerprint: c2-%d\n- claim: C2  category: %s  severity: medium\n- kind: %s\n"
+              "- repro: x\n- observed: y\n")
+        bug = ("implementation-bug", "wrong-result")
+        for n in (1, 2):
+            done = self.play(n, reviews={"qa.md": qa % ((n, n) + bug)})
+        self.assertEqual(done["repeat_claims"], ["C2"], "a reviewer's finding breaks a promise as well")
+        for n in (1, 2):
+            done = self.play(n, [("C2", "c2-far-%d" % n, {"scope": "out-of-bound", "severity": "high"})], reviews={"qa.md": ""})
+        self.assertEqual((done["repeat_claims"], done["loop"]), ([], ["F-2-1"]), "it was never promised")
+        self.rule("test-gap", "fix")
+        for n in (1, 2):
+            done = self.play(n, reviews={"qa.md": qa % (n, n, "test-gap", "test-gap")})
+        self.assertEqual((done["repeat_claims"], done["loop"]), ([], ["F-2-qa-1"]), "a thin test breaks no promise")
+
+    def rule(self, kind, action):
+        calibrate.save(os.path.join(self.tmp, "home"), kind, action, "test")
+
+    def test_a_limit_the_builder_met_is_decided(self):
+        path = os.path.join(self.run_dir, "build", "round-2", "builder-X1.md")
+        head = "# Builder\n\n## Limits\n"
+        for nothing in ("none\n", "- none\n", "| claim | what cannot be known | what the software does there |\n|---|---|---|\n"):
+            write(path, head + nothing + "\n## Fixes\n| C5 | x |\n")
+            self.assertEqual(self.promises(2), (0, ""), nothing)
+        write(path, head + "| claim | what cannot be known | what the software does there |\n|---|---|---|\n"
+                           "| C1 | which column is the text, without a header | guesses |\n\n## Fixes\n")
+        code, out = self.promises(2)
+        self.assertEqual(code, 1)
+        self.assertIn("PROMISE C1 cannot hold: which column is the text, without a header; there it guesses (builder-X1.md)", out)
+        self.decide(2, "C1", choice="files with a header; without one it asks")
+        self.assertEqual(self.promises(2), (0, ""))
+
+    def test_what_nobody_explained_is_recorded_before_the_round_starts(self):
+        self.snapshot(1)
+        self.spec("C1", "bounds", "two integers; out: more")
+        self.status(round=2)
+        self.json("plan", 2)
+        self.json("plan", 2)
+        rows = [r for r in decisions.read(self.run_dir)[0] if r["topic"] == "bounds"]
+        self.assertEqual([(r["ref"], r["by"], r["choice"]) for r in rows], [("C1", "script", "two integers; out: more")])
+        self.assertIn("nobody gave a reason", rows[0]["why"])
+        self.assertEqual(self.promises(2), (0, ""))
+
+    def test_a_person_sees_every_promise_that_was_decided(self):
+        self.play(1, [])
+        self.decide(1, "C1", choice="files with a header; without one it asks", why="nothing in the file says which column it is")
+        self.decide(1, "C2", question="What happens to a row whose typed entry was voided?", choice="It adds the row", why="")
+        decisions.log(self.run_dir, "spec", "human", topic="bounds", round_n=1, ref="C3", question="What does C3 promise?", choice="all")
+        notes = self.report("pr-notes", 1)[1]
+        self.assertIn("### Promises to check\n\n- C1: files with a header; without one it asks. "
+                      "Why: nothing in the file says which column it is\n", notes)
+        self.assertIn("\n- C2: What happens to a row whose typed entry was voided? It adds the row\n", notes + "\n")
+        self.assertNotIn("C3", notes.split("### Promises to check")[1])
+        code, out, err = run_script("dashboard.py", "--home", os.path.join(self.tmp, "home"))
+        self.assertEqual(code, 0, err)
+        self.assertIn("files with a header; without one it asks", out)
+        self.assertIn('TOY-1 "D', out)
+        page = read(os.path.join(self.tmp, "home", "_dashboard.html"))
+        self.assertIn("promise changed", page)
 
 
 class SuiteTest(Base):
@@ -3063,17 +3223,20 @@ class ClockTest(Base):
         self.assertEqual((dec["action"], dec["valve_tripped"]), ("escalate", True))
         self.assertTrue(any("max_rounds" in b for b in dec["blockers"]))
 
-        # 3. Consecutive open fingerprint in ledger.json ([1, 2]).
-        self.write_status(stage="verify", round=2)
+        # 3. A fingerprint open in three rounds; after two the spec decides about its claim first.
         self.write_verdict(1, "FINDINGS")
-        self.write_verdict(2, "FINDINGS")
-        write(os.path.join(self.v, "ledger.json"), json.dumps({
-            "c2-word-accepted": {"claim": "C2", "rounds": [1, 2], "status": "open", "ticket": None},
-        }))
-        dec = self.clock("decide")
-        self.assertEqual((dec["action"], dec["valve_tripped"]), ("escalate", True))
-        self.assertTrue(any("c2-word-accepted" in b for b in dec["blockers"]))
+        for n in (2, 3):
+            self.write_status(stage="verify", round=n)
+            self.write_verdict(n, "FINDINGS")
+            write(os.path.join(self.v, "ledger.json"), json.dumps({
+                "c2-word-accepted": {"claim": "C2", "rounds": list(range(1, n + 1)), "status": "open", "ticket": None},
+            }))
+            dec = self.clock("decide")
+            self.assertEqual((dec["action"], any("c2-word-accepted" in b for b in dec["blockers"])),
+                             ("escalate", True) if n == 3 else ("next_round", False))
         os.remove(os.path.join(self.v, "ledger.json"))
+        os.remove(os.path.join(self.v, "round-3.md"))
+        self.write_status(stage="verify", round=2)
 
         # 4. Two consecutive BLOCKED rounds.
         self.write_verdict(1, "BLOCKED")
@@ -8962,13 +9125,14 @@ class ValveTest(Base):
 
     def test_a_repeat_in_the_ledger(self):
         self.put("verification/ledger.json", {
-            "z": {"rounds": [2, 1], "status": "open"}, "b": {"rounds": [1, 2], "status": "open"},
-            "old": {"rounds": [1], "status": "open"}})
-        self.assertEqual(self.blockers(), ['repeat open fingerprint "b" in rounds 1 and 2',
-                                           'repeat open fingerprint "z" in rounds 1 and 2'])
-        self.put("verification/ledger.json", {"x\n\x1b[31m\x7f\u202e": {"rounds": [1, 2], "status": "open"}})
+            "z": {"rounds": [3, 2, 1], "status": "open"}, "b": {"rounds": [1, 2, 3], "status": "open"},
+            "twice": {"rounds": [2, 3], "status": "open"}, "old": {"rounds": [1], "status": "open"}})
+        self.verdicts("FINDINGS", "FINDINGS", "FINDINGS")
+        self.assertEqual(self.blockers(round=3), ['repeat open fingerprint "b" in rounds 1, 2 and 3',
+                                                  'repeat open fingerprint "z" in rounds 1, 2 and 3'])
+        self.put("verification/ledger.json", {"x\n\x1b[31m\x7f\u202e": {"rounds": [1, 2, 3], "status": "open"}})
         self.assertEqual(self.blockers(),
-                         ['repeat open fingerprint "x\\n\\u001b[31m\\u007f\\u202e" in rounds 1 and 2'])
+                         ['repeat open fingerprint "x\\n\\u001b[31m\\u007f\\u202e" in rounds 1, 2 and 3'])
 
     def test_a_repeat_in_the_ci_findings(self):
         line = "### F-2-1 fingerprint: ci-x repeat-of: %s\n"
@@ -9028,8 +9192,9 @@ class ValveTest(Base):
     def test_every_condition_is_listed_in_order(self):
         self.verdicts("BLOCKED", "BLOCKED")
         self.configure({"budget": {"max_rounds": 2, "max_agent_spawns": 1, "max_wall_minutes": 1}})
-        self.put("verification/ledger.json", {"b": {"rounds": [1, 2], "status": "open"}})
-        self.assertEqual([b.split()[0] for b in self.blockers()], ["max_rounds", "repeat", "two", "spawns", "wall_minutes"])
+        self.verdicts("FINDINGS", "BLOCKED", "BLOCKED")
+        self.put("verification/ledger.json", {"b": {"rounds": [1, 2, 3], "status": "open"}})
+        self.assertEqual([b.split()[0] for b in self.blockers(round=3)], ["max_rounds", "repeat", "two", "spawns", "wall_minutes"])
 
     def test_an_input_it_cannot_evaluate_escalates(self):
         def bad(want, **fields):

@@ -43,6 +43,8 @@ in every round after the first, in the fix lane and in the spec lane alike.
 6. Push `$BRANCH` and put the reports together, one `## Claims` table with every
    row: in `$B/builder-fix-1.md` in the fix lane, in `$B/builder.md` in the spec
    lane.
+7. `## Limits` in any of them: `../SKILL.md`, step 5, "Limits". A fixer that
+   writes "this cannot be known" in its prose and no row there is asked for the row.
 
 The session never edits the code itself, not for one line: a change no builder
 made has no test that was seen failing, and nobody looks at it.
