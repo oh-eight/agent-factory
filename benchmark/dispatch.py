@@ -9,8 +9,10 @@ several tickets run at once. DIR is one side of a run: $BENCH_WORK/<label>.
     spawn <ticket> <prompt>    start it, print the handle (the ticket key)
     status <handle>            running | idle: ... | ended: ... | unknown: ...
     stop <handle>              end a running session
+    stop-all                   end every running session
     wait [--timeout SECONDS]   return when a session that was running has ended
-    list                       every session: name, state, cost
+    list                       every ticket session: name, state, cost
+    spent                      US dollars of all sessions that have ended
 
 `idle` is a session that finished its turn while its run waits for the
 heartbeat (checks, merge); the run is not over. `spawn` starts nothing once
@@ -69,6 +71,11 @@ def cost(w, name):
     return (load(os.path.join(w, "sessions", name + ".json"), {}) or {}).get("total_cost_usd") or 0
 
 
+def spent(w):
+    """US dollars of every session that has ended: planning, tickets and ticks."""
+    return sum(cost(w, os.path.basename(p)[:-5]) for p in glob.glob(os.path.join(w, "sessions", "*.json")))
+
+
 def status(w, ticket):
     names = sessions(w, ticket)
     if not names:
@@ -89,9 +96,9 @@ def spawn(w, ticket, prompt):
     if names and alive(w, names[-1]):
         return ticket
     settings = load(os.path.join(w, "bench.json"), {}) or {}
-    spent, limit = sum(cost(w, n) for n in sessions(w)), settings.get("total_budget")
-    if limit is not None and spent >= limit:
-        print("dispatch.py: the sessions so far cost %.2f of %s US dollars; not starting %s" % (spent, limit, ticket), file=sys.stderr)
+    limit = settings.get("total_budget")
+    if limit is not None and spent(w) >= limit:
+        print("dispatch.py: the sessions so far cost %.2f of %s US dollars; not starting %s" % (spent(w), limit, ticket), file=sys.stderr)
         sys.exit(1)
     toy, clone = os.path.join(w, "toy"), os.path.join(w, "work", ticket)
     if not os.path.isdir(clone):
@@ -119,7 +126,7 @@ def spawn(w, ticket, prompt):
     return ticket
 
 
-def stop(w, ticket):
+def stop(w, ticket=None):
     for name in sessions(w, ticket):
         if alive(w, name):
             os.killpg(int(read(os.path.join(w, "sessions", name + ".pid")).strip()), signal.SIGTERM)
@@ -145,7 +152,8 @@ def main():
     for name in ("status", "stop"):
         sub.add_parser(name).add_argument("ticket")
     sub.add_parser("wait").add_argument("--timeout", type=float, default=900)
-    sub.add_parser("list")
+    for name in ("list", "spent", "stop-all"):
+        sub.add_parser(name)
     a = ap.parse_args()
     w = os.path.realpath(a.work)
     if getattr(a, "ticket", None) and not re.match(r"^[A-Za-z0-9][A-Za-z0-9_.#-]*$", a.ticket):
@@ -162,6 +170,10 @@ def main():
         stop(w, a.ticket)
     elif a.command == "wait":
         print(" ".join(wait(w, a.timeout)))
+    elif a.command == "spent":
+        print("%.2f" % spent(w))
+    elif a.command == "stop-all":
+        stop(w)
     else:
         for n in sessions(w):
             print("%s\t%s\t%.2f" % (n, "running" if alive(w, n) else "ended", cost(w, n)))

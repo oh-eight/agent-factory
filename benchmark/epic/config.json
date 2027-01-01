@@ -1,0 +1,17 @@
+{
+ "profile": "bench-local",
+ "front_door": "/factory",
+ "default_project": "LOCAL",
+ "branch_prefix": "bench/",
+ "gates": [],
+ "auto_merge": true,
+ "pr_require_approvals": false,
+ "steps": {"request_reviewers": false, "sentinel": false},
+ "parallel": 2,
+ "notify": {"chat": false},
+ "heartbeat": {"nurse": 1, "sentinel": 1, "factory": 1, "chat": 30},
+ "learner": {"apply_config": false, "open_prs": false},
+ "skill_repos": {"engine": null, "profile": null},
+ "offline": false,
+ "discovery": {"last": "@NOW@", "ignore": [], "answers": {"tracker": "file", "chat": "no", "auto_merge": "yes"}}
+}

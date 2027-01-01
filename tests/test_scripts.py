@@ -9511,22 +9511,217 @@ class DispatchTest(unittest.TestCase):
         self.assertEqual(read(os.path.join(self.w, "work", "LOCAL-2", "kept.txt")), "work in progress\n")
 
     def test_nothing_starts_once_the_money_is_spent(self):
-        for key in ("LOCAL-2", "LOCAL-3", "LOCAL-4"):
+        write(os.path.join(self.w, "sessions", "plan.json"), json.dumps({"total_cost_usd": 3}))
+        for key in ("LOCAL-2", "LOCAL-3"):
             self.dispatch("spawn", key, "/factory " + key)
             self.dispatch("wait", "--timeout", "20")
+        self.assertEqual(self.dispatch("spent")[1], "11.00")
         code, out, err = self.dispatch("spawn", "LOCAL-5", "/factory LOCAL-5")
         self.assertEqual((code, out), (1, ""))
-        self.assertIn("12.00 of 10", err)
+        self.assertIn("11.00 of 10", err)
         self.assertFalse(os.path.exists(os.path.join(self.w, "work", "LOCAL-5")))
 
     def test_stop_ends_a_running_session(self):
         self.dispatch("spawn", "LOCAL-2", "/factory LOCAL-2", nap="60")
+        self.dispatch("spawn", "LOCAL-3", "/factory LOCAL-3", nap="60")
         self.assertEqual(self.dispatch("stop", "LOCAL-2")[0], 0)
+        self.assertEqual(self.dispatch("status", "LOCAL-3")[1], "running")
+        self.assertEqual(self.dispatch("stop-all")[0], 0)
+        self.assertTrue(self.dispatch("status", "LOCAL-3")[1].startswith("ended: "))
         self.assertEqual(self.dispatch("wait", "--timeout", "10")[0], 0)
         self.assertTrue(self.dispatch("status", "LOCAL-2")[1].startswith("ended: "))
 
     def test_a_ticket_key_cannot_name_a_path(self):
         self.assertEqual(self.dispatch("spawn", "../x", "/factory x")[0], 2)
+
+
+
+class EpicCollectTest(unittest.TestCase):
+    """benchmark/collect_epic.py on what a small made-up epic run left behind."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="factory-epic-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.w = os.path.join(self.tmp, "epic")
+        self.home = os.path.join(self.w, "home")
+        os.makedirs(os.path.join(self.w, "toy"))
+        write(os.path.join(self.w, "bench.json"), json.dumps({"model": "m", "parallel": 2, "ticket": "app", "ref": "abc1234"}))
+        self.ticket("LOCAL-1", "The app", type="container")
+        self.ticket("LOCAL-2", "Store", parent="LOCAL-1", status="done", blocks=["LOCAL-3", "LOCAL-4"])
+        self.ticket("LOCAL-3", "Pages", parent="LOCAL-1", status="in_review")
+        self.ticket("LOCAL-4", "Export", parent="LOCAL-1")
+        self.run_dir("LOCAL-2", stage="done", pr={"number": 1}, ticket={"size": "M"})
+        self.run_dir("LOCAL-3", stage="nurse", pr={"number": 2})
+        self.pull(1, "merged")
+        self.pull(2, "open")
+        self.start = 1800000000
+        write(os.path.join(self.w, "epic.time"), "start=%d end=closed seconds=6000 ticks=2\n" % self.start)
+        self.session("plan", 0, 10, 3.0)
+        self.session("LOCAL-2", 10, 50, 20.0)
+        self.session("LOCAL-3", 30, 70, 10.0)
+        self.session("LOCAL-3-2", 75, 80, 1.5)
+        self.session("tick-1", 50, 52, 0.5)
+
+    def ticket(self, key, summary, type="item", parent="null", status="open", blocks=()):
+        links = "".join("\n  - {type: blocks, key: %s}" % b for b in blocks)
+        write(os.path.join(self.home, "tickets", key + ".md"),
+              "---\nkey: %s\nsummary: %s\nstatus: %s                  # open | done\ntype: %s\nparent: %s\nlinks:%s\n---\n\n## Problem\n"
+              % (key, summary, status, type, parent, links or " []"))
+
+    def run_dir(self, key, **status):
+        rd = os.path.join(self.home, key)
+        write(os.path.join(rd, "status.json"), json.dumps(dict(status, key=key, round=1)))
+        write(os.path.join(rd, "spec.md"), "### C1: a\n- type: functional\n\n### C2: b\n- type: ux\n")
+        write(os.path.join(rd, "verification", "round-1.md"), "verdict: CLEAN\nscope: full\n")
+        write(os.path.join(rd, "costs.json"), json.dumps([{"role": "builder"}, {"role": "qa"}, {"role": "ux"}]))
+
+    def pull(self, n, state):
+        write(os.path.join(self.w, "remote", "bench", "app.git", "forge", "pulls", "%d.json" % n),
+              json.dumps({"number": n, "state": state, "draft": False, "head": "bench/x%d" % n}))
+
+    def session(self, name, start_min, end_min, cost):
+        base = os.path.join(self.w, "sessions", name)
+        write(base + ".json", json.dumps({"total_cost_usd": cost, "duration_api_ms": 60000, "num_turns": 3}))
+        write(base + ".pid", "999999999\n")
+        write(base + ".time", "exit=0 seconds=%d\n" % ((end_min - start_min) * 60))
+        for ext in (".time", ".pid"):
+            os.utime(base + ext, (self.start + end_min * 60,) * 2)
+
+    def collect(self, *args):
+        r = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "benchmark", "collect_epic.py")] + list(args),
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        return r.returncode, r.stdout, r.stderr
+
+    def state(self):
+        code, out, err = self.collect("state", self.w)
+        self.assertEqual(code, 0, err)
+        return dict(pair.split("=") for pair in out.split())
+
+    def test_the_numbers_of_an_epic_its_tickets_and_its_sessions(self):
+        out = os.path.join(self.tmp, "out")
+        code, _, err = self.collect(self.w, "--out", out)
+        self.assertEqual(code, 0, err)
+        s = json.loads(read(os.path.join(out, "summary.json")))[0]
+        want = {"ticket": "app", "ref": "abc1234", "model": "m", "end": "closed", "wall_min": 100.0, "cost_usd": 35.0,
+                "sessions": 5, "ticks": 1, "tick_cost_usd": 0.5, "epic": True, "tickets": 3, "done": 1, "open": 2,
+                "never_started": 1, "pull_requests": 2, "merged": 1, "most_at_once": 2, "claims": 4, "rounds": 2, "spawns": 6}
+        self.assertEqual({k: s[k] for k in want}, want)
+        rows = {r["key"]: r for r in json.loads(read(os.path.join(out, "tickets.json")))}
+        self.assertEqual(sorted(rows), ["LOCAL-2", "LOCAL-3", "LOCAL-4"])
+        self.assertEqual([rows["LOCAL-2"][k] for k in ("status", "stage", "size", "pr", "cost_usd", "from_min", "to_min", "final_verdict")],
+                         ["done", "done", "M", "merged", 20.0, 10.0, 50.0, "CLEAN"])
+        self.assertEqual([rows["LOCAL-3"][k] for k in ("sessions", "cost_usd", "blocked_by", "pr")], [2, 11.5, ["LOCAL-2"], "open"])
+        self.assertEqual([rows["LOCAL-4"][k] for k in ("stage", "sessions", "blocked_by")], [None, 0, ["LOCAL-2"]])
+        kinds = {x["name"]: x["kind"] for x in json.loads(read(os.path.join(out, "sessions.json")))}
+        self.assertEqual(kinds, {"plan": "plan", "LOCAL-2": "ticket", "LOCAL-3": "ticket", "LOCAL-3-2": "ticket", "tick-1": "tick"})
+        self.assertNotIn(self.tmp, "".join(read(os.path.join(out, f)) for f in os.listdir(out)))
+
+    def test_state_says_when_the_epic_is_over_and_when_something_moved(self):
+        write(os.path.join(self.home, "_factory", "shift.json"), json.dumps({"closed": None, "tickets": [{"key": "LOCAL-3", "state": "running"}]}))
+        first = self.state()
+        self.assertEqual((first["finished"], first["running"], first["heartbeat"]), ("0", "0", "1"))
+        self.assertEqual(self.state()["fingerprint"], first["fingerprint"])
+        self.pull(2, "merged")
+        self.assertNotEqual(self.state()["fingerprint"], first["fingerprint"])
+        self.run_dir("LOCAL-3", stage="done")
+        os.rename(os.path.join(self.home, "_factory", "shift.json"), os.path.join(self.home, "_factory", "shift-2027-01-01-1000.json"))
+        last = self.state()
+        self.assertEqual((last["finished"], last["heartbeat"]), ("1", "0"))
+
+    def test_an_empty_side_is_not_finished(self):
+        shutil.rmtree(self.home)
+        self.assertEqual(self.state()["finished"], "0")
+
+
+class EpicDriverTest(unittest.TestCase):
+    """benchmark/epic.sh from start to end, in a copy of the benchmark directory. `claude` is a stand-in that does nothing."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="factory-epic-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.repo = os.path.join(self.tmp, "repo")
+        shutil.copytree(os.path.join(ROOT, "benchmark"), os.path.join(self.repo, "benchmark"),
+                        ignore=shutil.ignore_patterns("results", "__pycache__"))
+        write(os.path.join(self.repo, "skills", "factory", "SKILL.md"), "front door\n")
+        git(self.repo, "init", "-q")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "start")
+        self.seen = os.path.join(self.tmp, "seen")
+        self.claude = os.path.join(self.tmp, "claude")
+        write(self.claude, "#!/usr/bin/env bash\nprintf '%s\\n' \"$2\" >> \"$SEEN\"\necho '{\"total_cost_usd\": 1}'\n")
+        os.chmod(self.claude, 0o755)
+        self.w = os.path.join(self.tmp, "work", "epic")
+
+    def epic(self, *args, **env):
+        settings = dict(os.environ, BENCH_CLAUDE=self.claude, SEEN=self.seen, BENCH_WORK=os.path.join(self.tmp, "work"),
+                        BENCH_RESULTS=os.path.join(self.tmp, "results"), BENCH_TICK_PAUSE="0", BENCH_MODEL="some-model")
+        settings.update(env)
+        r = subprocess.run(["bash", os.path.join(self.repo, "benchmark", "epic.sh")] + list(args), env=settings,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        return r.returncode, r.stdout, r.stderr
+
+    def smoke(self, **env):
+        return self.epic("HEAD", os.path.join(self.repo, "benchmark", "tickets", "epic-smoke"), **env)
+
+    def summary(self):
+        found = glob.glob(os.path.join(self.tmp, "results", "*-epic-smoke-some-model", "summary.json"))
+        self.assertEqual(len(found), 1)
+        return json.loads(read(found[0]))[0]
+
+    def test_the_ticket_is_filed_as_an_epic_and_the_run_starts_from_its_key(self):
+        code, out, err = self.smoke()
+        self.assertEqual(code, 0, err)
+        ticket = read(os.path.join(self.w, "home", "tickets", "LOCAL-1.md"))
+        self.assertIn("type: container", ticket)
+        self.assertIn("parent: null", ticket)
+        self.assertIn("Build `tally`", ticket)
+        self.assertEqual(read(os.path.join(self.w, "home", "tickets", ".next")).strip(), "2")
+        self.assertEqual(read(self.seen).split("\n")[0], "/factory LOCAL-1")
+
+    def test_a_run_that_does_not_move_stops_after_four_ticks_and_says_stalled(self):
+        code, out, err = self.smoke()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(read(self.seen).split("\n")[1:5], ["/factory tick"] * 4)
+        self.assertIn("ended: stalled", out)
+        s = self.summary()
+        self.assertEqual((s["end"], s["ticks"], s["sessions"], s["cost_usd"], s["model"]), ("stalled", 4, 5, 5, "some-model"))
+
+    def test_the_run_has_a_local_origin_pull_requests_and_the_factory_settings(self):
+        self.smoke(BENCH_PARALLEL="3", BENCH_ROLE_MODELS='{"builder": "other-model"}')
+        origin = os.path.join(self.w, "remote", "bench", "epic-smoke.git")
+        self.assertEqual(git_out(os.path.join(self.w, "toy"), "remote", "get-url", "origin").strip(), origin)
+        self.assertEqual(json.loads(read(os.path.join(origin, "forge", "config.json")))["check"], "make test")
+        config = json.loads(read(os.path.join(self.w, "home", "config.json")))
+        self.assertEqual((config["parallel"], config["models"], config["offline"], config["gates"]),
+                         (3, {"builder": "other-model"}, False, []))
+        profile = read(os.path.join(self.w, "home", "profile.md"))
+        self.assertNotIn("@", profile.replace("example.invalid", ""))
+        self.assertIn("python3 %s merge {n}" % os.path.join(self.repo, "benchmark", "forge.py"), profile)
+        self.assertIn("--work %s spawn" % self.w, profile)
+
+    def test_every_role_can_be_given_the_session_model(self):
+        self.smoke(BENCH_ROLE_MODELS="all")
+        models = json.loads(read(os.path.join(self.w, "home", "config.json")))["models"]
+        self.assertEqual(set(models.values()), {"some-model"})
+        self.assertIn("builder", models)
+        self.assertIn("build-nurse", models)
+
+    def test_the_text_can_be_handed_over_as_a_sentence_instead(self):
+        self.smoke(BENCH_BRIEF="1")
+        self.assertFalse(os.path.exists(os.path.join(self.w, "home", "tickets")))
+        self.assertTrue(read(self.seen).startswith('/factory "Build `tally`'))
+
+    def test_no_session_starts_once_the_money_is_spent(self):
+        code, out, err = self.smoke(BENCH_TOTAL_BUDGET="2")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.summary()["end"], "money")
+        self.assertEqual(len(read(self.seen).strip().split("\n/factory")), 2)
+
+    def test_a_results_directory_is_never_overwritten(self):
+        self.smoke()
+        code, out, err = self.smoke()
+        self.assertEqual(code, 2)
+        self.assertIn("exists", err)
 
 
 if __name__ == "__main__":
