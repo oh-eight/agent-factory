@@ -53,7 +53,8 @@ without saying what the app does then: it guesses.
 
 0.6.1 changes this: a claim covers only what the input shows, the app has to ask,
 refuse or warn for the rest, and a claim that breaks twice is made smaller or
-kept for a stated reason. No run has measured 0.6.1 yet.
+kept for a stated reason. The run with
+0.6.1 is in `2027-01-01-finance-ledger-0.6.1`.
 
 ## What the rules changed
 
