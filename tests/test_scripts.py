@@ -1763,9 +1763,9 @@ class PromiseTest(Rounds):
         path = os.path.join(self.run_dir, "spec.md")
         write(path, speclib.set_field(read(path), claim, field, value))
 
-    def decide(self, n, ref, choice="only numbers", **kw):
+    def decide(self, n, ref, choice="only numbers", question=None, **kw):
         return decisions.log(self.run_dir, "spec", "agent", role="spec-writer", topic="bounds", round_n=n, ref=ref,
-                             question="What does %s promise?" % ref, choice=choice, **kw)
+                             question=question or "What does %s promise?" % ref, choice=choice, **kw)
 
     def test_a_changed_bound_needs_a_reason(self):
         self.snapshot(1)
@@ -1859,10 +1859,12 @@ class PromiseTest(Rounds):
     def test_a_person_sees_every_promise_that_was_decided(self):
         self.play(1, [])
         self.decide(1, "C1", choice="files with a header; without one it asks", why="nothing in the file says which column it is")
+        self.decide(1, "C2", question="What happens to a row whose typed entry was voided?", choice="It adds the row", why="")
         decisions.log(self.run_dir, "spec", "human", topic="bounds", round_n=1, ref="C3", question="What does C3 promise?", choice="all")
         notes = self.report("pr-notes", 1)[1]
         self.assertIn("### Promises to check\n\n- C1: files with a header; without one it asks. "
                       "Why: nothing in the file says which column it is\n", notes)
+        self.assertIn("\n- C2: What happens to a row whose typed entry was voided? It adds the row\n", notes + "\n")
         self.assertNotIn("C3", notes.split("### Promises to check")[1])
         code, out, err = run_script("dashboard.py", "--home", os.path.join(self.tmp, "home"))
         self.assertEqual(code, 0, err)

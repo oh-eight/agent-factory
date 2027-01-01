@@ -1556,7 +1556,9 @@ def cmd_pr_notes(run, a):
                 if r.get("topic") == "resources" and r.get("by") == "agent" and r.get("kind") == "decision" and not r.get("superseded_by")]
     if promised:
         out += ["### Not promised", ""] + ["- " + p for p in promised] + [""]
-    decided = ["%s%s%s" % (r["ref"] + ": " if r["ref"] else "", r["choice"].rstrip("."), ". Why: " + r["why"] if r["why"] else "")
+    # "It adds the row" says nothing without its question; "What does C6 promise?" adds nothing to the claim's id.
+    asked = lambda r: "" if r["question"] == "What does %s promise?" % r["ref"] else r["question"] + " "
+    decided = ["%s%s%s%s" % (r["ref"] + ": " if r["ref"] else "", asked(r), r["choice"].rstrip("."), ". Why: " + r["why"] if r["why"] else "")
                for r in rows if r["topic"] == "bounds" and r["by"] != "human" and r["kind"] == "decision" and not r["superseded_by"]]
     if decided:
         out += ["### Promises to check", ""] + ["- " + d for d in decided] + [""]

@@ -35,8 +35,9 @@ know, and makes a promise smaller when it doesn't hold.
 
 - Every promise made smaller, dropped or kept after it broke is a decision
   (topic `bounds`) with its reason. The pull request lists them under "Promises
-  to check", and the final report and the dashboard show each with the command
-  that changes it. A change nobody explained is recorded as such.
+  to check", each with its question, and the final report and the dashboard show
+  each with the command that changes it. A change nobody explained is recorded
+  as such.
 - `report.py promises` lists what still needs such a decision.
 
 ### Fixed

@@ -220,6 +220,10 @@ decide --topic bounds --ref C6 --question "What does C6 promise?" \
   --alt "times without a timezone too" --why "nothing in such a time says which moment it is"
 ```
 
+Topic `bounds` is for what a claim promises or leaves out. How a feature works
+inside its promise is topic `design`, so that the list a person checks stays
+short.
+
 `report.py promises --run "$RUN" --round N` prints a `PROMISE` line for each
 changed bound, dropped claim, repeated failure and reported limit without
 such a decision in this round. What is still unexplained when verification
