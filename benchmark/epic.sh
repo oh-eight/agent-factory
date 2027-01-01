@@ -136,6 +136,7 @@ while [ -z "$end" ]; do
   last="$now"
   say "tick $ticks: $(python3 -I "$HERE/collect_epic.py" state "$W"), spent \$$(spent)"
   if [ "$same" -ge 3 ]; then end=stalled; break; fi
+  [ "$(state finished)" = 1 ] && continue
   # The heartbeat's passes are a minute apart (config.json), and a pass must come after the one before it.
   sleep "${BENCH_TICK_PAUSE:-60}"
 done

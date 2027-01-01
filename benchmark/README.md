@@ -105,7 +105,8 @@ BENCH_MODEL=sonnet BENCH_ROLE_MODELS=all BENCH_TOTAL_BUDGET=30 BENCH_MAX_HOURS=3
   benchmark/epic.sh v0.6.1 benchmark/tickets/epic-smoke
 ```
 
-@SMOKE@ It passes when the last lines say `ended: over` and
+With every role on Sonnet this took 29 minutes and $21
+(`results/2027-01-01-epic-smoke-first-run`). It passes when the last lines say `ended: over` and
 `summary.json` shows 3 tickets, 3 done and 3 merged
 (`tickets/epic-smoke/checklist.md`).
 
@@ -190,7 +191,7 @@ They hold no transcript and no path, so they can be committed:
 
 | File | Holds |
 |---|---|
-| `summary.json` | The epic: how it ended, minutes, cost, sessions and heartbeats, tickets planned, done, escalated and never started, pull requests and merges, how many tickets ran at once, claims, rounds, spawns |
+| `summary.json` | The epic: how it ended, minutes, cost, sessions and heartbeats, tickets planned, done, escalated and never started, follow-up tickets filed on the way, pull requests and merges, how many tickets ran at once, claims, rounds, spawns |
 | `tickets.json` | One row per ticket: what it waited for, size, claims, rounds, final verdict, spawns, sessions, cost, minutes, when it started and ended, its pull request |
 | `sessions.json` | One row per session (planning, ticket or heartbeat): cost, minutes, turns, cost per model, when it ran |
 

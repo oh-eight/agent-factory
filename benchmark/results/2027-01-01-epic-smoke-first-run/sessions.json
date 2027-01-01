@@ -1,0 +1,212 @@
+[
+ {
+  "name": "LOCAL-2",
+  "kind": "ticket",
+  "ticket": "LOCAL-2",
+  "cost_usd": 4.14,
+  "wall_min": 7.7,
+  "api_min": 9.2,
+  "turns": 52,
+  "ok": true,
+  "from_min": 1.3,
+  "to_min": 9.0,
+  "models": {
+   "claude-sonnet-5-6": 4.14
+  }
+ },
+ {
+  "name": "LOCAL-3",
+  "kind": "ticket",
+  "ticket": "LOCAL-3",
+  "cost_usd": 5.09,
+  "wall_min": 11.4,
+  "api_min": 12.4,
+  "turns": 27,
+  "ok": true,
+  "from_min": 12.5,
+  "to_min": 23.9,
+  "models": {
+   "claude-sonnet-5-6": 5.09
+  }
+ },
+ {
+  "name": "LOCAL-4",
+  "kind": "ticket",
+  "ticket": "LOCAL-4",
+  "cost_usd": 4.9,
+  "wall_min": 9.3,
+  "api_min": 11.8,
+  "turns": 50,
+  "ok": true,
+  "from_min": 12.5,
+  "to_min": 21.8,
+  "models": {
+   "claude-sonnet-5-6": 4.9
+  }
+ },
+ {
+  "name": "plan",
+  "kind": "plan",
+  "ticket": null,
+  "cost_usd": 0.81,
+  "wall_min": 1.4,
+  "api_min": 1.3,
+  "turns": 20,
+  "ok": true,
+  "from_min": 0.0,
+  "to_min": 1.4,
+  "models": {
+   "claude-sonnet-5-6": 0.81
+  }
+ },
+ {
+  "name": "tick-1",
+  "kind": "tick",
+  "ticket": null,
+  "cost_usd": 0.36,
+  "wall_min": 0.3,
+  "api_min": 0.3,
+  "turns": 8,
+  "ok": true,
+  "from_min": 1.4,
+  "to_min": 1.8,
+  "models": {
+   "claude-sonnet-5-6": 0.36
+  }
+ },
+ {
+  "name": "tick-10",
+  "kind": "tick",
+  "ticket": null,
+  "cost_usd": 1.77,
+  "wall_min": 4.0,
+  "api_min": 3.9,
+  "turns": 25,
+  "ok": true,
+  "from_min": 24.1,
+  "to_min": 28.1,
+  "models": {
+   "claude-sonnet-5-6": 1.77
+  }
+ },
+ {
+  "name": "tick-2",
+  "kind": "tick",
+  "ticket": null,
+  "cost_usd": 0.28,
+  "wall_min": 0.3,
+  "api_min": 0.3,
+  "turns": 6,
+  "ok": true,
+  "from_min": 2.8,
+  "to_min": 3.1,
+  "models": {
+   "claude-sonnet-5-6": 0.28
+  }
+ },
+ {
+  "name": "tick-3",
+  "kind": "tick",
+  "ticket": null,
+  "cost_usd": 0.28,
+  "wall_min": 0.3,
+  "api_min": 0.2,
+  "turns": 7,
+  "ok": true,
+  "from_min": 4.1,
+  "to_min": 4.4,
+  "models": {
+   "claude-sonnet-5-6": 0.28
+  }
+ },
+ {
+  "name": "tick-4",
+  "kind": "tick",
+  "ticket": null,
+  "cost_usd": 0.28,
+  "wall_min": 0.3,
+  "api_min": 0.3,
+  "turns": 9,
+  "ok": true,
+  "from_min": 5.4,
+  "to_min": 5.7,
+  "models": {
+   "claude-sonnet-5-6": 0.28
+  }
+ },
+ {
+  "name": "tick-5",
+  "kind": "tick",
+  "ticket": null,
+  "cost_usd": 0.61,
+  "wall_min": 1.2,
+  "api_min": 1.1,
+  "turns": 19,
+  "ok": true,
+  "from_min": 9.0,
+  "to_min": 10.2,
+  "models": {
+   "claude-sonnet-5-6": 0.61
+  }
+ },
+ {
+  "name": "tick-6",
+  "kind": "tick",
+  "ticket": null,
+  "cost_usd": 0.78,
+  "wall_min": 1.5,
+  "api_min": 1.4,
+  "turns": 17,
+  "ok": true,
+  "from_min": 11.2,
+  "to_min": 12.8,
+  "models": {
+   "claude-sonnet-5-6": 0.78
+  }
+ },
+ {
+  "name": "tick-7",
+  "kind": "tick",
+  "ticket": null,
+  "cost_usd": 0.32,
+  "wall_min": 0.3,
+  "api_min": 0.3,
+  "turns": 7,
+  "ok": true,
+  "from_min": 13.8,
+  "to_min": 14.1,
+  "models": {
+   "claude-sonnet-5-6": 0.32
+  }
+ },
+ {
+  "name": "tick-8",
+  "kind": "tick",
+  "ticket": null,
+  "cost_usd": 0.29,
+  "wall_min": 0.3,
+  "api_min": 0.3,
+  "turns": 7,
+  "ok": true,
+  "from_min": 15.1,
+  "to_min": 15.4,
+  "models": {
+   "claude-sonnet-5-6": 0.29
+  }
+ },
+ {
+  "name": "tick-9",
+  "kind": "tick",
+  "ticket": null,
+  "cost_usd": 0.65,
+  "wall_min": 1.3,
+  "api_min": 1.1,
+  "turns": 14,
+  "ok": true,
+  "from_min": 21.8,
+  "to_min": 23.1,
+  "models": {
+   "claude-sonnet-5-6": 0.65
+  }
+ }
+]

@@ -9550,6 +9550,7 @@ class EpicCollectTest(unittest.TestCase):
         self.ticket("LOCAL-2", "Store", parent="LOCAL-1", status="done", blocks=["LOCAL-3", "LOCAL-4"])
         self.ticket("LOCAL-3", "Pages", parent="LOCAL-1", status="in_review")
         self.ticket("LOCAL-4", "Export", parent="LOCAL-1")
+        self.ticket("LOCAL-5", "Found on the way: decide about empty names")
         self.run_dir("LOCAL-2", stage="done", pr={"number": 1}, ticket={"size": "M"})
         self.run_dir("LOCAL-3", stage="nurse", pr={"number": 2})
         self.pull(1, "merged")
@@ -9603,7 +9604,7 @@ class EpicCollectTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         s = json.loads(read(os.path.join(out, "summary.json")))[0]
         want = {"ticket": "app", "ref": "abc1234", "model": "m", "end": "closed", "wall_min": 100.0, "cost_usd": 35.0,
-                "sessions": 5, "ticks": 1, "tick_cost_usd": 0.5, "epic": True, "tickets": 3, "done": 1, "open": 2,
+                "sessions": 5, "ticks": 1, "tick_cost_usd": 0.5, "epic": True, "tickets": 3, "followups": 1, "done": 1, "open": 2,
                 "never_started": 1, "pull_requests": 2, "merged": 1, "most_at_once": 2, "claims": 4, "rounds": 2, "spawns": 6}
         self.assertEqual({k: s[k] for k in want}, want)
         rows = {r["key"]: r for r in json.loads(read(os.path.join(out, "tickets.json")))}
