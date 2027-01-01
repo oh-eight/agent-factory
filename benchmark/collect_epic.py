@@ -12,7 +12,8 @@ transcript, no path and no branch name.
 
 finished: no shift is open and no run can still move. running: sessions at
 work. heartbeat: runs that only `/factory tick` moves on (checks, merge,
-lessons). fingerprint changes whenever a ticket, a run or a pull request does.
+lessons). fingerprint changes when a ticket or a pull request does, and when a
+run reaches or leaves a stage that the heartbeat moves on.
 """
 import glob
 import hashlib
@@ -67,7 +68,9 @@ def state(w):
     rs, names = runs(home), dispatch.sessions(w)
     running = sum(1 for n in names if dispatch.alive(w, n))
     stages = {k: (r.get("stage"), r.get("round"), r.get("pending_gate")) for k, r in rs.items()}
-    seen = json.dumps([sorted(stages.items()), sorted((k, t["status"]) for k, t in ticket_files(home).items()),
+    # A run that its own session is building shows as `work`, whatever its stage and round: nothing there is for a tick.
+    shown = {k: v if v[0] in HEARTBEAT + OVER else ("work", None, None) for k, v in stages.items()}
+    seen = json.dumps([sorted(shown.items()), sorted((k, t["status"]) for k, t in ticket_files(home).items()),
                        [(p.get("number"), p.get("state"), p.get("draft")) for p in pulls(w)],
                        sorted((t.get("key"), t.get("state")) for t in (live or {}).get("tickets", [])), len(closed)], default=str)
     moving = [k for k, (stage, _, _) in stages.items() if stage not in OVER]
@@ -97,7 +100,7 @@ def collect_epic(w, ref="", ticket=""):
         s, span = collect.session(os.path.join(w, "sessions", name + ".json")), times(w, name)
         base = re.sub(r"-\d+$", "", name)
         key = name if name in tickets else base if base in tickets else None
-        sessions.append({"name": name, "kind": "plan" if name == "plan" else "tick" if name.startswith("tick-") else "ticket",
+        sessions.append({"name": name, "kind": "plan" if base == "plan" else "tick" if name.startswith("tick-") else "ticket",
                          "ticket": key, "cost_usd": round(s["cost_usd"] or 0, 2), "wall_min": s["wall_min"],
                          "api_min": s["api_min"], "turns": s["turns"], "ok": not s["is_error"],
                          "from_min": round((span[0] - began) / 60, 1) if span and began else None,

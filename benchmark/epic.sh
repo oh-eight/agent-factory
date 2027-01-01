@@ -107,9 +107,13 @@ PY
   [ -n "${BENCH_PRIORITIES:-}" ] && cp "$BENCH_PRIORITIES" "$W/home/priorities.md"
   begun="$(date +%s)"; ticks=0
   echo "start=$begun" > "$W/epic.time"
+fi
+# Planning: the first session, and again when a run is taken up that never got as far as a shift.
+if ! ls "$W"/home/_factory/shift*.json >/dev/null 2>&1; then
+  plan=plan; n=1; while [ -e "$W/sessions/$plan.json" ]; do n=$((n + 1)); plan="plan-$n"; done
   say "planning the epic (model: ${model:-default}); the run is in $W"
-  if [ "${BENCH_BRIEF:-}" = 1 ]; then ask="/factory \"$(cat "$dir/ticket.md")\""; else ask="/factory LOCAL-1"; fi
-  "$HERE/run.sh" "$label" "${BENCH_PLAN_BUDGET:-40}" "$ask" sessions/plan >/dev/null
+  if [ -f "$W/home/tickets/LOCAL-1.md" ]; then ask="/factory LOCAL-1"; else ask="/factory \"$(cat "$dir/ticket.md")\""; fi
+  "$HERE/run.sh" "$label" "${BENCH_PLAN_BUDGET:-40}" "$ask" "sessions/$plan" >/dev/null
   say "planned: $(python3 -I "$HERE/collect_epic.py" state "$W"), spent \$$(python3 -I "$HERE/dispatch.py" --work "$W" spent)"
 fi
 

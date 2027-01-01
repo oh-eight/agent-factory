@@ -9628,6 +9628,14 @@ class EpicCollectTest(unittest.TestCase):
         last = self.state()
         self.assertEqual((last["finished"], last["heartbeat"]), ("1", "0"))
 
+    def test_a_run_that_its_session_is_building_does_not_count_as_something_that_moved(self):
+        self.run_dir("LOCAL-4", stage="spec")
+        first = self.state()["fingerprint"]
+        write(os.path.join(self.home, "LOCAL-4", "status.json"), json.dumps({"key": "LOCAL-4", "stage": "verify", "round": 2}))
+        self.assertEqual(self.state()["fingerprint"], first)
+        self.run_dir("LOCAL-4", stage="pr")
+        self.assertNotEqual(self.state()["fingerprint"], first)
+
     def test_an_empty_side_is_not_finished(self):
         shutil.rmtree(self.home)
         self.assertEqual(self.state()["finished"], "0")
@@ -9716,6 +9724,31 @@ class EpicDriverTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(self.summary()["end"], "money")
         self.assertEqual(len(read(self.seen).strip().split("\n/factory")), 2)
+
+    def test_a_run_taken_up_again_keeps_its_tickets_and_plans_when_it_never_got_a_shift(self):
+        self.smoke(BENCH_TOTAL_BUDGET="1")
+        shutil.rmtree(os.path.join(self.tmp, "results"))
+        write(os.path.join(self.w, "home", "tickets", "LOCAL-2.md"), "---\nkey: LOCAL-2\ntype: item\nstatus: open\nparent: LOCAL-1\n---\n")
+        code, out, err = self.smoke(BENCH_RESUME="1", BENCH_TOTAL_BUDGET="3")
+        self.assertEqual(code, 0, err)
+        self.assertTrue(os.path.exists(os.path.join(self.w, "home", "tickets", "LOCAL-2.md")))
+        self.assertEqual(read(self.seen).strip().split("\n")[:3], ["/factory LOCAL-1", "/factory LOCAL-1", "/factory tick"])
+        s = self.summary()
+        self.assertEqual((s["tickets"], s["sessions"], s["ticks"]), (1, 3, 1))
+        self.assertEqual([r["kind"] for r in json.loads(read(os.path.join(os.path.dirname(
+            glob.glob(os.path.join(self.tmp, "results", "*", "summary.json"))[0]), "sessions.json")))], ["plan", "plan", "tick"])
+
+    def test_a_run_taken_up_again_with_a_shift_goes_straight_to_the_heartbeat(self):
+        self.smoke(BENCH_TOTAL_BUDGET="1")
+        shutil.rmtree(os.path.join(self.tmp, "results"))
+        write(os.path.join(self.w, "home", "_factory", "shift.json"), json.dumps({"mode": "epic", "epic": "LOCAL-1", "tickets": []}))
+        self.smoke(BENCH_RESUME="1", BENCH_TOTAL_BUDGET="2")
+        self.assertEqual(read(self.seen).strip().split("\n"), ["/factory LOCAL-1", "/factory tick"])
+
+    def test_there_is_nothing_to_take_up_without_a_run(self):
+        code, out, err = self.smoke(BENCH_RESUME="1")
+        self.assertEqual(code, 2)
+        self.assertIn("nothing to go on with", err)
 
     def test_a_results_directory_is_never_overwritten(self):
         self.smoke()

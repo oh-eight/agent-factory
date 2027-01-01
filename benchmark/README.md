@@ -55,6 +55,173 @@ removed. To rerun the numbers from an existing work dir:
 python3 benchmark/collect.py "$BENCH_WORK" --out <dir> --ref before=<sha> --ref after=<sha> --ticket "<text>"
 ```
 
+## An epic, on one machine
+
+`epic.sh` runs a whole epic through one version of the factory, unattended, to
+compare models (or versions) on work that is too big for one pull request:
+
+```bash
+benchmark/epic.sh <ref> <ticket dir> [name]
+# e.g. BENCH_MODEL=sonnet benchmark/epic.sh v0.6.1 benchmark/tickets/meal-planner
+```
+
+The ticket is filed as an epic with no children. The factory plans it, creates
+the tickets and their order, and builds each ticket in its own session and its
+own clone, up to `BENCH_PARALLEL` at a time. Every ticket ships as a pull
+request that is merged when its check passes, and a ticket starts only when
+the ones it waits for are merged.
+
+Nothing leaves the machine. The origin is a bare repository in the run's
+directory. `forge.py` stands in for the code host: pull requests are files in
+the origin, and the one check is `make test` on the pull request merged into
+its base. Tickets are files. `dispatch.py` starts the sessions. `epic.sh`
+itself is the heartbeat: it runs `/factory tick` until the epic is over or has
+stopped moving. No person is asked anything: no gates, no reviews, merges are
+automatic, and nothing is watched after a merge.
+
+`tickets/meal-planner` is the epic to compare with: recipes, a week plan, a
+shopping list, a pantry, costs, import and export. It is graded by hand with
+its `checklist.md` and `fixtures/`. `tickets/epic-smoke` is a three-ticket toy
+that only shows that a machine can run an epic.
+
+### What the machine needs
+
+- `git`, `python3`, `make`, `rg` and `bash`.
+- Claude Code (`claude`), logged in, with access to the models to compare.
+  `BENCH_CLAUDE` names another command or a full path; an alias does not work.
+- A checkout of this repository that holds the version to test (`git fetch --tags`).
+- Whatever the app should be built with. The agents choose the technology
+  from what they find, so install the same tools on every machine that is
+  compared (for example Node.js, and a browser for the agents that check the
+  screens).
+- Nothing else that matters on it. The sessions run with
+  `--dangerously-skip-permissions`: use a devbox or a container, not a laptop
+  with work on it.
+
+### Check the machine first
+
+```bash
+BENCH_MODEL=sonnet BENCH_ROLE_MODELS=all BENCH_TOTAL_BUDGET=30 BENCH_MAX_HOURS=3 \
+  benchmark/epic.sh v0.6.1 benchmark/tickets/epic-smoke
+```
+
+@SMOKE@ It passes when the last lines say `ended: over` and
+`summary.json` shows 3 tickets, 3 done and 3 merged
+(`tickets/epic-smoke/checklist.md`).
+
+### Run the epic
+
+One run per model, each in its own terminal that survives a dropped
+connection (`tmux`, or `nohup ... &`):
+
+```bash
+export BENCH_WORK=$HOME/bench            # where runs live; the default is under $TMPDIR
+BENCH_MODEL=opus   BENCH_LABEL=opus   benchmark/epic.sh v0.6.1 benchmark/tickets/meal-planner 2>&1 | tee opus.log
+BENCH_MODEL=sonnet BENCH_LABEL=sonnet benchmark/epic.sh v0.6.1 benchmark/tickets/meal-planner 2>&1 | tee sonnet.log
+```
+
+`BENCH_MODEL` takes what `claude --model` takes: an alias or a full model id.
+Two runs on one machine need different `BENCH_LABEL`s. Two runs of the same
+model on the same day need different names (the third argument), because a
+results directory is never overwritten.
+
+What a model setting changes:
+
+| Setting | Which agents run on the model |
+|---|---|
+| `BENCH_MODEL=x` | The session itself and the roles that take its model: the planner of the epic, the spec writer and its critics, the verifiers. The factory still gives the builder, QA and security reviewers and the other pinned roles their own models (`skills/pipeline/references/governor.md`). |
+| `BENCH_MODEL=x BENCH_ROLE_MODELS=all` | Every agent. This is the plain "what can model x do" run. |
+| `BENCH_ROLE_MODELS='{"builder":"x"}'` | Only the named roles, on top of either of the above. |
+| `BENCH_TICK_MODEL=y` | The heartbeat sessions, which only look at checks and merge. A small model saves money here, but then the heartbeat is one more thing that differs between runs. |
+
+The other settings, with their defaults:
+
+| Setting | Default | Meaning |
+|---|---:|---|
+| `BENCH_PARALLEL` | 2 | Tickets built at the same time |
+| `BENCH_PLAN_BUDGET` | 40 | US dollars for the planning session |
+| `BENCH_TICKET_BUDGET` | 60 | US dollars for one session of one ticket |
+| `BENCH_TICK_BUDGET` | 10 | US dollars for one heartbeat session |
+| `BENCH_TOTAL_BUDGET` | 400 | No session starts once this much is spent; running ones finish |
+| `BENCH_MAX_HOURS` | 12 | After this the running sessions are stopped |
+| `BENCH_CHECK` | `make test` | The check of a pull request |
+| `BENCH_PRIORITIES` | none | A `priorities.md` with rules from `/factory calibrate` |
+| `BENCH_BRIEF=1` | off | Hand the ticket's text to `/factory` as a sentence instead of filing it, to see whether the factory reads it as an epic by itself |
+| `BENCH_RESULTS` | `benchmark/results` | Where the results directory is made |
+
+The meal planner has not been run to its end yet, so its cost is a guess from
+single tickets of that kind: tens of dollars and one to two hours per ticket
+with the default role models, and ten or more tickets. Set
+`BENCH_TOTAL_BUDGET` and `BENCH_MAX_HOURS` to what the run may use. A run that
+hits either limit still gives results, with `end` saying which.
+
+### While it runs
+
+`epic.sh` prints one line per heartbeat: how many sessions are at work, how
+many runs wait for the heartbeat, and the money spent so far. For more:
+
+```bash
+W=$BENCH_WORK/<label>                                    # default label: epic
+python3 benchmark/dispatch.py --work $W list             # each ticket's session: state and cost
+ls $W/home/tickets; cat $W/home/_epics/LOCAL-1/report.md # the tickets and the plan
+FACTORY_HOME=$W/home python3 $W/factory/skills/pipeline/scripts/dashboard.py --serve   # the dashboard, on 127.0.0.1:8765
+```
+
+A run that was interrupted (the machine restarted, the terminal closed) goes
+on where it was. Give the same budgets again; the models and the other
+settings are kept from the first time:
+
+```bash
+BENCH_LABEL=<label> BENCH_RESUME=1 benchmark/epic.sh v0.6.1 benchmark/tickets/meal-planner
+```
+
+### When it ends
+
+The last lines say how it ended and where things are:
+
+| `end` | Meaning |
+|---|---|
+| `over` | No ticket can move any more: each is done, escalated or stopped |
+| `stalled` | Three heartbeats in a row changed nothing and no session was at work |
+| `time`, `money` | A limit was reached |
+
+`collect_epic.py` writes the results to `results/<date>-<name>[-<model>]/`.
+They hold no transcript and no path, so they can be committed:
+
+| File | Holds |
+|---|---|
+| `summary.json` | The epic: how it ended, minutes, cost, sessions and heartbeats, tickets planned, done, escalated and never started, pull requests and merges, how many tickets ran at once, claims, rounds, spawns |
+| `tickets.json` | One row per ticket: what it waited for, size, claims, rounds, final verdict, spawns, sessions, cost, minutes, when it started and ended, its pull request |
+| `sessions.json` | One row per session (planning, ticket or heartbeat): cost, minutes, turns, cost per model, when it ran |
+
+The finished app is the origin's `main`:
+
+```bash
+git clone $BENCH_WORK/<label>/remote/bench/meal-planner.git
+git -C $BENCH_WORK/<label>/remote/bench/meal-planner.git bundle create meal-planner.bundle --all   # to take it off the machine
+```
+
+Grade it with `tickets/meal-planner/checklist.md`, every run with the same
+steps, and write the grades next to the numbers in the results directory. The
+run's directory holds the factory's state (`home/`: specs, findings,
+decisions, the plan) and the session logs (`sessions/`). Those hold paths and
+names: commit numbers and grades, not the directory. When done with a run,
+`git worktree remove --force $BENCH_WORK/<label>/factory`.
+
+To collect again from a run's directory:
+
+```bash
+python3 benchmark/collect_epic.py $BENCH_WORK/<label> --out <dir>
+```
+
+### What this is not
+
+A stand-in for a code host shows how the factory plans, orders, builds and
+merges, but not how it deals with one: there are no human reviews, no slow or
+flaky checks and no deploys. One run is one sample; run a model twice before
+reading much into a small gap, and compare models on the same version of the
+factory.
+
 ## Where the time went
 
 `timing.py` reads the Claude Code transcripts of finished sessions and puts
