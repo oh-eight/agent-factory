@@ -16,8 +16,8 @@ nothing; only `answer --say yes` makes it. `sample` prints up to eight problems 
 the examples; `understand` turns the answers ([{kind, answer: fix|list|ignore,
 high}]) into rules without saving them; `save` writes rules the person agreed to.
 
-A rule says what a kind of problem costs: `fix` (until clean), `fix-once` (in
-the run's one round), `list` (in the PR, as a known limit) or `ignore`
+A rule says what a kind of problem costs: `fix` (until clean; a small flaw or
+one the spec does not promise gets one round), `fix-once` (in the run's one round), `list` (in the PR, as a known limit) or `ignore`
 (recorded, not in the PR). Rules live in <home>/priorities.md, one line each,
 and can be edited there; a line that is no rule is named and left alone. What
 loses data, leaks or lets someone in is always fixed: it takes no rule.
@@ -45,6 +45,7 @@ HEAD = """# What matters to you
 
 One line per kind of problem: `fix` until clean, `fix-once` in the run's one
 round, `list` in the PR, or `ignore`. Edit it here, or run `/factory calibrate`.
+`fix` gives a small flaw, or one outside what the spec promises, one round.
 
 """
 

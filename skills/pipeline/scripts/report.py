@@ -1143,10 +1143,21 @@ def always_fixed(fields):
     return kind_of(fields) in IMPACTS or serious_security(fields)
 
 
+def bounded(rule, fields):
+    """The rule as it applies to this finding: `fix` holds until clean only for what is severe, or was
+    promised and is more than a small flaw. Anything else of that kind gets the run's one round, as `fix-once`."""
+    sev = SEV.get(fields.get("severity", "low").strip(), 0)
+    promised = fields.get("scope", "in-bound").strip() != "out-of-bound"
+    if rule == "fix" and sev < SEV["high"] and not (promised and sev >= SEV["medium"]):
+        return "fix-once"
+    return rule
+
+
 def rank(fields, stakes, blocks_a_claim=False, rule=None):
     """How much a finding matters: high is fixed until clean, medium and low get the run's one round at most.
 
     rule: what the person said this kind of problem costs (calibrate.py), when they did."""
+    rule = bounded(rule, fields)
     if rule:
         return {"fix": "high", "fix-once": "medium"}.get(rule, "low")
     sev = SEV.get(fields.get("severity", "low").strip(), 0)
@@ -1166,6 +1177,7 @@ def decide(fields, stakes, blocks_a_claim=False, defer_below="medium", tries_lef
     category = fields.get("category", "").strip()
     spec_level = fields.get("claim", "spec").strip() == "spec"
     on_claim = not (blocks_a_claim or category == "env" or spec_level)
+    rule = bounded(rule, fields)
     if rule == "fix":
         return "loop", "high"
     if rule == "fix-once":
@@ -1253,7 +1265,10 @@ class Judge:
         without = self(fields, blocks, rules=False)[0]
         if not rule or without == self(fields, blocks)[0]:
             return None
-        return "%s: %s (without it: %s)" % (rule["kind"], rule["action"], without)
+        said = rule["action"]
+        if bounded(said, fields) != said:
+            said += ", as %s: small or not promised" % bounded(said, fields)
+        return "%s: %s (without it: %s)" % (rule["kind"], said, without)
 
     def __call__(self, fields, blocks=(), rules=True):
         left = not self.spent and self.used < self.most
