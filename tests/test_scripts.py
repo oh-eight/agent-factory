@@ -9551,6 +9551,7 @@ class EpicCollectTest(unittest.TestCase):
         self.ticket("LOCAL-3", "Pages", parent="LOCAL-1", status="in_review")
         self.ticket("LOCAL-4", "Export", parent="LOCAL-1")
         self.ticket("LOCAL-5", "Found on the way: decide about empty names")
+        self.ticket("LOCAL-6", "Found on the way and filed under the epic", parent="LOCAL-1", labels="[factory-followup]")
         self.run_dir("LOCAL-2", stage="done", pr={"number": 1}, ticket={"size": "M"})
         self.run_dir("LOCAL-3", stage="nurse", pr={"number": 2})
         self.pull(1, "merged")
@@ -9563,11 +9564,11 @@ class EpicCollectTest(unittest.TestCase):
         self.session("LOCAL-3-2", 75, 80, 1.5)
         self.session("tick-1", 50, 52, 0.5)
 
-    def ticket(self, key, summary, type="item", parent="null", status="open", blocks=()):
+    def ticket(self, key, summary, type="item", parent="null", status="open", blocks=(), labels="[factory-auto]"):
         links = "".join("\n  - {type: blocks, key: %s}" % b for b in blocks)
         write(os.path.join(self.home, "tickets", key + ".md"),
-              "---\nkey: %s\nsummary: %s\nstatus: %s                  # open | done\ntype: %s\nparent: %s\nlinks:%s\n---\n\n## Problem\n"
-              % (key, summary, status, type, parent, links or " []"))
+              "---\nkey: %s\nsummary: %s\nstatus: %s                  # open | done\ntype: %s\nlabels: %s\nparent: %s\nlinks:%s\n---\n\n## Problem\n"
+              % (key, summary, status, type, labels, parent, links or " []"))
 
     def run_dir(self, key, **status):
         rd = os.path.join(self.home, key)
@@ -9604,7 +9605,7 @@ class EpicCollectTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         s = json.loads(read(os.path.join(out, "summary.json")))[0]
         want = {"ticket": "app", "ref": "abc1234", "model": "m", "end": "closed", "wall_min": 100.0, "cost_usd": 35.0,
-                "sessions": 5, "ticks": 1, "tick_cost_usd": 0.5, "epic": True, "tickets": 3, "followups": 1, "done": 1, "open": 2,
+                "sessions": 5, "ticks": 1, "tick_cost_usd": 0.5, "epic": True, "tickets": 3, "followups": 2, "done": 1, "runs_done": 1, "open": 2,
                 "never_started": 1, "pull_requests": 2, "merged": 1, "most_at_once": 2, "claims": 4, "rounds": 2, "spawns": 6}
         self.assertEqual({k: s[k] for k in want}, want)
         rows = {r["key"]: r for r in json.loads(read(os.path.join(out, "tickets.json")))}
@@ -9690,13 +9691,17 @@ class EpicDriverTest(unittest.TestCase):
         self.assertEqual(read(os.path.join(self.w, "home", "tickets", ".next")).strip(), "2")
         self.assertEqual(read(self.seen).split("\n")[0], "/factory LOCAL-1")
 
-    def test_a_run_that_does_not_move_stops_after_four_ticks_and_says_stalled(self):
+    def test_a_run_that_does_not_move_stops_after_six_quiet_ticks_and_says_stalled(self):
         code, out, err = self.smoke()
         self.assertEqual(code, 0, err)
-        self.assertEqual(read(self.seen).split("\n")[1:5], ["/factory tick"] * 4)
+        self.assertEqual(read(self.seen).strip().split("\n")[1:], ["/factory tick"] * 7)
         self.assertIn("ended: stalled", out)
         s = self.summary()
-        self.assertEqual((s["end"], s["ticks"], s["sessions"], s["cost_usd"], s["model"]), ("stalled", 4, 5, 5, "some-model"))
+        self.assertEqual((s["end"], s["ticks"], s["sessions"], s["cost_usd"], s["model"]), ("stalled", 7, 8, 8, "some-model"))
+
+    def test_how_many_quiet_ticks_mean_stalled_can_be_set(self):
+        self.smoke(BENCH_STALL="2")
+        self.assertEqual(self.summary()["ticks"], 3)
 
     def test_the_run_has_a_local_origin_pull_requests_and_the_factory_settings(self):
         self.smoke(BENCH_PARALLEL="3", BENCH_ROLE_MODELS='{"builder": "other-model"}')

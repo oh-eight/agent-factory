@@ -30,9 +30,11 @@
 #                        filing it, to see whether the factory reads it as an epic
 #   BENCH_RESULTS        where the results directory is made (default benchmark/results)
 #   BENCH_TICK_PAUSE     seconds between two ticks (default 60)
+#   BENCH_STALL          ticks in a row that change nothing, with no session at
+#                        work, before the run is called stalled (default 6)
 #   BENCH_RESUME=1       go on with the run that is in $BENCH_WORK/<label>
 set -uo pipefail
-[ $# -ge 2 ] || { sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# -ge 2 ] || { sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 ref="$1"; dir="$(cd "$2" && pwd -P)" || exit 2
 [ -f "$dir/ticket.md" ] && [ -f "$dir/seed.sh" ] || { echo "epic.sh: $dir needs a ticket.md and a seed.sh" >&2; exit 2; }
 name="${3:-$(basename "$dir")}"
@@ -149,7 +151,7 @@ while [ -z "$end" ]; do
   if [ "$now" != "$last" ]; then settled=0; same=0; else settled=1; [ "$(state running)" = 0 ] && same=$((same + 1)); fi
   last="$now"
   say "tick $ticks: $(python3 -I "$HERE/collect_epic.py" state "$W"), spent \$$(spent)"
-  if [ "$same" -ge 3 ]; then end=stalled; break; fi
+  if [ "$same" -ge "${BENCH_STALL:-6}" ]; then end=stalled; break; fi
   [ "$(state finished)" = 1 ] && continue
   # The heartbeat's passes are a minute apart (config.json), and a pass must come after the one before it.
   sleep "${BENCH_TICK_PAUSE:-60}"

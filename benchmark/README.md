@@ -187,7 +187,7 @@ The last lines say how it ended and where things are:
 | `end` | Meaning |
 |---|---|
 | `over` | No ticket can move any more: each is done, escalated or stopped |
-| `stalled` | Three heartbeats in a row changed nothing and no session was at work |
+| `stalled` | Six heartbeats in a row (`BENCH_STALL`) changed nothing and no session was at work |
 | `time`, `money` | A limit was reached |
 | `failed` | A heartbeat session could not start at all, for example because the login ran out. The reason is printed, the run is kept, and `BENCH_RESUME=1` goes on with it |
 
@@ -200,7 +200,7 @@ They hold no transcript and no path, so they can be committed:
 
 | File | Holds |
 |---|---|
-| `summary.json` | The epic: how it ended, minutes, cost, sessions and heartbeats, tickets planned, done, escalated and never started, follow-up tickets filed on the way, pull requests and merges, how many tickets ran at once, claims, rounds, spawns |
+| `summary.json` | The epic: how it ended, minutes, cost, sessions and heartbeats, tickets planned, done in the tracker (`done`) and as runs (`runs_done`), escalated and never started, follow-up tickets filed on the way, pull requests and merges, how many tickets ran at once, claims, rounds, spawns |
 | `tickets.json` | One row per ticket: what it waited for, size, claims, rounds, final verdict, spawns, sessions, cost, minutes, when it started and ended, its pull request |
 | `sessions.json` | One row per session (planning, ticket or heartbeat): cost, minutes, turns, cost per model, when it ran |
 

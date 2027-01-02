@@ -43,6 +43,7 @@ def ticket_files(home):
         out[field("key") or os.path.basename(path)[:-3]] = {
             "summary": field("summary"), "status": field("status"), "type": field("type"),
             "parent": None if field("parent") in ("", "null", "~") else field("parent"),
+            "labels": re.findall(r"[\w:-]+", field("labels")),
             "blocks": re.findall(r"type:\s*blocks,\s*key:\s*([\w#.-]+)", head)}
     return out
 
@@ -121,7 +122,7 @@ def collect_epic(w, ref="", ticket=""):
                          "models": {m: round(u["cost"], 2) for m, u in s["models"].items()}})
     # The epic's tickets are its children. Anything else was filed on the way (a follow-up, a decision for a person).
     items = [k for k, t in tickets.items() if t["type"] != "container"]
-    planned = [k for k in items if tickets[k]["parent"] == epic] if epic else items
+    planned = [k for k in items if (tickets[k]["parent"] == epic or not epic) and "factory-followup" not in tickets[k]["labels"]]
     rows = []
     for key in sorted(planned, key=lambda k: int(re.findall(r"\d+", k)[-1])):
         t, r, rd = tickets[key], rs.get(key, {}), os.path.join(home, key)
@@ -151,7 +152,8 @@ def collect_epic(w, ref="", ticket=""):
         "api_min": round(sum(s["api_min"] for s in sessions), 1),
         "sessions": len(sessions), "ticks": sum(1 for s in sessions if s["kind"] == "tick"),
         "tick_cost_usd": round(sum(s["cost_usd"] for s in sessions if s["kind"] == "tick"), 2),
-        "epic": bool(epic), "tickets": len(rows), "followups": len(items) - len(rows), "done": count("done"), "open": len(rows) - count("done", "cancelled"),
+        "epic": bool(epic), "tickets": len(rows), "followups": len(items) - len(rows), "done": count("done"),
+        "runs_done": sum(1 for r in rows if r["stage"] == "done"), "open": len(rows) - count("done", "cancelled"),
         "escalated": sum(1 for r in rows if r["stage"] == "escalated"), "gated": sum(1 for r in rows if r["stage"] == "gated"),
         "never_started": sum(1 for r in rows if r["stage"] is None),
         "pull_requests": len(prs), "merged": sum(1 for p in prs if p.get("state") == "merged"),
