@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """collect_epic.py <side dir> [--out DIR --ref SHA --ticket NAME] | collect_epic.py state <side dir> | collect_epic.py why <session.json>
+| collect_epic.py orphans <side dir> [--max N]
 
 What one epic run left behind (`epic.sh`), as numbers: the whole epic, each
 ticket and each session. <side dir> is $BENCH_WORK/<label>. With --out it
@@ -17,6 +18,11 @@ run reaches or leaves a stage that the heartbeat moves on.
 
 `why` prints the reason when a session could not start at all (no login, no
 such model), and nothing for a session that did some work.
+
+`orphans` prints `KEY STAGE SESSIONS` for each run that no session works on and
+that the heartbeat does not move either: it waits for a person (`escalated`) or
+its session ended in the middle. `epic.sh` takes those up again, at most until
+a ticket has had N sessions.
 """
 import glob
 import hashlib
@@ -93,6 +99,18 @@ def why(path):
     return ""
 
 
+def orphans(w, most):
+    out = []
+    for key, r in sorted(runs(os.path.join(w, "home")).items()):
+        stage, names = r.get("stage"), dispatch.sessions(w, key)
+        if not stage or stage in HEARTBEAT or stage in ("done", "stopped", "gated", "incident"):
+            continue
+        if (names and dispatch.alive(w, names[-1])) or len(names) >= most:
+            continue
+        out.append((key, stage, len(names)))
+    return out
+
+
 def times(w, name):
     """(start, end) of a session in seconds since the epoch, from the timer run.sh wrote at its end."""
     path = os.path.join(w, "sessions", name + ".time")
@@ -123,6 +141,7 @@ def collect_epic(w, ref="", ticket=""):
     # The epic's tickets are its children. Anything else was filed on the way (a follow-up, a decision for a person).
     items = [k for k, t in tickets.items() if t["type"] != "container"]
     planned = [k for k in items if (tickets[k]["parent"] == epic or not epic) and "factory-followup" not in tickets[k]["labels"]]
+    again = [line.split() for line in collect.read(os.path.join(w, "taken-up.log")).splitlines() if len(line.split()) == 3]
     rows = []
     for key in sorted(planned, key=lambda k: int(re.findall(r"\d+", k)[-1])):
         t, r, rd = tickets[key], rs.get(key, {}), os.path.join(home, key)
@@ -137,6 +156,8 @@ def collect_epic(w, ref="", ticket=""):
             "final_verdict": rounds[-1]["verdict"] if rounds else None,
             "spawns": len(collect.rows(os.path.join(rd, "costs.json"))),
             "sessions": len(mine), "cost_usd": round(sum(s["cost_usd"] for s in mine), 2),
+            "taken_up_again": sum(1 for a in again if a[1] == key),
+            "waited_for_a_person": sum(1 for a in again if a[1] == key and a[2] == "escalated"),
             "session_min": round(sum(s["wall_min"] for s in mine), 1),
             "from_min": min([s["from_min"] for s in mine if s["from_min"] is not None] or [None]),
             "to_min": max([s["to_min"] for s in mine if s["to_min"] is not None] or [None]),
@@ -156,6 +177,7 @@ def collect_epic(w, ref="", ticket=""):
         "runs_done": sum(1 for r in rows if r["stage"] == "done"), "open": len(rows) - count("done", "cancelled"),
         "escalated": sum(1 for r in rows if r["stage"] == "escalated"), "gated": sum(1 for r in rows if r["stage"] == "gated"),
         "never_started": sum(1 for r in rows if r["stage"] is None),
+        "taken_up_again": len(again), "waited_for_a_person": sum(1 for a in again if a[2] == "escalated"),
         "pull_requests": len(prs), "merged": sum(1 for p in prs if p.get("state") == "merged"),
         "most_at_once": at_once, "claims": sum(r["claims"] for r in rows), "rounds": sum(r["rounds"] for r in rows),
         "spawns": sum(r["spawns"] for r in rows)}
@@ -169,6 +191,11 @@ def main():
             print("usage: collect_epic.py state <side dir>", file=sys.stderr)
             return 2
         print(" ".join("%s=%s" % kv for kv in state(os.path.realpath(sys.argv[2])).items()))
+        return 0
+    if len(sys.argv) in (3, 5) and sys.argv[1] == "orphans":
+        most = int(sys.argv[4]) if len(sys.argv) == 5 and sys.argv[3] == "--max" else 4
+        for row in orphans(os.path.realpath(sys.argv[2]), most):
+            print("%s %s %d" % row)
         return 0
     if len(sys.argv) == 3 and sys.argv[1] == "why":
         print(why(sys.argv[2]))

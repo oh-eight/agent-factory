@@ -30,11 +30,13 @@
 #                        filing it, to see whether the factory reads it as an epic
 #   BENCH_RESULTS        where the results directory is made (default benchmark/results)
 #   BENCH_TICK_PAUSE     seconds between two ticks (default 60)
+#   BENCH_RESUMES        how often one ticket is taken up again when it waits for a
+#                        person or lost its session (default 3)
 #   BENCH_STALL          ticks in a row that change nothing, with no session at
 #                        work, before the run is called stalled (default 6)
 #   BENCH_RESUME=1       go on with the run that is in $BENCH_WORK/<label>
 set -uo pipefail
-[ $# -ge 2 ] || { sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# -ge 2 ] || { sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 ref="$1"; dir="$(cd "$2" && pwd -P)" || exit 2
 [ -f "$dir/ticket.md" ] && [ -f "$dir/seed.sh" ] || { echo "epic.sh: $dir needs a ticket.md and a seed.sh" >&2; exit 2; }
 name="${3:-$(basename "$dir")}"
@@ -58,6 +60,17 @@ if [ "${BENCH_RESUME:-}" = 1 ]; then
   [ -f "$W/bench.json" ] || { echo "epic.sh: nothing to go on with in $W" >&2; exit 2; }
   begun="$(sed -n 's/.*start=\([0-9]*\).*/\1/p' "$W/epic.time" 2>/dev/null)"; begun="${begun:-$(date +%s)}"
   ticks="$(find "$W/sessions" -name 'tick-*.json' | wc -l | tr -d ' ')"
+  # Budgets given now replace the ones the run started with.
+  W="$W" python3 -I - <<'PY' || exit 1
+import json, os
+path, env = os.path.join(os.environ["W"], "bench.json"), os.environ
+bench = json.load(open(path, encoding="utf-8"))
+for key, name in (("ticket_budget", "BENCH_TICKET_BUDGET"), ("total_budget", "BENCH_TOTAL_BUDGET")):
+    if env.get(name):
+        bench[key] = float(env[name])
+open(path + ".tmp", "w", encoding="utf-8").write(json.dumps(bench, indent=1) + "\n")
+os.replace(path + ".tmp", path)
+PY
 else
   BENCH_SEED="$dir/seed.sh" "$HERE/setup.sh" "$label" "$ref" || exit 1
   sha="$(git -C "$W/factory" rev-parse --short HEAD)"
@@ -132,6 +145,20 @@ if ! ls "$W"/home/_factory/shift*.json >/dev/null 2>&1; then
 fi
 
 spent() { python3 -I "$HERE/dispatch.py" --work "$W" spent; }
+# The stand-in for a person. A run that waits for one (its time or round limit was reached, a question is open)
+# is told to go on, which takes the answer the run itself recommends; a run whose session ended in the middle
+# gets a new session. Each time is written down, and a ticket gets at most BENCH_RESUMES of them.
+take_up() {
+  python3 -I "$HERE/collect_epic.py" orphans "$W" --max "$(( ${BENCH_RESUMES:-3} + 1 ))" | while read -r key stage n; do
+    [ -n "$key" ] || continue
+    if [ "$stage" = escalated ]; then ask="/factory $key go"; else ask="/factory $key"; fi
+    if python3 -I "$HERE/dispatch.py" --work "$W" spawn "$key" "$ask" >/dev/null; then
+      echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $key $stage" >> "$W/taken-up.log"
+      say "took up $key again at stage $stage"
+    fi
+  done
+}
+take_up
 limit=$(( ${BENCH_MAX_HOURS:-12} * 3600 )); total="${BENCH_TOTAL_BUDGET:-400}"
 same=0; settled=0; last=""; end=""
 while [ -z "$end" ]; do
@@ -147,6 +174,7 @@ while [ -z "$end" ]; do
   BENCH_MODEL="${BENCH_TICK_MODEL:-$model}" "$HERE/run.sh" "$label" "${BENCH_TICK_BUDGET:-10}" "/factory tick" "sessions/tick-$ticks" >/dev/null
   reason="$(why "tick-$ticks")"
   if [ -n "$reason" ]; then end=failed; break; fi
+  take_up
   now="$(state fingerprint)"
   if [ "$now" != "$last" ]; then settled=0; same=0; else settled=1; [ "$(state running)" = 0 ] && same=$((same + 1)); fi
   last="$now"

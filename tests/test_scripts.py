@@ -9638,6 +9638,29 @@ class EpicCollectTest(unittest.TestCase):
         self.run_dir("LOCAL-4", stage="pr")
         self.assertNotEqual(self.state()["fingerprint"], first)
 
+    def orphans(self, *args):
+        code, out, err = self.collect("orphans", self.w, *args)
+        self.assertEqual(code, 0, err)
+        return out.strip().split("\n") if out.strip() else []
+
+    def test_runs_that_wait_for_a_person_or_lost_their_session_are_the_ones_to_take_up(self):
+        self.assertEqual(self.orphans(), [])
+        self.run_dir("LOCAL-4", stage="escalated")
+        self.session("LOCAL-4", 60, 90, 30.0)
+        self.assertEqual(self.orphans(), ["LOCAL-4 escalated 1"])
+        self.run_dir("LOCAL-4", stage="spec")
+        self.session("LOCAL-4-2", 91, 95, 2.0)
+        self.assertEqual(self.orphans(), ["LOCAL-4 spec 2"])
+        self.assertEqual(self.orphans("--max", "2"), [])
+        for stage in ("nurse", "done", "stopped", "gated"):
+            self.run_dir("LOCAL-4", stage=stage)
+            self.assertEqual(self.orphans(), [], stage)
+
+    def test_a_run_whose_session_is_at_work_is_left_alone(self):
+        self.run_dir("LOCAL-4", stage="escalated")
+        write(os.path.join(self.w, "sessions", "LOCAL-4.pid"), "%d\n" % os.getpid())
+        self.assertEqual(self.orphans(), [])
+
     def test_an_empty_side_is_not_finished(self):
         shutil.rmtree(self.home)
         self.assertEqual(self.state()["finished"], "0")
@@ -9659,6 +9682,7 @@ class EpicDriverTest(unittest.TestCase):
         self.seen = os.path.join(self.tmp, "seen")
         self.claude = os.path.join(self.tmp, "claude")
         write(self.claude, "#!/usr/bin/env bash\nprintf '%s\\n' \"$2\" >> \"$SEEN\"\n"
+              "case \"$2\" in *LOCAL-9*go) printf '{\"key\": \"LOCAL-9\", \"stage\": \"done\"}' > \"$FACTORY_HOME/LOCAL-9/status.json\";; esac\n"
               "if [ \"$(wc -l < \"$SEEN\")\" -ge \"${FAIL_FROM:-999}\" ]; then\n"
               "  echo '{\"is_error\": true, \"total_cost_usd\": 0, \"result\": \"Failed to authenticate: the login ran out\"}'; exit 1\nfi\n"
               "echo '{\"total_cost_usd\": 1}'\n")
@@ -9781,6 +9805,20 @@ class EpicDriverTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("rg", err)
         self.assertFalse(os.path.exists(self.w))
+
+    def test_a_ticket_that_waits_for_a_person_is_told_to_go_on_and_that_is_counted(self):
+        self.smoke(BENCH_TOTAL_BUDGET="1")
+        shutil.rmtree(os.path.join(self.tmp, "results"))
+        home = os.path.join(self.w, "home")
+        write(os.path.join(home, "tickets", "LOCAL-9.md"), "---\nkey: LOCAL-9\ntype: item\nstatus: open\nlabels: []\nparent: LOCAL-1\n---\n")
+        write(os.path.join(home, "LOCAL-9", "status.json"), json.dumps({"key": "LOCAL-9", "stage": "escalated"}))
+        write(os.path.join(home, "_factory", "shift.json"), json.dumps({"mode": "epic", "epic": "LOCAL-1", "tickets": []}))
+        code, out, err = self.smoke(BENCH_RESUME="1", BENCH_TOTAL_BUDGET="50", BENCH_STALL="2")
+        self.assertEqual(code, 0, err)
+        self.assertIn("/factory LOCAL-9 go", read(self.seen).split("\n"))
+        self.assertIn("took up LOCAL-9 again", out)
+        s = self.summary()
+        self.assertEqual((s["taken_up_again"], s["runs_done"]), (1, 1))
 
     def test_a_results_directory_is_never_overwritten(self):
         self.smoke()

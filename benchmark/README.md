@@ -77,7 +77,10 @@ the origin, and the one check is `make test` on the pull request merged into
 its base. Tickets are files. `dispatch.py` starts the sessions. `epic.sh`
 itself is the heartbeat: it runs `/factory tick` until the epic is over or has
 stopped moving. No person is asked anything: no gates, no reviews, merges are
-automatic, and nothing is watched after a merge.
+automatic, and nothing is watched after a merge. When a run stops to ask a
+person anyway (its time or round limit was reached), `epic.sh` tells it to go
+on, which takes the answer the run itself recommends, and counts that
+(`waited_for_a_person` in the results).
 
 `tickets/meal-planner` is the epic to compare with: recipes, a week plan, a
 shopping list, a pantry, costs, import and export. It is graded by hand with
@@ -153,6 +156,8 @@ The other settings, with their defaults:
 | `BENCH_PRIORITIES` | none | A `priorities.md` with rules from `/factory calibrate` |
 | `BENCH_BRIEF=1` | off | Hand the ticket's text to `/factory` as a sentence instead of filing it, to see whether the factory reads it as an epic by itself |
 | `BENCH_RESULTS` | `benchmark/results` | Where the results directory is made |
+| `BENCH_RESUMES` | 3 | How often one ticket is taken up again when it waits for a person or lost its session |
+| `BENCH_STALL` | 6 | Heartbeats in a row that change nothing, with no session at work, before the run is called stalled |
 
 The meal planner has not been run to its end yet, so its cost is a guess from
 single tickets of that kind: tens of dollars and one to two hours per ticket
@@ -173,8 +178,9 @@ FACTORY_HOME=$W/home python3 $W/factory/skills/pipeline/scripts/dashboard.py --s
 ```
 
 A run that was interrupted (the machine restarted, the terminal closed) goes
-on where it was. Give the same budgets again; the models and the other
-settings are kept from the first time:
+on where it was. Budgets and limits given now replace the old ones, so give
+them again (or higher ones); the models and the other settings are kept from
+the first time:
 
 ```bash
 BENCH_LABEL=<label> BENCH_RESUME=1 benchmark/epic.sh v0.6.1 benchmark/tickets/meal-planner
