@@ -1268,9 +1268,25 @@ class CalibrateTest(Rounds):
     def test_fix_until_clean_does_not_use_up_the_one_round(self):
         self.rule("layout", "fix")
         for n in (1, 2, 3):
-            self.assertEqual(self.play(n, [("C1", "c1-%d" % n, {"kind": "layout", "severity": "low"})])["loop"], ["F-%d-1" % n])
+            self.assertEqual(self.play(n, [("C1", "c1-%d" % n, {"kind": "layout"})])["loop"], ["F-%d-1" % n])
         self.play(4, [("C1", "c1-wrong", {"kind": "wrong-result"})])
         self.assertEqual(self.last_triage["loop"], ["F-4-1"])
+
+    def test_fix_gives_a_small_or_unpromised_problem_one_round_only(self):
+        self.rule("wrong-result", "fix")
+        self.stakes(C1="medium", C2="high")
+        wrong = lambda **fields: dict({"kind": "wrong-result"}, **fields)
+        self.assertEqual(self.play(1, [("C2", "c2-small", wrong(severity="low"))])["loop"], ["F-1-1"])
+        for n, fields in ((2, wrong(scope="out-of-bound")), (3, wrong(severity="low")),
+                          (4, wrong(severity="low", scope="out-of-bound"))):
+            done = self.play(n, [("C2", "c2-%d" % n, fields)])
+            self.assertEqual((done["verdict"], done["loop"], done["open"]), ("OPEN", [], ["F-%d-1" % n]), fields)
+        rules = json.loads(read(os.path.join(self.v, "rules-round-2.json")))
+        self.assertEqual(rules, [{"id": "F-2-1", "claim": "C2", "triage": "open",
+                                  "rule": "wrong-result: fix, as fix-once: small or not promised (without it: deferred)"}])
+        # What was promised and is more than a small flaw is still fixed until clean, and so is anything severe.
+        self.assertEqual(self.play(5, [("C2", "c2-real", wrong())])["loop"], ["F-5-1"])
+        self.assertEqual(self.play(6, [("C1", "c1-bad", wrong(severity="high", scope="out-of-bound"))])["loop"], ["F-6-1"])
 
     def test_what_a_rule_changed_is_recorded_where_no_verifier_looks(self):
         self.rule("layout", "list")

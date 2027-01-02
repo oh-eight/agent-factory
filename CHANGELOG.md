@@ -8,6 +8,21 @@ version (see "Releases" in the README); a patch release never does.
 The top section is the next release's notes: `.github/workflows/release.yml`
 publishes the section whose heading matches the pushed tag.
 
+## [0.6.2] - 2027-01-03
+
+A benchmark run with the rule `wrong-result: fix` took five rounds on each of
+its first two tickets. Two of the five came from small problems outside what
+the spec promised, such as a recipe name made only of invisible characters,
+which the rule sent back as if they were the most important thing in the run.
+
+### Fixed
+
+- `fix` in `priorities.md` now means until clean only for a problem the spec
+  promised and that is more than a small flaw, and for anything severe. A small
+  flaw, or a case outside the promise, gets the run's one fix round, the same as
+  `fix-once`; after that it is listed first in the pull request. The record of
+  what your rules changed says when this happened.
+
 ## [0.6.1] - 2027-01-01
 
 In a test run an agent promised that a finance app would recognise a payment it

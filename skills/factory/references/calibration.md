@@ -40,7 +40,9 @@ from a job title or from anything else you know about them.
 5. Print its `text` and ask `Save these? [yes] [change one] [no]`. A change can
    be any of: fix until clean (`fix`), fix, one round (`fix-once`), list it in
    the PR (`list`), ignore it (`ignore`). It can also be for one repository
-   (`"repo": "owner/repo"` on that rule).
+   (`"repo": "owner/repo"` on that rule). Say once that until clean is for
+   what a spec promised and is more than a small flaw: a small one, or a case
+   outside the promise, gets one round.
 6. After a yes: write the rules to a scratch file and run `python3 "$CAL" save
    --home "$H" --rules <file>`. Say where they are and that they can be edited
    there. Stopping before the yes keeps nothing.

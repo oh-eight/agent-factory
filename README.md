@@ -24,7 +24,7 @@ machine has. `/factory` writes that profile by discovery on first run.
 ```bash
 git clone <this repo> ~/projects/agent-factory
 cd ~/projects/agent-factory
-git checkout v0.6.1     # optional: pin a release (see Releases below)
+git checkout v0.6.2     # optional: pin a release (see Releases below)
 ./install.sh            # symlinks skills/* into every harness found
 ./install.sh --check    # version, and what is linked where
 ./install.sh --version
@@ -174,7 +174,8 @@ edit:
 ```
 
 From then on a problem of that kind follows your rule instead of the table
-above. Your rules apply after everyone has looked and before anything is
+above. `fix` means until clean for what the spec promised and is more than a
+small flaw; a small flaw, or a case outside the promise, gets one round. Your rules apply after everyone has looked and before anything is
 fixed. Reviewers never see them, or what they changed in an earlier round, so
 they still look for everything and report what they find. No rule reaches data loss, leaks, open access or a
 security problem of high severity: those are always fixed. A problem with
@@ -384,7 +385,7 @@ Releases are git tags (`v0.2.0`) with a GitHub release, its notes taken from
 your clone, so the checked-out commit is the installed version:
 
 ```bash
-git fetch --tags && git checkout v0.6.1 && ./install.sh   # pin or upgrade
+git fetch --tags && git checkout v0.6.2 && ./install.sh   # pin or upgrade
 git checkout main && ./install.sh                          # follow main
 ```
 

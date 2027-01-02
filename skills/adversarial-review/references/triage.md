@@ -15,12 +15,18 @@ repository's own rule before the general one, and the first row that fits decide
 | Case | Triage |
 |---|---|
 | `data-loss`, `leak`, `access`, a `high` security finding, category `env` or `spec-gap`, or it kept a claim from being verified | no rule applies: the table below |
-| `fix` | `loop`, as high |
+| `fix`, severity high, or in-bound and severity medium | `loop`, as high |
+| `fix`, severity low, or out-of-bound and severity medium | as `fix-once` |
 | `fix-once` | `loop` while the run's one round is left, else `open` |
 | `list` or `ignore`, on a high claim, severity medium or more, not a `test-gap` | `open`: it costs no round, and the PR says it first |
 | `list`; or `ignore` on a high claim, not a `test-gap` | `limit` |
 | `ignore` | `ignored`: in `deferred-findings.md`, not in the PR; the report itself says `note` |
 | no rule for the kind, or no kind | the table below |
+
+`fix` promises no more than the table below does: until clean is for what the
+spec promised and is more than a small flaw, and for what is severe. A small
+flaw or a case outside the bound gets the one round, and its line in
+`rules-round-N.json` says `fix, as fix-once: small or not promised`.
 
 The rules apply here, after everybody has looked and before anything is fixed,
 and nowhere else. What a rule changed is in `verification/rules-round-N.json`,
